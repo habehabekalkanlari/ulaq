@@ -396,6 +396,19 @@ describe("MessageList", () => {
     expect(screen.getByText("Yedekten cevap.")).toBeTruthy();
   });
 
+  test("bağlam sıkıştırma notu (compactionNote) gösterilir", () => {
+    const assistant: AssistantItem = {
+      id: "a5",
+      kind: "assistant",
+      text: "Devam.",
+      reasoning: "",
+      tools: [],
+      compactionNote: "Bağlam sıkıştırıldı: 3 eski mesaj özetlendi.",
+    };
+    render(<MessageList items={[assistant]} onApproval={() => {}} onOpenArtifact={() => {}} />);
+    expect(screen.getByText("Bağlam sıkıştırıldı: 3 eski mesaj özetlendi.")).toBeTruthy();
+  });
+
   test("streaming imleci ve not gösterilir", () => {
     const assistant: AssistantItem = {
       id: "a2",

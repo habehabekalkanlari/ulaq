@@ -649,6 +649,17 @@ button:disabled {
   line-height: 1.4;
 }
 
+.compaction-note {
+  align-self: flex-start;
+  padding: 5px 10px;
+  border: 1px solid rgba(122, 162, 247, 0.35);
+  border-radius: 8px;
+  background: rgba(122, 162, 247, 0.07);
+  color: #b9cdfb;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
 .subagents {
   display: flex;
   flex-direction: column;

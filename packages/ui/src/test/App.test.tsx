@@ -388,6 +388,30 @@ describe("App", () => {
     expect(status.textContent).toContain("Yedek modele geçildi: ana → yedek");
   });
 
+  test("context_compacted olayı notu gösterir ve done sonrası kalır", async () => {
+    state.scripts.push([
+      { type: "session", sessionId: "s-cmp" },
+      { type: "turn_start", turn: 1 },
+      {
+        type: "context_compacted",
+        removed: 3,
+        kept: 4,
+        tokensBefore: 1200,
+        tokensAfter: 500,
+        summarized: true,
+      },
+      { type: "text_delta", text: "Devam ediyorum." },
+      { type: "turn_end", turn: 1, finishReason: "stop" },
+      { type: "done", sessionId: "s-cmp", text: "Devam ediyorum.", turns: 1, stopReason: "complete" },
+    ]);
+    render(<App />);
+    await screen.findByText("Merhaba. Bugün ne kuralım?");
+    await sendMessage("devam");
+
+    await screen.findByText("Devam ediyorum.");
+    expect(screen.getByText("Bağlam sıkıştırıldı: 3 eski mesaj özetlendi.")).toBeTruthy();
+  });
+
   test("subagent olayları UI kartını günceller (çalışıyor → bitti + özet)", async () => {
     state.scripts.push([
       { type: "session", sessionId: "s-sub" },

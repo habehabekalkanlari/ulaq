@@ -274,7 +274,7 @@ export default function App() {
                 setItems((prev) =>
                   updateLastAssistant(prev, (it) => ({
                     ...it,
-                    note: ev.summarized
+                    compactionNote: ev.summarized
                       ? `Bağlam sıkıştırıldı: ${ev.removed} eski mesaj özetlendi.`
                       : `Bağlam sıkıştırıldı: ${ev.removed} eski mesaj çıkarıldı.`,
                   })),

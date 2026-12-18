@@ -46,6 +46,8 @@ export interface AssistantItem {
   streaming?: boolean;
   /** Ana model hata/limit verince yedek modele geçildiğine dair not. */
   fallbackNote?: string;
+  /** Bağlam sıkıştırıldığında eklenen bilgi notu (done olayı silmez). */
+  compactionNote?: string;
   /** Aynı kullanıcı isteğine ait devam turu: avatar tekrar çizilmez. */
   continuation?: boolean;
 }

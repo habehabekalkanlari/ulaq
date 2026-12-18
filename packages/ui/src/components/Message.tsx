@@ -215,6 +215,9 @@ export function AssistantBlock({
             {item.fallbackNote}
           </div>
         )}
+        {item.compactionNote && (
+          <div className="compaction-note">{item.compactionNote}</div>
+        )}
         {item.reasoning && <ReasoningBlock text={item.reasoning} />}
         {(item.text || item.streaming) && (
           <div className="msg-text">
