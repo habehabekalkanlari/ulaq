@@ -1,5 +1,14 @@
 #!/usr/bin/env bun
-import { loadConfig, startServer, type UlaqConfig, type UlaqServer } from "@ulaq/core";
+import {
+  loadConfig,
+  McpManager,
+  SessionStore,
+  startServer,
+  TelegramGateway,
+  type UlaqConfig,
+  type UlaqServer,
+} from "@ulaq/core";
+import { join } from "node:path";
 import { HELP_TEXT, parseArgs, type ParsedArgs } from "./args";
 import { ApiError, UlaqClient } from "./client";
 import { runCronCli } from "./cron-cli";
@@ -57,6 +66,32 @@ function printConfig(config: UlaqConfig): void {
 }
 
 /** Çalışan sunucuyu kullanır; yoksa bu süreçte core sunucusunu başlatır. */
+async function runGateway(config: UlaqConfig): Promise<void> {
+  const store = new SessionStore(join(config.home, "ulaq.db"));
+  let mcp: McpManager | undefined;
+  try {
+    const mcpManager = new McpManager(config.mcpServers, { home: config.home });
+    await mcpManager.connectAll();
+    mcp = mcpManager;
+    const gateway = new TelegramGateway({
+      config,
+      store,
+      extraTools: mcpManager.toolDefs(),
+    });
+    const onSignal = () => gateway.stop();
+    process.once("SIGINT", onSignal);
+    process.once("SIGTERM", onSignal);
+    console.log("Telegram gateway çalışıyor. Durdurmak için Ctrl+C");
+    console.log(`  izinli kullanıcılar: ${config.telegram?.allowedUsers.join(", ") ?? ""}`);
+    await gateway.start();
+    process.removeListener("SIGINT", onSignal);
+    process.removeListener("SIGTERM", onSignal);
+  } finally {
+    mcp?.close();
+    store.close();
+  }
+}
+
 async function ensureServer(
   config: UlaqConfig,
   portOverride?: number,
@@ -387,6 +422,16 @@ async function main(): Promise<void> {
 
   if (args.command === "serve") {
     await runServe(config, args.flags);
+    return;
+  }
+
+  if (args.command === "gateway") {
+    try {
+      await runGateway(config);
+    } catch (err) {
+      console.error(`Hata: ${describeError(err)}`);
+      process.exitCode = 1;
+    }
     return;
   }
 

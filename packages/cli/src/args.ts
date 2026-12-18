@@ -1,5 +1,14 @@
 export interface ParsedArgs {
-  command: "chat" | "serve" | "sessions" | "search" | "config" | "help" | "version" | "cron";
+  command:
+    | "chat"
+    | "serve"
+    | "sessions"
+    | "search"
+    | "config"
+    | "help"
+    | "version"
+    | "cron"
+    | "gateway";
   rest: string[];
   flags: {
     yes: boolean;
@@ -12,7 +21,17 @@ export interface ParsedArgs {
   error?: string;
 }
 
-const COMMANDS = new Set(["chat", "serve", "sessions", "search", "config", "help", "version", "cron"]);
+const COMMANDS = new Set([
+  "chat",
+  "serve",
+  "sessions",
+  "search",
+  "config",
+  "help",
+  "version",
+  "cron",
+  "gateway",
+]);
 
 export function parseArgs(argv: string[]): ParsedArgs {
   const flags: ParsedArgs["flags"] = { yes: false, once: false };
@@ -89,6 +108,7 @@ Kullanım:
   ulaq cron add <zamanlama> <prompt...>    Zamanlanmış LLM görevi ekle
   ulaq cron add <zamanlama> --script "..." Script modu: tokensız komut
   ulaq cron remove <id>                    Zamanlanmış görevi kaldır
+  ulaq gateway                             Telegram gateway'ini başlat (config: telegram.token + allowed_users)
   ulaq help                                Bu yardımı göster
 
 Seçenekler:

@@ -18,6 +18,7 @@ describe("parseArgs", () => {
     expect(s.rest).toEqual(["bun", "sqlite"]);
     expect(parseArgs(["cron", "list"]).command).toBe("cron");
     expect(parseArgs(["cron", "list"]).rest).toEqual(["list"]);
+    expect(parseArgs(["gateway"]).command).toBe("gateway");
     const c = parseArgs(["selam", "nasılsın"]);
     expect(c.command).toBe("chat");
     expect(c.rest).toEqual(["selam", "nasılsın"]);
@@ -54,5 +55,6 @@ describe("parseArgs", () => {
     expect(HELP_TEXT).toContain("~/.ulaq/config.yaml");
     expect(HELP_TEXT).toContain("ULAQ_API_KEY");
     expect(HELP_TEXT).toContain("ulaq cron list");
+    expect(HELP_TEXT).toContain("ulaq gateway");
   });
 });

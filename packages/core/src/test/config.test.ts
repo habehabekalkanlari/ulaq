@@ -277,4 +277,42 @@ models:
     ]);
     expect(dup.map((s: any) => s.name)).toEqual(["ayni", "ayni-2"]);
   });
+
+  test("telegram varsayılan olarak tanımsızdır; örnek config telegram içerir", () => {
+    const config = loadConfig({ cwd: work });
+    expect(config.telegram).toBeUndefined();
+    expect(readFileSync(join(home, "config.yaml"), "utf8")).toContain("telegram:");
+  });
+
+  test("telegram.token env'den genişletilir, allowed_users normalize edilir", () => {
+    process.env.ULAQ_TELEGRAM_TOKEN = "123:ABC";
+    try {
+      writeFileSync(
+        join(home, "config.yaml"),
+        [
+          "base_url: http://x/v1",
+          "model: m",
+          "telegram:",
+          "  token: ${ULAQ_TELEGRAM_TOKEN}",
+          "  allowed_users: [123, '456', ' 789 ', 123, '']",
+          "",
+        ].join("\n"),
+      );
+      const config = loadConfig({ cwd: work });
+      expect(config.telegram).toEqual({
+        token: "123:ABC",
+        allowedUsers: ["123", "456", "789"],
+      });
+    } finally {
+      delete process.env.ULAQ_TELEGRAM_TOKEN;
+    }
+  });
+
+  test("token boşsa telegram tanımsız olur", () => {
+    writeFileSync(
+      join(home, "config.yaml"),
+      "base_url: http://x/v1\nmodel: m\ntelegram:\n  token: ''\n  allowed_users: [1]\n",
+    );
+    expect(loadConfig({ cwd: work }).telegram).toBeUndefined();
+  });
 });

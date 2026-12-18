@@ -11,6 +11,7 @@ export * from "./subagent";
 export * from "./cron";
 export * from "./context";
 export * from "./mcp";
+export * from "./telegram";
 export * from "./prompt";
 export * from "./sessions";
 export * from "./agent";

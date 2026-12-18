@@ -32,6 +32,8 @@ export interface UlaqConfig {
   fallback: string[];
   /** Başlangıçta bağlanılacak MCP sunucuları (stdio). */
   mcpServers: import("./mcp").McpServerConfig[];
+  /** Telegram gateway ayarları (token + izinli kullanıcı id'leri). */
+  telegram?: import("./telegram").TelegramConfig;
 }
 
 export interface ResolvedModel {
@@ -123,6 +125,10 @@ learning: true
 #   - name: dosyalar
 #     command: npx
 #     args: ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"]
+# Telegram gateway (ulaq gateway): token + izinli kullanıcı id'leri
+# telegram:
+#   token: \${ULAQ_TELEGRAM_TOKEN}
+#   allowed_users: [123456789]
 # search_url: http://localhost:8888   # isteğe bağlı SearXNG adresi
 `;
 }
@@ -210,6 +216,21 @@ export function loadConfig(opts: { cwd?: string; writeDefault?: boolean } = {}):
     : [];
   const mcpServers = parseMcpServers(raw.mcp_servers);
 
+  let telegram: import("./telegram").TelegramConfig | undefined;
+  if (raw.telegram && typeof raw.telegram === "object" && !Array.isArray(raw.telegram)) {
+    const tg = raw.telegram as Record<string, unknown>;
+    const token = typeof tg.token === "string" ? expandEnv(tg.token).trim() : "";
+    const allowedRaw = Array.isArray(tg.allowed_users)
+      ? tg.allowed_users
+      : Array.isArray(tg.allowedUsers)
+        ? tg.allowedUsers
+        : [];
+    const allowedUsers = [
+      ...new Set(allowedRaw.map((x: unknown) => String(x ?? "").trim()).filter(Boolean)),
+    ];
+    if (token) telegram = { token, allowedUsers };
+  }
+
   return {
     home,
     cwd,
@@ -226,6 +247,7 @@ export function loadConfig(opts: { cwd?: string; writeDefault?: boolean } = {}):
     compactionThreshold,
     fallback,
     mcpServers,
+    telegram,
   };
 }
 

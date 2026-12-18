@@ -188,6 +188,12 @@ describe("ulaq CLI uçtan uca", () => {
     expect(bad.exitCode).toBe(1);
     expect(bad.stderr).toContain("Hata:");
   }, 25000);
+
+  test("gateway: telegram ayarı yoksa açıklayıcı hata ile çıkar", async () => {
+    const res = await runCli(["gateway"], "");
+    expect(res.exitCode).toBe(1);
+    expect(res.stderr).toContain("telegram.token");
+  }, 25000);
 });
 
 async function fetchSessionCount(): Promise<number> {
