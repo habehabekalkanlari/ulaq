@@ -2,6 +2,8 @@ import { existsSync, statSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 import { runAgent, type AgentEvent } from "./agent";
 import { loadConfig, publicModels, ulaqHome, type UlaqConfig } from "./config";
+import { SkillUsageStore, runCurator } from "./curator";
+import { errorMessage, logError } from "./log";
 import { MEMORY_LIMIT, MemoryStore, USER_LIMIT } from "./memory";
 import { SessionStore, contentToText, titleFromText } from "./sessions";
 import { scanSkills } from "./skills";
@@ -68,6 +70,13 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
   const uiDistDir = opts.uiDistDir ?? resolve(import.meta.dir, "../../ui/dist");
   const pendingApprovals = new Map<string, PendingApproval>();
   const sessionAllowlists = new Map<string, Set<string>>();
+
+  // Başlangıçta eski skill'leri arşivle (30 gündür kullanılmayanlar).
+  try {
+    runCurator(config.home, new SkillUsageStore(join(config.home, "skill-usage.json")));
+  } catch (err) {
+    logError(config.home, "curator", `startup curator failed: ${errorMessage(err)}`);
+  }
 
   const allowedForSession = (sessionId: string): Set<string> => {
     let set = sessionAllowlists.get(sessionId);
@@ -240,6 +249,7 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
         models: publicModels(config),
         cwd: config.cwd,
         memoryLimits: { memory: MEMORY_LIMIT, user: USER_LIMIT },
+        learning: config.learning,
       });
     }
 

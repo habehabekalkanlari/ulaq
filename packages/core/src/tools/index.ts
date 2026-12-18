@@ -8,6 +8,8 @@ import { webSearchTool } from "./web-search";
 export interface ToolRegistryOptions {
   memory: MemoryStore;
   skills: SkillEntry[];
+  /** skill_view başarıyla çağrıldığında kullanım sayacı için tetiklenir. */
+  onSkillUse?: (skill: SkillEntry) => void;
 }
 
 /** Agent'ın kullanabileceği tüm tool'ları döndürür. */
@@ -17,7 +19,7 @@ export function createToolRegistry(opts: ToolRegistryOptions): ToolDef[] {
     terminalTool,
     webSearchTool,
     createMemoryTool(opts.memory),
-    createSkillViewTool(opts.skills),
+    createSkillViewTool(opts.skills, opts.onSkillUse),
   ];
 }
 

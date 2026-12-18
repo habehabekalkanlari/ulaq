@@ -22,6 +22,8 @@ export interface UlaqConfig {
   maxTurns: number;
   skillsDirs: string[];
   searchUrl?: string;
+  /** Tur sonrası arka plan öğrenme incelemesi (hafıza/skill). */
+  learning: boolean;
 }
 
 export interface ResolvedModel {
@@ -97,6 +99,8 @@ api_key: \${ULAQ_API_KEY}
 #     model: gpt-4o-mini
 
 port: ${DEFAULT_PORT}
+# Tur sonrası arka plan öğrenme incelemesi (hafıza/skill güncelleme)
+learning: true
 # search_url: http://localhost:8888   # isteğe bağlı SearXNG adresi
 `;
 }
@@ -155,6 +159,20 @@ export function loadConfig(opts: { cwd?: string; writeDefault?: boolean } = {}):
   const projectSkills = join(cwd, "skills");
   if (existsSync(projectSkills)) skillsDirs.push(projectSkills);
 
+  const rawLearning = raw.learning;
+  const learning =
+    rawLearning === undefined
+      ? true
+      : !(
+          rawLearning === false ||
+          rawLearning === 0 ||
+          rawLearning === "0" ||
+          rawLearning === "false" ||
+          rawLearning === "no" ||
+          rawLearning === "off" ||
+          rawLearning === "hayir"
+        );
+
   return {
     home,
     cwd,
@@ -166,6 +184,7 @@ export function loadConfig(opts: { cwd?: string; writeDefault?: boolean } = {}):
     maxTurns: MAX_TURNS,
     skillsDirs,
     searchUrl: raw.search_url ? expandEnv(String(raw.search_url)) : undefined,
+    learning,
   };
 }
 

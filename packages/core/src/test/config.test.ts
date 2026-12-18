@@ -133,4 +133,24 @@ models:
     expect(config.base_url).toBe("123");
     expect(config.model).toBe("x");
   });
+
+  test("learning varsayılan olarak açıktır", () => {
+    const config = loadConfig({ cwd: work });
+    expect(config.learning).toBe(true);
+    expect(readFileSync(join(home, "config.yaml"), "utf8")).toContain("learning: true");
+  });
+
+  test("learning: false / 'false' / 0 kapatır, true açar", () => {
+    writeFileSync(join(home, "config.yaml"), "base_url: http://x/v1\nmodel: m\nlearning: false\n");
+    expect(loadConfig({ cwd: work }).learning).toBe(false);
+
+    writeFileSync(join(home, "config.yaml"), 'base_url: http://x/v1\nmodel: m\nlearning: "false"\n');
+    expect(loadConfig({ cwd: work }).learning).toBe(false);
+
+    writeFileSync(join(home, "config.yaml"), "base_url: http://x/v1\nmodel: m\nlearning: 0\n");
+    expect(loadConfig({ cwd: work }).learning).toBe(false);
+
+    writeFileSync(join(home, "config.yaml"), "base_url: http://x/v1\nmodel: m\nlearning: true\n");
+    expect(loadConfig({ cwd: work }).learning).toBe(true);
+  });
 });

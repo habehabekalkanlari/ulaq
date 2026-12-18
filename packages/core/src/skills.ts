@@ -100,7 +100,10 @@ export function skillIndex(skills: SkillEntry[]): SkillIndexEntry[] {
 }
 
 /** skill_view tool: önce sadece ad+açıklama görünür, tam metin bu tool ile açılır. */
-export function createSkillViewTool(skills: SkillEntry[]): ToolDef {
+export function createSkillViewTool(
+  skills: SkillEntry[],
+  onUse?: (skill: SkillEntry) => void,
+): ToolDef {
   const byName = new Map(skills.map((s) => [s.name, s]));
   return {
     name: "skill_view",
@@ -125,6 +128,7 @@ export function createSkillViewTool(skills: SkillEntry[]): ToolDef {
           summary: `skill bulunamadı: ${name}`,
         };
       }
+      onUse?.(skill);
       return {
         output: `# Skill: ${skill.name}\n\n${skill.body}`,
         summary: `${skill.name} skill'i açıldı`,

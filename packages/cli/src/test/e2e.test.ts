@@ -23,7 +23,7 @@ beforeEach(() => {
   mock = startMockProvider([{ text: "CLI cevabı" }]);
   writeFileSync(
     join(home, "config.yaml"),
-    `base_url: ${mock.url}\nmodel: mock-model\nport: 0\n`,
+    `base_url: ${mock.url}\nmodel: mock-model\nport: 0\nlearning: false\n`,
   );
 });
 

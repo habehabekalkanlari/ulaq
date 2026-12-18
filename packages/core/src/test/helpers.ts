@@ -27,6 +27,7 @@ export function testConfig(home: string, cwd: string, overrides: Partial<UlaqCon
     port: 0,
     maxTurns: 25,
     skillsDirs: [join(home, "skills")],
+    learning: false,
     ...overrides,
   };
 }

@@ -1,5 +1,9 @@
 import { randomUUID } from "node:crypto";
+import { join } from "node:path";
 import { resolveModel, type UlaqConfig } from "./config";
+import { SkillUsageStore } from "./curator";
+import { defaultLearningRunner, type LearningInput } from "./learning";
+import { errorMessage, logError } from "./log";
 import { MemoryStore } from "./memory";
 import { buildSystemPrompt } from "./prompt";
 import {
@@ -8,7 +12,7 @@ import {
   type CompletionRequest,
   type ToolSpec,
 } from "./provider";
-import type { SessionStore } from "./sessions";
+import { contentToText, type SessionStore } from "./sessions";
 import { scanSkills, type SkillEntry } from "./skills";
 import { createToolRegistry } from "./tools";
 import type {
@@ -64,6 +68,12 @@ export interface RunAgentOptions {
   skills?: SkillEntry[];
   maxTurns?: number;
   approvalTimeoutMs?: number;
+  /** Tur sonrası arka plan öğrenme çalıştırıcısını geçersiz kılar (testler/alt agentlar). */
+  learningRunner?: (input: LearningInput) => Promise<unknown> | unknown;
+  /** true ise bu çalıştırmada öğrenme incelemesi tetiklenmez. */
+  noLearning?: boolean;
+  /** skill_view kullanım sayacı deposu (varsayılan: ~/.ulaq/skill-usage.json). */
+  skillUsage?: SkillUsageStore;
 }
 
 function parseArgs(raw: string): Record<string, unknown> | null {
@@ -96,7 +106,14 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
   const provider: ProviderFn = opts.provider ?? streamCompletion;
   const memory = opts.memory ?? new MemoryStore(config.home);
   const skills = opts.skills ?? scanSkills(config.skillsDirs);
-  const tools = opts.tools ?? createToolRegistry({ memory, skills });
+  const skillUsage = opts.skillUsage ?? new SkillUsageStore(join(config.home, "skill-usage.json"));
+  const tools =
+    opts.tools ??
+    createToolRegistry({
+      memory,
+      skills,
+      onSkillUse: (skill) => skillUsage.recordUse(skill),
+    });
   const toolMap = new Map(tools.map((t) => [t.name, t]));
   const resolved = resolveModel(config, opts.model);
 
@@ -105,6 +122,10 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
     yield { type: "error", message: `Oturum bulunamadı: ${sessionId}` };
     return;
   }
+
+  const transcriptParts: string[] = [];
+  const runUserText = opts.userMessage ? contentToText(opts.userMessage.content).trim() : "";
+  if (runUserText) transcriptParts.push(`User: ${runUserText}`);
 
   if (opts.userMessage) {
     const text = typeof opts.userMessage.content === "string"
@@ -212,6 +233,7 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
 
     const toolCalls = partialCalls.filter((c): c is ToolCall => Boolean(c && c.function.name));
     lastText = text;
+    if (text.trim()) transcriptParts.push(`Assistant: ${text.trim()}`);
 
     const assistantMsg: ChatMessage = {
       role: "assistant",
@@ -340,6 +362,9 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
         };
       }
 
+      const toolLine = (summary ?? output.split("\n").find((l) => l.trim()) ?? "").slice(0, 240);
+      transcriptParts.push(`Tool ${name}${isError ? " [error]" : ""}: ${toolLine}`);
+
       const toolMsg: ChatMessage = {
         role: "tool",
         tool_call_id: call.id,
@@ -354,4 +379,25 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
   }
 
   yield { type: "done", sessionId, text: lastText, turns, stopReason };
+
+  // Öğrenme incelemesi ana cevabı geciktirmeden arka planda çalışır.
+  if (
+    config.learning &&
+    !opts.noLearning &&
+    (stopReason === "complete" || stopReason === "max_turns")
+  ) {
+    const runner = opts.learningRunner ?? defaultLearningRunner;
+    const input: LearningInput = {
+      config,
+      sessionId,
+      cwd,
+      userText: runUserText,
+      transcript: transcriptParts.join("\n").slice(-6000),
+      assistantText: lastText,
+      stopReason,
+    };
+    Promise.resolve()
+      .then(() => runner(input))
+      .catch((err) => logError(config.home, "learning", `background review error: ${errorMessage(err)}`));
+  }
 }

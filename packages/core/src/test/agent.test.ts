@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { runAgent, type AgentEvent, type RunAgentOptions } from "../agent";
+import type { LearningInput } from "../learning";
 import { MemoryStore } from "../memory";
 import { SessionStore } from "../sessions";
 import { scanSkills, type SkillEntry } from "../skills";
@@ -357,5 +358,132 @@ describe("runAgent döngüsü", () => {
     }
     expect(events).toHaveLength(1);
     expect(events[0].type).toBe("error");
+  });
+});
+
+describe("öğrenme döngüsü (arka plan)", () => {
+  test("done olayından sonra arka planda tetiklenir, geciktirmez ve transkript taşır", async () => {
+    const learningConfig = testConfig(home, work, { learning: true });
+    const session = store.createSession({ title: "Yeni sohbet" });
+    const scripted = scriptedProvider([
+      { toolCalls: [{ id: "l1", name: "list_files", arguments: {} }] },
+      { text: "Cevap hazır" },
+    ]);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    let started = false;
+    let finished = false;
+    const inputs: LearningInput[] = [];
+    const runner = async (input: LearningInput) => {
+      started = true;
+      inputs.push(input);
+      await gate;
+      finished = true;
+    };
+    const events: AgentEvent[] = [];
+    for await (const ev of runAgent({
+      config: learningConfig,
+      store,
+      sessionId: session.id,
+      userMessage: { role: "user", content: "dosyalara bak" },
+      provider: scripted.provider,
+      learningRunner: runner,
+    })) {
+      events.push(ev);
+    }
+    // ana döngü bitti ama runner hâlâ beklemede: bloklanmadı
+    expect(finished).toBe(false);
+    expect(ofType(events, "done")[0].stopReason).toBe("complete");
+    await new Promise((r) => setTimeout(r, 5));
+    expect(started).toBe(true);
+    expect(finished).toBe(false);
+    expect(inputs).toHaveLength(1);
+    expect(inputs[0].sessionId).toBe(session.id);
+    expect(inputs[0].userText).toBe("dosyalara bak");
+    expect(inputs[0].assistantText).toBe("Cevap hazır");
+    expect(inputs[0].stopReason).toBe("complete");
+    expect(inputs[0].transcript).toContain("User: dosyalara bak");
+    expect(inputs[0].transcript).toContain("Tool list_files");
+    expect(inputs[0].transcript).toContain("Assistant: Cevap hazır");
+    release();
+    await new Promise((r) => setTimeout(r, 5));
+    expect(finished).toBe(true);
+  });
+
+  test("learning: false veya noLearning=true iken tetiklenmez", async () => {
+    const calls: LearningInput[] = [];
+    const runner = (input: LearningInput) => {
+      calls.push(input);
+      return Promise.resolve();
+    };
+    await collect([{ text: "cevap" }], { userText: "selam", learningRunner: runner });
+    await new Promise((r) => setTimeout(r, 5));
+    expect(calls).toHaveLength(0);
+
+    const learningConfig = testConfig(home, work, { learning: true });
+    const session = store.createSession({ title: "Yeni sohbet" });
+    const scripted = scriptedProvider([{ text: "cevap" }]);
+    for await (const _ of runAgent({
+      config: learningConfig,
+      store,
+      sessionId: session.id,
+      userMessage: { role: "user", content: "x" },
+      provider: scripted.provider,
+      learningRunner: runner,
+      noLearning: true,
+    })) {
+      /* tüket */
+    }
+    await new Promise((r) => setTimeout(r, 5));
+    expect(calls).toHaveLength(0);
+  });
+
+  test("çalıştırıcı hatası sessizce loglanır; done olayı bozulmaz, error üretilmez", async () => {
+    const learningConfig = testConfig(home, work, { learning: true });
+    const session = store.createSession({ title: "Yeni sohbet" });
+    const scripted = scriptedProvider([{ text: "cevap" }]);
+    const events: AgentEvent[] = [];
+    for await (const ev of runAgent({
+      config: learningConfig,
+      store,
+      sessionId: session.id,
+      userMessage: { role: "user", content: "selam" },
+      provider: scripted.provider,
+      learningRunner: () => Promise.reject(new Error("review patladı")),
+    })) {
+      events.push(ev);
+    }
+    await new Promise((r) => setTimeout(r, 10));
+    expect(ofType(events, "error")).toHaveLength(0);
+    expect(ofType(events, "done")).toHaveLength(1);
+    const log = readFileSync(join(home, "logs", "ulaq.log"), "utf8");
+    expect(log).toContain("background review error");
+    expect(log).toContain("review patladı");
+  });
+
+  test("max_turns ile biten çalıştırmada da tetiklenir ve stopReason iletilir", async () => {
+    const learningConfig = testConfig(home, work, { learning: true });
+    const session = store.createSession({ title: "Yeni sohbet" });
+    const scripted = scriptedProvider([{ toolCalls: [{ name: "list_files", arguments: {} }] }]);
+    const calls: LearningInput[] = [];
+    for await (const _ of runAgent({
+      config: learningConfig,
+      store,
+      sessionId: session.id,
+      userMessage: { role: "user", content: "döngü" },
+      provider: scripted.provider,
+      maxTurns: 2,
+      learningRunner: (input) => {
+        calls.push(input);
+        return Promise.resolve();
+      },
+    })) {
+      /* tüket */
+    }
+    await new Promise((r) => setTimeout(r, 5));
+    expect(calls).toHaveLength(1);
+    expect(calls[0].stopReason).toBe("max_turns");
   });
 });
