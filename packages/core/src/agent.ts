@@ -1,0 +1,357 @@
+import { randomUUID } from "node:crypto";
+import { resolveModel, type UlaqConfig } from "./config";
+import { MemoryStore } from "./memory";
+import { buildSystemPrompt } from "./prompt";
+import {
+  ProviderError,
+  streamCompletion,
+  type CompletionRequest,
+  type ToolSpec,
+} from "./provider";
+import type { SessionStore } from "./sessions";
+import { scanSkills, type SkillEntry } from "./skills";
+import { createToolRegistry } from "./tools";
+import type {
+  ApprovalDecision,
+  ApprovalRequest,
+  Artifact,
+  ChatMessage,
+  ProviderEvent,
+  ToolCall,
+  ToolDef,
+} from "./types";
+
+export type StopReason = "complete" | "max_turns" | "aborted";
+
+export type AgentEvent =
+  | { type: "session"; sessionId: string; title: string }
+  | { type: "turn_start"; turn: number }
+  | { type: "text_delta"; text: string }
+  | { type: "reasoning_delta"; text: string }
+  | {
+      type: "tool_call_start";
+      id: string;
+      name: string;
+      args: Record<string, unknown>;
+      requiresApproval: boolean;
+    }
+  | { type: "approval_request"; id: string; callId?: string; tool: string; args: Record<string, unknown>; description: string }
+  | { type: "approval_resolved"; id: string; callId?: string; approved: boolean; remember?: boolean }
+  | { type: "tool_result"; id: string; name: string; output: string; isError: boolean; summary?: string; artifact?: Artifact }
+  | { type: "turn_end"; turn: number; finishReason: string }
+  | { type: "done"; sessionId: string; text: string; turns: number; stopReason: StopReason }
+  | { type: "error"; message: string };
+
+export type ProviderFn = (req: CompletionRequest) => AsyncGenerator<ProviderEvent>;
+
+export interface RunAgentOptions {
+  config: UlaqConfig;
+  store: SessionStore;
+  sessionId: string;
+  /** Yeni kullanıcı mesajı; verilirse önce depoya eklenir. */
+  userMessage?: ChatMessage;
+  model?: string;
+  cwd?: string;
+  signal?: AbortSignal;
+  autoApprove?: boolean;
+  /** Oturum boyunca onaylanan tool adları (remember=true ile eklenir). */
+  approvedTools?: Set<string>;
+  /** Onay gerektiren tool'lar için karar kaynağı. Verilmezse reddedilir. */
+  onApproval?: (req: ApprovalRequest) => Promise<ApprovalDecision>;
+  provider?: ProviderFn;
+  tools?: ToolDef[];
+  memory?: MemoryStore;
+  skills?: SkillEntry[];
+  maxTurns?: number;
+  approvalTimeoutMs?: number;
+}
+
+function parseArgs(raw: string): Record<string, unknown> | null {
+  if (!raw || !raw.trim()) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function describeApproval(name: string, args: Record<string, unknown>): string {
+  if (name === "terminal") return `Run command: ${String(args.command ?? "")}`;
+  return `Run tool ${name} with ${JSON.stringify(args).slice(0, 200)}`;
+}
+
+/**
+ * Ulaq agent döngüsü:
+ * sistem promptu kur → modele sor → tool çağrılarını (gerekirse onayla) çalıştır →
+ * sonuçları modele geri ver → model bitirene kadar tekrarla (varsayılan 25 tur).
+ */
+export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEvent> {
+  const { config, store, sessionId } = opts;
+  const cwd = opts.cwd ?? config.cwd;
+  const maxTurns = opts.maxTurns ?? config.maxTurns;
+  const provider: ProviderFn = opts.provider ?? streamCompletion;
+  const memory = opts.memory ?? new MemoryStore(config.home);
+  const skills = opts.skills ?? scanSkills(config.skillsDirs);
+  const tools = opts.tools ?? createToolRegistry({ memory, skills });
+  const toolMap = new Map(tools.map((t) => [t.name, t]));
+  const resolved = resolveModel(config, opts.model);
+
+  const session = store.getSession(sessionId);
+  if (!session) {
+    yield { type: "error", message: `Oturum bulunamadı: ${sessionId}` };
+    return;
+  }
+
+  if (opts.userMessage) {
+    const text = typeof opts.userMessage.content === "string"
+      ? opts.userMessage.content
+      : (opts.userMessage.content ?? [])
+          .map((p) => (p.type === "text" ? p.text : ""))
+          .join(" ")
+          .trim();
+    if (text && session.title === "Yeni sohbet") {
+      store.renameSession(sessionId, text.replace(/\s+/g, " ").slice(0, 64));
+    }
+    store.appendMessage(sessionId, opts.userMessage);
+  }
+
+  yield { type: "session", sessionId, title: store.getSession(sessionId)?.title ?? session.title };
+
+  const systemPrompt = buildSystemPrompt({
+    config,
+    memory: memory.read("memory"),
+    user: memory.read("user"),
+    skills: skills.map(({ name, description, path }) => ({ name, description, path })),
+    cwd,
+    maxTurns,
+  });
+
+  const messages: ChatMessage[] = [
+    { role: "system", content: systemPrompt },
+    ...store.getHistory(sessionId),
+  ];
+
+  const toolSchemas: ToolSpec[] = tools.map((t) => ({
+    name: t.name,
+    description: t.description,
+    parameters: t.parameters,
+    requiresApproval: t.requiresApproval,
+  }));
+
+  let turns = 0;
+  let lastText = "";
+  let stopReason: StopReason = "complete";
+
+  while (true) {
+    if (opts.signal?.aborted) {
+      stopReason = "aborted";
+      break;
+    }
+    if (turns >= maxTurns) {
+      stopReason = "max_turns";
+      break;
+    }
+    turns += 1;
+    yield { type: "turn_start", turn: turns };
+
+    let text = "";
+    let reasoning = "";
+    let finishReason = "stop";
+    const partialCalls: Array<ToolCall | undefined> = [];
+
+    try {
+      const req: CompletionRequest = {
+        baseUrl: resolved.baseUrl,
+        apiKey: resolved.apiKey,
+        model: resolved.model,
+        messages,
+        tools: toolSchemas,
+        signal: opts.signal,
+      };
+      for await (const ev of provider(req)) {
+        if (ev.type === "text_delta") {
+          text += ev.text;
+          yield { type: "text_delta", text: ev.text };
+        } else if (ev.type === "reasoning_delta") {
+          reasoning += ev.text;
+          yield { type: "reasoning_delta", text: ev.text };
+        } else if (ev.type === "tool_call") {
+          const idx = ev.index ?? 0;
+          let call = partialCalls[idx];
+          if (!call) {
+            call = {
+              id: ev.id || `call_${turns}_${idx}`,
+              type: "function",
+              function: { name: "", arguments: "" },
+            };
+            partialCalls[idx] = call;
+          }
+          if (ev.id) call.id = ev.id;
+          if (ev.name) call.function.name = ev.name;
+          if (ev.argumentsDelta) call.function.arguments += ev.argumentsDelta;
+        } else if (ev.type === "finish") {
+          finishReason = ev.finishReason;
+        }
+      }
+    } catch (err) {
+      if (opts.signal?.aborted) {
+        stopReason = "aborted";
+        break;
+      }
+      const message =
+        err instanceof ProviderError || err instanceof Error
+          ? err.message
+          : String(err);
+      yield { type: "error", message };
+      return;
+    }
+
+    const toolCalls = partialCalls.filter((c): c is ToolCall => Boolean(c && c.function.name));
+    lastText = text;
+
+    const assistantMsg: ChatMessage = {
+      role: "assistant",
+      content: text || (toolCalls.length ? null : ""),
+      reasoning: reasoning || undefined,
+      tool_calls: toolCalls.length ? toolCalls : undefined,
+    };
+    // Geçmişe eklemeden önce reasoning'i sakla
+    store.appendMessage(sessionId, {
+      role: "assistant",
+      content: assistantMsg.content,
+      reasoning: assistantMsg.reasoning,
+      tool_calls: assistantMsg.tool_calls,
+    });
+    messages.push(assistantMsg);
+
+    yield { type: "turn_end", turn: turns, finishReason };
+
+    if (toolCalls.length === 0) {
+      stopReason = "complete";
+      break;
+    }
+
+    for (const call of toolCalls) {
+      if (opts.signal?.aborted) {
+        stopReason = "aborted";
+        break;
+      }
+      const name = call.function.name;
+      const tool = toolMap.get(name);
+      const parsedArgs = parseArgs(call.function.arguments);
+      let output = "";
+      let isError = false;
+      let summary: string | undefined;
+      let artifact: Artifact | undefined;
+
+      if (!parsedArgs) {
+        output = `Geçersiz tool argümanları (JSON bekleniyordu): ${call.function.arguments.slice(0, 300)}`;
+        isError = true;
+        yield { type: "tool_call_start", id: call.id, name, args: {}, requiresApproval: false };
+        yield { type: "tool_result", id: call.id, name, output, isError };
+      } else if (!tool) {
+        output = `Bilinmeyen tool: ${name}. Mevcut tool'lar: ${tools.map((t) => t.name).join(", ")}`;
+        isError = true;
+        yield { type: "tool_call_start", id: call.id, name, args: parsedArgs, requiresApproval: false };
+        yield { type: "tool_result", id: call.id, name, output, isError };
+      } else {
+        const needsApproval =
+          Boolean(tool.requiresApproval) &&
+          !opts.autoApprove &&
+          !opts.approvedTools?.has(name);
+
+        yield {
+          type: "tool_call_start",
+          id: call.id,
+          name,
+          args: parsedArgs,
+          requiresApproval: needsApproval,
+        };
+
+        let denied = false;
+        if (needsApproval) {
+          const req: ApprovalRequest = {
+            id: `apr_${randomUUID()}`,
+            tool: name,
+            args: parsedArgs,
+            description: describeApproval(name, parsedArgs),
+          };
+          yield { type: "approval_request", id: req.id, callId: call.id, tool: req.tool, args: req.args, description: req.description };
+
+          let decision: ApprovalDecision = { approved: false };
+          if (opts.onApproval) {
+            const timeoutMs = opts.approvalTimeoutMs ?? 120_000;
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            try {
+              decision = await Promise.race([
+                opts.onApproval(req),
+                new Promise<ApprovalDecision>((resolve) => {
+                  timer = setTimeout(() => resolve({ approved: false }), timeoutMs);
+                }),
+              ]);
+            } catch {
+              decision = { approved: false };
+            } finally {
+              if (timer) clearTimeout(timer);
+            }
+          }
+          yield { type: "approval_resolved", id: req.id, callId: call.id, approved: decision.approved, remember: decision.remember };
+          if (!decision.approved) {
+            denied = true;
+            output = "Kullanıcı bu tool çağrısını reddetti. Komutu çalıştırma; gerekirse alternatif öner veya kullanıcıya sor.";
+            isError = true;
+            summary = "kullanıcı reddetti";
+          } else if (decision.remember) {
+            opts.approvedTools?.add(name);
+          }
+        }
+
+        if (!denied) {
+          try {
+            const result = await tool.execute(parsedArgs, {
+              cwd,
+              sessionId,
+              config,
+              signal: opts.signal,
+              requestApproval: async () => ({ approved: false }),
+            });
+            output = result.output;
+            isError = Boolean(result.isError);
+            summary = result.summary;
+            artifact = result.artifact;
+          } catch (err) {
+            output = `Tool çalıştırılırken hata: ${(err as Error).message}`;
+            isError = true;
+          }
+        }
+
+        yield {
+          type: "tool_result",
+          id: call.id,
+          name,
+          output,
+          isError,
+          summary,
+          artifact,
+        };
+      }
+
+      const toolMsg: ChatMessage = {
+        role: "tool",
+        tool_call_id: call.id,
+        name,
+        content: output,
+      };
+      store.appendMessage(sessionId, toolMsg);
+      messages.push(toolMsg);
+    }
+
+    if (stopReason === "aborted") break;
+  }
+
+  yield { type: "done", sessionId, text: lastText, turns, stopReason };
+}

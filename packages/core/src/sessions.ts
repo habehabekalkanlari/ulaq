@@ -1,0 +1,262 @@
+import { Database } from "bun:sqlite";
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import type { ChatMessage, MessageContent } from "./types";
+
+export interface SessionRow {
+  id: string;
+  title: string;
+  model: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface SessionSummary extends SessionRow {
+  message_count: number;
+}
+
+export interface StoredMessage {
+  id: number;
+  session_id: string;
+  role: ChatMessage["role"];
+  content: MessageContent;
+  reasoning: string | null;
+  tool_calls: ChatMessage["tool_calls"] | null;
+  tool_call_id: string | null;
+  name: string | null;
+  created_at: number;
+}
+
+export interface SearchResult {
+  session_id: string;
+  session_title: string;
+  message_id: number;
+  role: string;
+  snippet: string;
+  created_at: number;
+}
+
+export function contentToText(content: MessageContent | undefined): string {
+  if (!content) return "";
+  if (typeof content === "string") return content;
+  return content
+    .map((p) => (p.type === "text" ? p.text : "[image]"))
+    .join("\n");
+}
+
+export function titleFromText(text: string, max = 64): string {
+  const clean = text.replace(/\s+/g, " ").trim();
+  if (!clean) return "Yeni sohbet";
+  return clean.length > max ? clean.slice(0, max - 1).trimEnd() + "…" : clean;
+}
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS sessions (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  model TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  role TEXT NOT NULL,
+  content TEXT,
+  reasoning TEXT,
+  tool_calls TEXT,
+  tool_call_id TEXT,
+  name TEXT,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, id);
+CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+  content,
+  role,
+  session_id UNINDEXED,
+  message_id UNINDEXED
+);
+`;
+
+/** SQLite + FTS5 oturum ve mesaj deposu. */
+export class SessionStore {
+  readonly db: Database;
+
+  constructor(path: string) {
+    if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
+    this.db = new Database(path, { create: true });
+    this.db.exec("PRAGMA journal_mode = WAL;");
+    this.db.exec("PRAGMA foreign_keys = ON;");
+    this.db.exec(SCHEMA);
+  }
+
+  createSession(opts: { id?: string; title?: string; model?: string } = {}): SessionRow {
+    const now = Date.now();
+    const id = opts.id ?? crypto.randomUUID();
+    const title = (opts.title ?? "Yeni sohbet").trim() || "Yeni sohbet";
+    this.db
+      .query(
+        "INSERT INTO sessions (id, title, model, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+      )
+      .run(id, title, opts.model ?? null, now, now);
+    return { id, title, model: opts.model ?? null, created_at: now, updated_at: now };
+  }
+
+  getSession(id: string): SessionRow | null {
+    return (
+      (this.db
+        .query("SELECT id, title, model, created_at, updated_at FROM sessions WHERE id = ?")
+        .get(id) as SessionRow | null) ?? null
+    );
+  }
+
+  listSessions(): SessionSummary[] {
+    return this.db
+      .query(
+        `SELECT s.id, s.title, s.model, s.created_at, s.updated_at,
+                (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS message_count
+         FROM sessions s
+         ORDER BY s.updated_at DESC, s.created_at DESC`,
+      )
+      .all() as SessionSummary[];
+  }
+
+  renameSession(id: string, title: string): boolean {
+    const res = this.db
+      .query("UPDATE sessions SET title = ?, updated_at = ? WHERE id = ?")
+      .run(title.trim() || "Yeni sohbet", Date.now(), id);
+    return res.changes > 0;
+  }
+
+  deleteSession(id: string): boolean {
+    this.db.query("DELETE FROM messages_fts WHERE session_id = ?").run(id);
+    this.db.query("DELETE FROM messages WHERE session_id = ?").run(id);
+    const res = this.db.query("DELETE FROM sessions WHERE id = ?").run(id);
+    return res.changes > 0;
+  }
+
+  appendMessage(sessionId: string, msg: ChatMessage): StoredMessage {
+    const now = Date.now();
+    const content =
+      msg.content === undefined || msg.content === null
+        ? null
+        : typeof msg.content === "string"
+          ? msg.content
+          : JSON.stringify(msg.content);
+    const toolCalls = msg.tool_calls?.length ? JSON.stringify(msg.tool_calls) : null;
+    const res = this.db
+      .query(
+        `INSERT INTO messages (session_id, role, content, reasoning, tool_calls, tool_call_id, name, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        sessionId,
+        msg.role,
+        content,
+        msg.reasoning ?? null,
+        toolCalls,
+        msg.tool_call_id ?? null,
+        msg.name ?? null,
+        now,
+      );
+    const id = Number(res.lastInsertRowid);
+    this.db.query("UPDATE sessions SET updated_at = ? WHERE id = ?").run(now, sessionId);
+
+    const text = contentToText(msg.content);
+    if (text.trim()) {
+      this.db
+        .query("INSERT INTO messages_fts (content, role, session_id, message_id) VALUES (?, ?, ?, ?)")
+        .run(text, msg.role, sessionId, id);
+    }
+
+    return {
+      id,
+      session_id: sessionId,
+      role: msg.role,
+      content: msg.content ?? null,
+      reasoning: msg.reasoning ?? null,
+      tool_calls: msg.tool_calls ?? null,
+      tool_call_id: msg.tool_call_id ?? null,
+      name: msg.name ?? null,
+      created_at: now,
+    };
+  }
+
+  getMessages(sessionId: string): StoredMessage[] {
+    const rows = this.db
+      .query(
+        `SELECT id, session_id, role, content, reasoning, tool_calls, tool_call_id, name, created_at
+         FROM messages WHERE session_id = ? ORDER BY id ASC`,
+      )
+      .all(sessionId) as any[];
+    return rows.map((r) => this.decodeRow(r));
+  }
+
+  /** Ham ChatMessage listesi (sağlayıcıya gönderilecek geçmiş). */
+  getHistory(sessionId: string): ChatMessage[] {
+    return this.getMessages(sessionId).map((m) => {
+      const out: ChatMessage = { role: m.role, content: m.content };
+      if (m.reasoning) out.reasoning = m.reasoning;
+      if (m.tool_calls) out.tool_calls = m.tool_calls;
+      if (m.tool_call_id) out.tool_call_id = m.tool_call_id;
+      if (m.name) out.name = m.name;
+      return out;
+    });
+  }
+
+  /** FTS5 ile mesaj içeriklerinde arama yapar. */
+  search(query: string, limit = 20): SearchResult[] {
+    const tokens = query.match(/[\p{L}\p{N}_]+/gu) ?? [];
+    if (tokens.length === 0) return [];
+    const ftsQuery = tokens
+      .map((t) => `content:"${t.replace(/"/g, '""')}"*`)
+      .join(" AND ");
+    try {
+      return this.db
+        .query(
+          `SELECT f.session_id AS session_id,
+                  s.title AS session_title,
+                  f.message_id AS message_id,
+                  m.role AS role,
+                  snippet(messages_fts, 0, '<mark>', '</mark>', '…', 12) AS snippet,
+                  m.created_at AS created_at
+           FROM messages_fts f
+           JOIN messages m ON m.id = f.message_id
+           JOIN sessions s ON s.id = f.session_id
+           WHERE messages_fts MATCH ?
+           ORDER BY m.created_at DESC
+           LIMIT ?`,
+        )
+        .all(ftsQuery, limit) as SearchResult[];
+    } catch {
+      return [];
+    }
+  }
+
+  private decodeRow(r: any): StoredMessage {
+    let content: MessageContent = r.content;
+    if (typeof r.content === "string" && r.content.startsWith("[")) {
+      try {
+        const parsed = JSON.parse(r.content);
+        if (Array.isArray(parsed)) content = parsed;
+      } catch {
+        /* düz metin olarak kalır */
+      }
+    }
+    return {
+      id: r.id,
+      session_id: r.session_id,
+      role: r.role,
+      content,
+      reasoning: r.reasoning,
+      tool_calls: r.tool_calls ? JSON.parse(r.tool_calls) : null,
+      tool_call_id: r.tool_call_id,
+      name: r.name,
+      created_at: r.created_at,
+    };
+  }
+
+  close(): void {
+    this.db.close();
+  }
+}

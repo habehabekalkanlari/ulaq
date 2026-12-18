@@ -1,0 +1,90 @@
+export type Role = "system" | "user" | "assistant" | "tool";
+
+export interface TextPart {
+  type: "text";
+  text: string;
+}
+
+export interface ImagePart {
+  type: "image_url";
+  image_url: { url: string };
+}
+
+export type ContentPart = TextPart | ImagePart;
+export type MessageContent = string | ContentPart[] | null;
+
+export interface ToolCall {
+  id: string;
+  type: "function";
+  function: { name: string; arguments: string };
+}
+
+export interface ChatMessage {
+  role: Role;
+  content?: MessageContent;
+  reasoning?: string;
+  tool_calls?: ToolCall[];
+  tool_call_id?: string;
+  name?: string;
+}
+
+export interface Artifact {
+  path: string;
+  content: string;
+  kind: "file";
+}
+
+export interface ToolResult {
+  output: string;
+  isError?: boolean;
+  summary?: string;
+  artifact?: Artifact;
+}
+
+export interface ApprovalRequest {
+  id: string;
+  tool: string;
+  args: Record<string, unknown>;
+  description: string;
+}
+
+export interface ApprovalDecision {
+  approved: boolean;
+  remember?: boolean;
+}
+
+export interface ToolContext {
+  cwd: string;
+  sessionId: string;
+  config: import("./config").UlaqConfig;
+  requestApproval(req: ApprovalRequest): Promise<ApprovalDecision>;
+  signal?: AbortSignal;
+}
+
+export interface ToolDef {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+  requiresApproval?: boolean;
+  execute(args: Record<string, any>, ctx: ToolContext): Promise<ToolResult>;
+}
+
+export interface ProviderEventBase {
+  type: "text_delta" | "reasoning_delta" | "finish";
+}
+
+export type ProviderEvent =
+  | { type: "text_delta"; text: string }
+  | { type: "reasoning_delta"; text: string }
+  | {
+      type: "tool_call";
+      index: number;
+      id?: string;
+      name?: string;
+      argumentsDelta?: string;
+    }
+  | {
+      type: "finish";
+      finishReason: string;
+      usage?: { prompt_tokens?: number; completion_tokens?: number };
+    };

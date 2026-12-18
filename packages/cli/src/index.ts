@@ -1,0 +1,359 @@
+#!/usr/bin/env bun
+import { loadConfig, startServer, type UlaqConfig, type UlaqServer } from "@ulaq/core";
+import { HELP_TEXT, parseArgs, type ParsedArgs } from "./args";
+import { ApiError, UlaqClient } from "./client";
+import { LineReader } from "./line-reader";
+import {
+  firstLine,
+  formatModelList,
+  formatSearchResults,
+  formatSessionList,
+  formatToolCall,
+  maskKey,
+  parseApprovalAnswer,
+  shortId,
+} from "./format";
+
+const VERSION = "0.1.0";
+
+const CHAT_COMMANDS = `/help   komutları göster
+/new   yeni sohbet başlat
+/sessions   oturumları listele
+/session <id>   oturuma geç (id öneki yeter)
+/search <sorgu>   geçmişte ara
+/model [id]   modeli göster / değiştir
+/auto   terminal otomatik onayını aç/kapat
+/exit   çık`;
+
+function printConfig(config: UlaqConfig): void {
+  const lines = [
+    "Ulaq yapılandırması",
+    `  home:       ${config.home}`,
+    `  cwd:        ${config.cwd}`,
+    `  base_url:   ${config.base_url}`,
+    `  api_key:    ${maskKey(config.api_key)}`,
+    `  model:      ${config.model}`,
+    `  port:       ${config.port}`,
+    `  maxTurns:   ${config.maxTurns}`,
+    `  skillsDirs: ${config.skillsDirs.join(", ")}`,
+    "  models:",
+    ...config.models.map(
+      (m) =>
+        `    - ${m.id}${m.label ? ` (${m.label})` : ""} → ${m.base_url} · model=${m.model ?? m.id}`,
+    ),
+  ];
+  if (config.searchUrl) lines.push(`  search_url: ${config.searchUrl}`);
+  console.log(lines.join("\n"));
+}
+
+/** Çalışan sunucuyu kullanır; yoksa bu süreçte core sunucusunu başlatır. */
+async function ensureServer(
+  config: UlaqConfig,
+  portOverride?: number,
+  serverFlag?: string,
+): Promise<{ client: UlaqClient; local?: UlaqServer }> {
+  if (serverFlag) return { client: new UlaqClient(serverFlag) };
+  const port = portOverride ?? config.port;
+  if (port > 0) {
+    const probe = new UlaqClient(`http://127.0.0.1:${port}`);
+    try {
+      const health = await probe.health();
+      if (health?.ok) return { client: probe };
+    } catch {
+      /* sunucu yok, yerelde başlat */
+    }
+  }
+  const local = startServer({ config, port });
+  return { client: new UlaqClient(local.url), local };
+}
+
+function describeError(err: unknown): string {
+  if (err instanceof ApiError) return err.message;
+  if (err instanceof Error) return err.message;
+  return String(err);
+}
+
+async function runServe(config: UlaqConfig, flags: ParsedArgs["flags"]): Promise<void> {
+  const s = startServer({ config, port: flags.port });
+  console.log(`Ulaq sunucusu çalışıyor: ${s.url}`);
+  console.log(`  model: ${config.model} (${config.base_url})`);
+  console.log(`  veri:  ${config.home}`);
+  console.log("  Kapatmak için Ctrl+C");
+  await new Promise<void>((resolve) => {
+    const shutdown = () => {
+      s.stop();
+      resolve();
+    };
+    process.once("SIGINT", shutdown);
+    process.once("SIGTERM", shutdown);
+  });
+}
+
+async function listSessionsCmd(client: UlaqClient): Promise<void> {
+  console.log(formatSessionList(await client.listSessions()));
+}
+
+async function searchCmd(client: UlaqClient, rest: string[]): Promise<void> {
+  const query = rest.join(" ").trim();
+  if (!query) {
+    console.error("Kullanım: ulaq search <sorgu>");
+    process.exitCode = 1;
+    return;
+  }
+  console.log(formatSearchResults(query, await client.search(query)));
+}
+
+async function runChat(
+  config: UlaqConfig,
+  flags: ParsedArgs["flags"],
+  rest: string[],
+): Promise<void> {
+  const { client, local } = await ensureServer(config, flags.port, flags.server);
+  const info = await client.getConfig();
+  let currentModel = info.defaultModel;
+  if (flags.model) {
+    if (info.models.some((m) => m.id === flags.model)) {
+      currentModel = flags.model;
+    } else {
+      console.error(
+        `Uyarı: "${flags.model}" tanımlı değil. Kullanılabilir: ${info.models.map((m) => m.id).join(", ")}`,
+      );
+    }
+  }
+  let sessionId: string | null = flags.session ?? null;
+  if (sessionId) {
+    try {
+      const detail = await client.getSession(sessionId);
+      console.log(`Oturuma devam: ${detail.session.title} [${shortId(sessionId)}]`);
+      currentModel = detail.session.model || currentModel;
+    } catch (err) {
+      console.error(`Oturum bulunamadı: ${describeError(err)}`);
+      sessionId = null;
+    }
+  }
+  let autoApprove = flags.yes;
+  const isTty = Boolean(process.stdout.isTTY);
+  const dim = (s: string) => (isTty ? `\x1b[2m${s}\x1b[0m` : s);
+
+  const reader = new LineReader(process.stdin);
+  const ask = (prompt: string) => reader.next(prompt);
+
+  console.log(
+    `Ulaq ${VERSION} · model: ${currentModel} · sunucu: ${client.baseUrl}${autoApprove ? " · oto-onay AÇIK" : ""}`,
+  );
+  console.log("Yazmaya başlayın. Komutlar için /help, çıkmak için /exit.");
+
+  const sendMessage = async (message: string): Promise<void> => {
+    let reasoningShown = false;
+    let textShown = false;
+    const endLine = () => {
+      if (reasoningShown || textShown) {
+        process.stdout.write("\n");
+        reasoningShown = false;
+        textShown = false;
+      }
+    };
+
+    try {
+      await client.streamChat(
+        { sessionId, message, model: currentModel, autoApprove },
+        async (ev) => {
+          switch (ev.type) {
+            case "session":
+              if (!sessionId) sessionId = ev.sessionId;
+              break;
+            case "reasoning_delta":
+              if (!reasoningShown) {
+                process.stdout.write(dim("düşünüyor… "));
+                reasoningShown = true;
+              }
+              process.stdout.write(dim(ev.text));
+              break;
+            case "text_delta":
+              if (reasoningShown && !textShown) {
+                process.stdout.write("\n");
+                reasoningShown = false;
+              }
+              process.stdout.write(ev.text);
+              textShown = true;
+              break;
+            case "tool_call_start":
+              endLine();
+              process.stdout.write(dim(formatToolCall(ev.name, ev.args)) + "\n");
+              break;
+            case "approval_request": {
+              const answer = await ask(
+                `  Onay gerekiyor: ${ev.description}\n  [e]vet / [h]ayır / [t]üm oturum için evet: `,
+              );
+              const decision = answer === null ? { approved: false } : parseApprovalAnswer(answer);
+              await client.approve(ev.id, decision);
+              break;
+            }
+            case "tool_result": {
+              const mark = ev.isError ? "✗" : "✓";
+              const detail = ev.summary ?? firstLine(ev.output);
+              process.stdout.write(dim(`  ${mark} ${detail}`) + "\n");
+              break;
+            }
+            case "done":
+              endLine();
+              if (ev.stopReason === "max_turns") {
+                process.stdout.write(dim(`(tur bütçesi doldu: ${ev.turns} tur)\n`));
+              } else if (ev.stopReason === "aborted") {
+                process.stdout.write(dim("(iptal edildi)\n"));
+              }
+              break;
+            case "error":
+              endLine();
+              process.stdout.write(`Hata: ${ev.message}\n`);
+              break;
+            default:
+              break;
+          }
+        },
+      );
+    } catch (err) {
+      endLine();
+      process.stdout.write(`Hata: ${describeError(err)}\n`);
+    }
+  };
+
+  let oneShotDone = false;
+  const handleCommand = async (line: string): Promise<"exit" | void> => {
+    const [cmd, ...args] = line.trim().split(/\s+/);
+    switch (cmd) {
+      case "/exit":
+      case "/quit":
+        return "exit";
+      case "/help":
+        console.log(CHAT_COMMANDS);
+        return;
+      case "/new":
+        sessionId = null;
+        console.log("Yeni sohbet başladı.");
+        return;
+      case "/sessions":
+        await listSessionsCmd(client);
+        return;
+      case "/session": {
+        const wanted = args[0];
+        if (!wanted) {
+          console.log("Kullanım: /session <id>");
+          return;
+        }
+        const sessions = await client.listSessions();
+        const match = sessions.find((s) => s.id === wanted || s.id.startsWith(wanted));
+        if (!match) {
+          console.log(`Oturum bulunamadı: ${wanted}`);
+          return;
+        }
+        sessionId = match.id;
+        console.log(`Oturuma geçildi: ${match.title} [${shortId(match.id)}]`);
+        return;
+      }
+      case "/search": {
+        const q = args.join(" ");
+        if (!q) {
+          console.log("Kullanım: /search <sorgu>");
+          return;
+        }
+        console.log(formatSearchResults(q, await client.search(q)));
+        return;
+      }
+      case "/model": {
+        if (!args[0]) {
+          console.log(formatModelList(info.models, currentModel));
+          return;
+        }
+        if (!info.models.some((m) => m.id === args[0])) {
+          console.log(
+            `Bilinmeyen model: ${args[0]}. Kullanılabilir: ${info.models.map((m) => m.id).join(", ")}`,
+          );
+          return;
+        }
+        currentModel = args[0];
+        console.log(`Model değiştirildi: ${currentModel}`);
+        return;
+      }
+      case "/auto":
+        autoApprove = !autoApprove;
+        console.log(`Otomatik onay: ${autoApprove ? "AÇIK" : "KAPALI"}`);
+        return;
+      default:
+        console.log(`Bilinmeyen komut: ${cmd}. /help yazın.`);
+    }
+  };
+
+  if (rest.length > 0) {
+    await sendMessage(rest.join(" "));
+    if (flags.once) {
+      reader.close();
+      local?.stop();
+      return;
+    }
+  }
+
+  while (!oneShotDone) {
+    const line = await ask("› ");
+    if (line === null) break;
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    if (trimmed.startsWith("/")) {
+      const result = await handleCommand(trimmed);
+      if (result === "exit") break;
+      continue;
+    }
+    await sendMessage(trimmed);
+  }
+
+  reader.close();
+  local?.stop();
+}
+
+async function main(): Promise<void> {
+  const args = parseArgs(process.argv.slice(2));
+  if (args.error) {
+    console.error(`Hata: ${args.error}\n`);
+    console.error(HELP_TEXT);
+    process.exitCode = 1;
+    return;
+  }
+  if (args.command === "help") {
+    console.log(HELP_TEXT);
+    return;
+  }
+  if (args.command === "version") {
+    console.log(`ulaq ${VERSION}`);
+    return;
+  }
+
+  const config = loadConfig();
+
+  if (args.command === "config") {
+    printConfig(config);
+    return;
+  }
+
+  if (args.command === "serve") {
+    await runServe(config, args.flags);
+    return;
+  }
+
+  if (args.command === "sessions" || args.command === "search") {
+    const { client, local } = await ensureServer(config, args.flags.port, args.flags.server);
+    try {
+      if (args.command === "sessions") await listSessionsCmd(client);
+      else await searchCmd(client, args.rest);
+    } finally {
+      local?.stop();
+    }
+    return;
+  }
+
+  await runChat(config, args.flags, args.rest);
+}
+
+main().catch((err) => {
+  console.error(`Hata: ${describeError(err)}`);
+  process.exit(1);
+});

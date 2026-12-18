@@ -1,0 +1,212 @@
+import { useState } from "react";
+import { artifactForTool, statusLabel, summarizeArgs } from "../history";
+import type {
+  ApprovalDecision,
+  Artifact,
+  AssistantItem,
+  ChatItem,
+  UiToolCall,
+  UserItem,
+} from "../types";
+
+export interface MessageListProps {
+  items: ChatItem[];
+  onApproval(tool: UiToolCall, decision: ApprovalDecision): void | Promise<void>;
+  onOpenArtifact(artifact: Artifact): void;
+}
+
+function UserBubble({ item }: { item: UserItem }) {
+  return (
+    <article className="msg msg-user" aria-label="Senin mesajın">
+      <div className="user-bubble">
+        {item.text && <p>{item.text}</p>}
+        {item.images.length > 0 && (
+          <div className="user-images">
+            {item.images.map((src, i) => (
+              <img key={i} src={src} alt="Eklenen görsel" />
+            ))}
+          </div>
+        )}
+      </div>
+    </article>
+  );
+}
+
+export interface ToolCardProps {
+  tool: UiToolCall;
+  onApproval(tool: UiToolCall, decision: ApprovalDecision): void | Promise<void>;
+  onOpenArtifact(artifact: Artifact): void;
+}
+
+export function ToolCard({ tool, onApproval, onOpenArtifact }: ToolCardProps) {
+  const [expanded, setExpanded] = useState(false);
+  const artifact = artifactForTool(tool);
+  const argSummary = summarizeArgs(tool.args);
+  const canExpand = Boolean(tool.output) || Boolean(tool.description);
+
+  return (
+    <div className={`tool-card tool-${tool.status}`} data-status={tool.status}>
+      <button
+        type="button"
+        className="tool-head"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((v) => !v)}
+      >
+        <span className={`tool-dot ${tool.status}`} aria-hidden="true" />
+        <span className="tool-name">{tool.name}</span>
+        {argSummary && <span className="tool-args">{argSummary}</span>}
+        <span className="tool-status">{statusLabel(tool.status)}</span>
+      </button>
+
+      {canExpand && expanded && (
+        <div className="tool-detail">
+          {tool.summary && <div className="tool-summary">{tool.summary}</div>}
+          {tool.output && (
+            <pre className="tool-output" aria-label={`${tool.name} çıktısı`}>
+              {tool.output}
+            </pre>
+          )}
+        </div>
+      )}
+
+      {tool.status === "awaiting_approval" && (
+        <div className="approval" role="group" aria-label="Onay isteği">
+          <p className="approval-desc">{tool.description ?? "Bu tool çağrısı onay bekliyor."}</p>
+          <div className="approval-actions">
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => onApproval(tool, { approved: true })}
+            >
+              Onayla
+            </button>
+            <button
+              type="button"
+              className="btn-danger"
+              onClick={() => onApproval(tool, { approved: false })}
+            >
+              Reddet
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => onApproval(tool, { approved: true, remember: true })}
+            >
+              Bu oturumda hep onayla
+            </button>
+          </div>
+        </div>
+      )}
+
+      {artifact && tool.status === "done" && (
+        <div className="tool-actions">
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => onOpenArtifact(artifact)}
+          >
+            Dosyayı aç
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ReasoningBlock({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="reasoning">
+      <button
+        type="button"
+        className="reasoning-toggle"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className="chevron" aria-hidden="true">
+          ▶
+        </span>
+        <span>{open ? "Düşünceyi gizle" : "Düşünce"}</span>
+      </button>
+      {open && (
+        <div className="reasoning-body" aria-label="Model düşüncesi">
+          {text}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function AssistantBlock({
+  item,
+  onApproval,
+  onOpenArtifact,
+}: {
+  item: AssistantItem;
+  onApproval: MessageListProps["onApproval"];
+  onOpenArtifact: MessageListProps["onOpenArtifact"];
+}) {
+  return (
+    <article
+      className={`msg msg-assistant${item.continuation ? " msg-continuation" : ""}`}
+      aria-label="Ulaq cevabı"
+    >
+      {item.continuation ? (
+        <span className="avatar-spacer" aria-hidden="true" />
+      ) : (
+        <span className="avatar" aria-hidden="true">
+          U
+        </span>
+      )}
+      <div className="assistant-body">
+        {item.reasoning && <ReasoningBlock text={item.reasoning} />}
+        {(item.text || item.streaming) && (
+          <div className="msg-text">
+            {item.text}
+            {item.streaming && (
+              <span className="cursor" aria-hidden="true">
+                ▍
+              </span>
+            )}
+          </div>
+        )}
+        {item.tools.length > 0 && (
+          <div className="tools">
+            {item.tools.map((tool) => (
+              <ToolCard
+                key={tool.id}
+                tool={tool}
+                onApproval={onApproval}
+                onOpenArtifact={onOpenArtifact}
+              />
+            ))}
+          </div>
+        )}
+        {item.note && <div className="msg-note">{item.note}</div>}
+      </div>
+    </article>
+  );
+}
+
+export default function MessageList({
+  items,
+  onApproval,
+  onOpenArtifact,
+}: MessageListProps) {
+  return (
+    <div className="messages" role="log" aria-label="Sohbet">
+      {items.map((item) =>
+        item.kind === "user" ? (
+          <UserBubble key={item.id} item={item} />
+        ) : (
+          <AssistantBlock
+            key={item.id}
+            item={item}
+            onApproval={onApproval}
+            onOpenArtifact={onOpenArtifact}
+          />
+        ),
+      )}
+    </div>
+  );
+}

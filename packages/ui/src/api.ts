@@ -1,0 +1,160 @@
+import type {
+  ApprovalDecision,
+  ChatMessagePart,
+  SearchResult,
+  ServerConfig,
+  SessionRow,
+  SessionSummary,
+  StoredMessage,
+} from "./types";
+
+export const API_BASE: string =
+  ((import.meta as any).env?.VITE_CORE_URL as string | undefined) ?? "";
+
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(API_BASE + path, init);
+  } catch (err) {
+    throw new ApiError(`Sunucuya bağlanılamadı: ${(err as Error).message}`, 0);
+  }
+  const text = await res.text();
+  if (!res.ok) {
+    let message = text;
+    try {
+      message = JSON.parse(text).error ?? text;
+    } catch {
+      /* düz metin */
+    }
+    throw new ApiError(message || `HTTP ${res.status}`, res.status);
+  }
+  if (!text) return undefined as T;
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new ApiError("Sunucu yanıtı JSON değil", res.status);
+  }
+}
+
+export interface ChatRequest {
+  sessionId?: string | null;
+  message: string | ChatMessagePart[];
+  model?: string;
+  autoApprove?: boolean;
+}
+
+/**
+ * POST /api/chat SSE akışını tüketir. onEvent await edilir; onay gerektiğinde
+ * arayüz aynı anda POST /api/approvals çağrısı yapabilir.
+ */
+export async function streamChat(
+  body: ChatRequest,
+  onEvent: (ev: any) => void | Promise<void>,
+  signal?: AbortSignal,
+): Promise<void> {
+  let res: Response;
+  try {
+    res = await fetch(API_BASE + "/api/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "text/event-stream" },
+      body: JSON.stringify(body),
+      signal,
+    });
+  } catch (err) {
+    if ((err as Error).name === "AbortError") return;
+    throw new ApiError(`Sunucuya bağlanılamadı: ${(err as Error).message}`, 0);
+  }
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    let message = text;
+    try {
+      message = JSON.parse(text).error ?? text;
+    } catch {
+      /* düz metin */
+    }
+    throw new ApiError(message || `HTTP ${res.status}`, res.status);
+  }
+  if (!res.body) throw new ApiError("Sunucu akış gövdesi döndürmedi", res.status);
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  const handleLine = async (raw: string) => {
+    const line = raw.trim();
+    if (!line.startsWith("data:")) return;
+    const data = line.slice(5).trim();
+    if (!data) return;
+    let ev: any;
+    try {
+      ev = JSON.parse(data);
+    } catch {
+      return;
+    }
+    await onEvent(ev);
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let idx: number;
+    while ((idx = buffer.indexOf("\n")) >= 0) {
+      const line = buffer.slice(0, idx);
+      buffer = buffer.slice(idx + 1);
+      await handleLine(line);
+    }
+  }
+  if (buffer.trim()) await handleLine(buffer);
+}
+
+export const api = {
+  getConfig: () => request<ServerConfig>("/api/config"),
+
+  async listSessions(): Promise<SessionSummary[]> {
+    return (await request<{ sessions: SessionSummary[] }>("/api/sessions")).sessions;
+  },
+
+  getSession(id: string): Promise<{ session: SessionRow; messages: StoredMessage[] }> {
+    return request(`/api/sessions/${encodeURIComponent(id)}`);
+  },
+
+  async deleteSession(id: string): Promise<void> {
+    await request(`/api/sessions/${encodeURIComponent(id)}`, { method: "DELETE" });
+  },
+
+  async createSession(title?: string, model?: string): Promise<SessionRow> {
+    return (
+      await request<{ session: SessionRow }>("/api/sessions", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ title, model }),
+      })
+    ).session;
+  },
+
+  async search(query: string, limit = 20): Promise<SearchResult[]> {
+    return (
+      await request<{ results: SearchResult[] }>(
+        `/api/search?q=${encodeURIComponent(query)}&limit=${limit}`,
+      )
+    ).results;
+  },
+
+  async approve(id: string, decision: ApprovalDecision): Promise<void> {
+    await request(`/api/approvals/${encodeURIComponent(id)}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(decision),
+    });
+  },
+};

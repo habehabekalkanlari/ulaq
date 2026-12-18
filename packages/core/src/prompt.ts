@@ -1,0 +1,94 @@
+import type { UlaqConfig } from "./config";
+import { MEMORY_LIMIT, USER_LIMIT } from "./memory";
+import type { SkillIndexEntry } from "./skills";
+
+export interface SystemPromptInput {
+  config: UlaqConfig;
+  memory: string;
+  user: string;
+  skills: SkillIndexEntry[];
+  cwd?: string;
+  date?: Date;
+  maxTurns?: number;
+}
+
+export function buildSystemPrompt(input: SystemPromptInput): string {
+  const { config } = input;
+  const cwd = input.cwd ?? config.cwd;
+  const now = input.date ?? new Date();
+  const maxTurns = input.maxTurns ?? config.maxTurns;
+  const toolNames = ["terminal", "read_file", "write_file", "list_files", "web_search", "memory", "skill_view"];
+
+  const parts: string[] = [];
+
+  parts.push(
+    `You are Ulaq, a local, open-source AI agent running on the user's machine. ` +
+      `You are helpful, direct, and careful with actions that change the system. ` +
+      `Reply in the language the user writes in.`,
+  );
+
+  parts.push(
+    [
+      "## Environment",
+      `- Working directory: ${cwd}`,
+      `- Date: ${now.toISOString().slice(0, 10)}`,
+      `- Platform: ${process.platform} ${process.arch}`,
+      `- Default model: ${config.model}`,
+    ].join("\n"),
+  );
+
+  parts.push(
+    [
+      "## Tools",
+      `Available tools: ${toolNames.join(", ")}.`,
+      "- terminal runs shell commands and ALWAYS requires explicit user approval; never assume approval. If the user denies a command, respect it and propose an alternative.",
+      "- Use read_file/list_files before writing code so your edits match what exists.",
+      "- web_search queries the web; cite the URLs you used when answering from search results.",
+      "- skill_view opens the full instructions of a skill listed below. Open a skill before following it.",
+      "- memory manages persistent notes (see below). Save durable facts about the user or ongoing work with it; keep entries short.",
+    ].join("\n"),
+  );
+
+  parts.push(
+    [
+      "## Memory rules",
+      `- MEMORY.md limit: ${MEMORY_LIMIT} chars. USER.md limit: ${USER_LIMIT} chars.`,
+      "- The memory tool refuses writes that exceed the limit. When that happens, summarize and compress the content with action=\"rewrite\" so it fits, then continue.",
+      "- Never store secrets, tokens, or passwords in memory.",
+    ].join("\n"),
+  );
+
+  const memory = input.memory.trim();
+  parts.push(
+    memory
+      ? `## MEMORY.md (${memory.length}/${MEMORY_LIMIT} chars)\n${memory}`
+      : "## MEMORY.md (empty)\n(no saved notes yet)",
+  );
+
+  const user = input.user.trim();
+  parts.push(
+    user
+      ? `## USER.md (${user.length}/${USER_LIMIT} chars)\n${user}`
+      : "## USER.md (empty)\n(no user profile yet)",
+  );
+
+  if (input.skills.length > 0) {
+    const lines = input.skills.map((s) => `- ${s.name}: ${s.description}`);
+    parts.push(
+      `## Skills\nCall skill_view(name) to load a skill's full instructions before using it.\n${lines.join("\n")}`,
+    );
+  } else {
+    parts.push("## Skills\n(no skills installed)");
+  }
+
+  parts.push(
+    [
+      "## Working style",
+      "- Do the work with tools instead of guessing; verify results before claiming success.",
+      `- You have a budget of ${maxTurns} model turns per user request. Keep answers concise and finish within it.`,
+      "- When you finish, give a short, concrete summary of what changed and what was verified.",
+    ].join("\n"),
+  );
+
+  return parts.join("\n\n");
+}

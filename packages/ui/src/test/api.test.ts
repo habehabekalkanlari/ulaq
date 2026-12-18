@@ -1,0 +1,181 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { ApiError, api, streamChat } from "../api";
+
+const originalFetch = globalThis.fetch;
+
+afterEach(() => {
+  globalThis.fetch = originalFetch;
+});
+
+function sseResponse(chunks: string[], status = 200): Response {
+  const enc = new TextEncoder();
+  return new Response(
+    new ReadableStream({
+      start(controller) {
+        for (const c of chunks) controller.enqueue(enc.encode(c));
+        controller.close();
+      },
+    }),
+    { status, headers: { "content-type": "text/event-stream" } },
+  );
+}
+
+describe("streamChat", () => {
+  test("SSE parçalarını olaylara çevirir, onEvent'i await eder ve sırayı korur", async () => {
+    let sentBody: any = null;
+    globalThis.fetch = (async (input: any, init: any) => {
+      sentBody = { url: String(input), ...init, parsedBody: JSON.parse(init.body) };
+      return sseResponse([
+        'data: {"type":"session","sessionId":"s1"}\n\n',
+        'data: {"type":"text_del',
+        'ta","text":"Mer"}\ndata: {"type":"text_delta","text":"haba"}\n\n',
+        'data: {"type":"done","stopReason":"complete"}\n\n',
+      ]);
+    }) as any;
+
+    const events: any[] = [];
+    const order: string[] = [];
+    await streamChat(
+      { sessionId: null, message: "selam", model: "m1" },
+      async (ev) => {
+        order.push(`start:${ev.type}`);
+        events.push(ev);
+        await new Promise((r) => setTimeout(r, 1));
+        order.push(`end:${ev.type}`);
+      },
+    );
+
+    expect(sentBody.url).toBe("/api/chat");
+    expect(sentBody.method).toBe("POST");
+    expect(sentBody.parsedBody).toEqual({ sessionId: null, message: "selam", model: "m1" });
+    expect(sentBody.headers["content-type"]).toBe("application/json");
+    expect(events.map((e) => e.type)).toEqual(["session", "text_delta", "text_delta", "done"]);
+    expect(events[1].text + events[2].text).toBe("Merhaba");
+    expect(order).toEqual([
+      "start:session",
+      "end:session",
+      "start:text_delta",
+      "end:text_delta",
+      "start:text_delta",
+      "end:text_delta",
+      "start:done",
+      "end:done",
+    ]);
+  });
+
+  test("bozuk JSON satırları ve yorum satırlarını yoksayar", async () => {
+    globalThis.fetch = (async () =>
+      sseResponse([
+        ": keep-alive\n\n",
+        "data: bozuk\n\n",
+        'data: {"type":"done"}\n\n',
+      ])) as any;
+    const events: any[] = [];
+    await streamChat({ message: "x" }, (ev) => {
+      events.push(ev);
+    });
+    expect(events).toEqual([{ type: "done" }]);
+  });
+
+  test("HTTP hata yanıtı ApiError fırlatır", async () => {
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ error: "Geçersiz istek" }), {
+        status: 400,
+        headers: { "content-type": "application/json" },
+      })) as any;
+    let caught: any;
+    try {
+      await streamChat({ message: "" }, () => {});
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(ApiError);
+    expect(caught.status).toBe(400);
+    expect(caught.message).toBe("Geçersiz istek");
+  });
+
+  test("ağ hatası ApiError (status 0) olur; iptal sessizce döner", async () => {
+    globalThis.fetch = (async () => {
+      throw new Error("ağ yok");
+    }) as any;
+    await expect(streamChat({ message: "x" }, () => {})).rejects.toBeInstanceOf(ApiError);
+
+    globalThis.fetch = (async () => {
+      const err = new Error("aborted");
+      err.name = "AbortError";
+      throw err;
+    }) as any;
+    await expect(streamChat({ message: "x" }, () => {})).resolves.toBeUndefined();
+  });
+});
+
+describe("api yardımcıları", () => {
+  test("getConfig, listSessions, search, deleteSession, approve doğru istek atar", async () => {
+    const calls: any[] = [];
+    globalThis.fetch = (async (input: any, init?: any) => {
+      const url = String(input);
+      calls.push({ url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(init.body) : undefined });
+      if (url === "/api/config") {
+        return new Response(
+          JSON.stringify({
+            name: "ulaq",
+            version: "0.1.0",
+            defaultModel: "a",
+            models: [{ id: "a", label: "A", model: "a", base_url: "http://x" }],
+            cwd: "/tmp",
+            memoryLimits: { memory: 2200, user: 1375 },
+          }),
+          { headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url === "/api/sessions") {
+        return new Response(JSON.stringify({ sessions: [{ id: "s1", title: "t" }] }), {
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.startsWith("/api/search")) {
+        return new Response(JSON.stringify({ results: [{ session_id: "s1" }] }), {
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url === "/api/sessions/s1" && init?.method === "DELETE") {
+        return new Response(JSON.stringify({ ok: true }), {
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url === "/api/approvals/apr1") {
+        return new Response(JSON.stringify({ ok: true }), {
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ error: "yok" }), { status: 404 });
+    }) as any;
+
+    const cfg = await api.getConfig();
+    expect(cfg.defaultModel).toBe("a");
+    const sessions = await api.listSessions();
+    expect(sessions[0].id).toBe("s1");
+    const results = await api.search("kedi & köpek");
+    expect(results).toHaveLength(1);
+    await api.deleteSession("s1");
+    await api.approve("apr1", { approved: true, remember: true });
+
+    expect(calls.map((c) => `${c.method} ${c.url.split("?")[0]}`)).toEqual([
+      "GET /api/config",
+      "GET /api/sessions",
+      "GET /api/search",
+      "DELETE /api/sessions/s1",
+      "POST /api/approvals/apr1",
+    ]);
+    expect(calls[2].url).toContain("q=kedi%20%26%20k%C3%B6pek");
+    expect(calls[4].body).toEqual({ approved: true, remember: true });
+
+    await expect(api.getSession("yok")).rejects.toBeInstanceOf(ApiError);
+  });
+
+  test("JSON olmayan yanıt ApiError olur", async () => {
+    globalThis.fetch = (async () =>
+      new Response("<html>hata</html>", { status: 200 })) as any;
+    await expect(api.listSessions()).rejects.toBeInstanceOf(ApiError);
+  });
+});
