@@ -26,6 +26,7 @@ export function buildSystemPrompt(input: SystemPromptInput): string {
     "memory",
     "skill_view",
     "delegate_task",
+    "cron",
   ];
 
   const parts: string[] = [];
@@ -56,6 +57,7 @@ export function buildSystemPrompt(input: SystemPromptInput): string {
       "- skill_view opens the full instructions of a skill listed below. Open a skill before following it.",
       "- memory manages persistent notes (see below). Save durable facts about the user or ongoing work with it; keep entries short.",
       "- delegate_task spawns subagents with isolated context and a 15-turn budget for independent or parallel work (roles: kodcu, testci, hata-avcisi, arastirmaci, elestirmen; up to 4 concurrently). Each returns a concise summary that you must relay or integrate.",
+      "- cron manages scheduled tasks (~/.ulaq/cron.json): prompt jobs run through this same loop; script jobs run a shell command without model tokens. Schedules: \"30dk\", \"her gun 09:00\", or a 5-field cron expression.",
     ].join("\n"),
   );
 

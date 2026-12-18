@@ -1,5 +1,5 @@
 export interface ParsedArgs {
-  command: "chat" | "serve" | "sessions" | "search" | "config" | "help" | "version";
+  command: "chat" | "serve" | "sessions" | "search" | "config" | "help" | "version" | "cron";
   rest: string[];
   flags: {
     yes: boolean;
@@ -12,7 +12,7 @@ export interface ParsedArgs {
   error?: string;
 }
 
-const COMMANDS = new Set(["chat", "serve", "sessions", "search", "config", "help", "version"]);
+const COMMANDS = new Set(["chat", "serve", "sessions", "search", "config", "help", "version", "cron"]);
 
 export function parseArgs(argv: string[]): ParsedArgs {
   const flags: ParsedArgs["flags"] = { yes: false, once: false };
@@ -85,6 +85,10 @@ Kullanım:
   ulaq sessions                            Kayıtlı oturumları listele
   ulaq search <sorgu>                      Oturumlarda FTS5 araması yap
   ulaq config                              Çözümlenmiş yapılandırmayı göster
+  ulaq cron list                           Zamanlanmış görevleri listele
+  ulaq cron add <zamanlama> <prompt...>    Zamanlanmış LLM görevi ekle
+  ulaq cron add <zamanlama> --script "..." Script modu: tokensız komut
+  ulaq cron remove <id>                    Zamanlanmış görevi kaldır
   ulaq help                                Bu yardımı göster
 
 Seçenekler:

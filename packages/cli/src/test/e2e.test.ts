@@ -145,6 +145,49 @@ describe("ulaq CLI uçtan uca", () => {
     expect(res.stderr).toContain("Bilinmeyen seçenek");
     expect(res.stderr).toContain("Kullanım:");
   }, 25000);
+
+  test("cron add/list/remove: komut cron.json'a yazar ve listeler", async () => {
+    const added = await runCli(
+      ["cron", "add", "her gun 09:00", "Günlük özet", "--name", "gunluk"],
+      "",
+    );
+    expect(added.exitCode).toBe(0);
+    expect(added.stdout).toContain("Eklendi:");
+    expect(added.stdout).toContain("her gun 09:00");
+
+    const scripted = await runCli(
+      ["cron", "add", "30dk", "--script", "echo naber", "--name", "naber"],
+      "",
+    );
+    expect(scripted.exitCode).toBe(0);
+
+    const { readFileSync } = await import("node:fs");
+    const jobs = JSON.parse(readFileSync(join(home, "cron.json"), "utf8"));
+    expect(jobs).toHaveLength(2);
+    expect(jobs[0]).toMatchObject({
+      schedule: "her gun 09:00",
+      prompt: "Günlük özet",
+      name: "gunluk",
+    });
+    expect(jobs[1]).toMatchObject({ schedule: "30dk", script: "echo naber", name: "naber" });
+
+    const listed = await runCli(["cron", "list"], "");
+    expect(listed.exitCode).toBe(0);
+    expect(listed.stdout).toContain("gunluk");
+    expect(listed.stdout).toContain("naber");
+
+    const removed = await runCli(["cron", "remove", jobs[0].id.slice(0, 7)], "");
+    expect(removed.exitCode).toBe(0);
+    expect(removed.stdout).toContain("Kaldırıldı");
+
+    const after = JSON.parse(readFileSync(join(home, "cron.json"), "utf8"));
+    expect(after).toHaveLength(1);
+    expect(after[0].name).toBe("naber");
+
+    const bad = await runCli(["cron", "add", "saçma", "x"], "");
+    expect(bad.exitCode).toBe(1);
+    expect(bad.stderr).toContain("Hata:");
+  }, 25000);
 });
 
 async function fetchSessionCount(): Promise<number> {

@@ -2,6 +2,7 @@
 import { loadConfig, startServer, type UlaqConfig, type UlaqServer } from "@ulaq/core";
 import { HELP_TEXT, parseArgs, type ParsedArgs } from "./args";
 import { ApiError, UlaqClient } from "./client";
+import { runCronCli } from "./cron-cli";
 import { LineReader } from "./line-reader";
 import {
   firstLine,
@@ -330,7 +331,13 @@ async function runChat(
 }
 
 async function main(): Promise<void> {
-  const args = parseArgs(process.argv.slice(2));
+  const rawArgs = process.argv.slice(2);
+  if (rawArgs[0] === "cron") {
+    const config = loadConfig();
+    process.exitCode = await runCronCli(config, rawArgs.slice(1));
+    return;
+  }
+  const args = parseArgs(rawArgs);
   if (args.error) {
     console.error(`Hata: ${args.error}\n`);
     console.error(HELP_TEXT);

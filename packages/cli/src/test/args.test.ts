@@ -16,6 +16,8 @@ describe("parseArgs", () => {
     const s = parseArgs(["search", "bun", "sqlite"]);
     expect(s.command).toBe("search");
     expect(s.rest).toEqual(["bun", "sqlite"]);
+    expect(parseArgs(["cron", "list"]).command).toBe("cron");
+    expect(parseArgs(["cron", "list"]).rest).toEqual(["list"]);
     const c = parseArgs(["selam", "nasılsın"]);
     expect(c.command).toBe("chat");
     expect(c.rest).toEqual(["selam", "nasılsın"]);
@@ -51,5 +53,6 @@ describe("parseArgs", () => {
     expect(HELP_TEXT).toContain("--yes");
     expect(HELP_TEXT).toContain("~/.ulaq/config.yaml");
     expect(HELP_TEXT).toContain("ULAQ_API_KEY");
+    expect(HELP_TEXT).toContain("ulaq cron list");
   });
 });

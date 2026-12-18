@@ -2,6 +2,7 @@ import { existsSync, statSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 import { runAgent, type AgentEvent } from "./agent";
 import { loadConfig, publicModels, ulaqHome, type UlaqConfig } from "./config";
+import { CronScheduler } from "./cron";
 import { SkillUsageStore, runCurator } from "./curator";
 import { errorMessage, logError } from "./log";
 import { MEMORY_LIMIT, MemoryStore, USER_LIMIT } from "./memory";
@@ -15,6 +16,9 @@ export interface ServerOptions {
   port?: number;
   uiDistDir?: string;
   approvalTimeoutMs?: number;
+  /** false ise cron zamanlayıcısı başlatılmaz (varsayılan: açık). */
+  cron?: boolean;
+  cronTickMs?: number;
 }
 
 export interface UlaqServer {
@@ -22,6 +26,7 @@ export interface UlaqServer {
   url: string;
   port: number;
   store: SessionStore;
+  scheduler: CronScheduler;
   stop(): void;
 }
 
@@ -355,12 +360,17 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
     fetch: fetchHandler,
   });
 
+  const scheduler = new CronScheduler({ config, store, intervalMs: opts.cronTickMs });
+  if (opts.cron !== false) scheduler.start();
+
   return {
     server,
     url: `http://127.0.0.1:${server.port}`,
     port: server.port ?? opts.port ?? config.port,
     store,
+    scheduler,
     stop() {
+      scheduler.stop();
       for (const p of pendingApprovals.values()) p.resolve({ approved: false });
       pendingApprovals.clear();
       server.stop(true);

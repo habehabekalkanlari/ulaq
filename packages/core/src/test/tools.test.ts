@@ -236,7 +236,7 @@ describe("createToolRegistry", () => {
     });
     const names = registry.map((t) => t.name).sort();
     expect(names).toEqual(
-      ["list_files", "memory", "read_file", "skill_view", "terminal", "web_search", "write_file"].sort(),
+      ["list_files", "memory", "read_file", "skill_view", "terminal", "web_search", "write_file", "cron"].sort(),
     );
     const terminal = registry.find((t) => t.name === "terminal")!;
     expect(terminal.requiresApproval).toBe(true);
