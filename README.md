@@ -251,7 +251,7 @@ packages/cli    `ulaq` komutu (chat/serve/sessions/search/config/cron/gateway)
 - **Arayüz** (`packages/ui`): sidebar (yeni sohbet, FTS arama, oturum geçmişi),
   karşılama + 4 öneri kartı, streaming cevap, açılır reasoning, tool kartları
   (durum, çıktı, onay butonları), subagent kartları (rol/görev/durum/özet), model
-  fallback notu, model seçici, görsel ekleme (data URL ile multimodal), `write_file`
+  fallback notu, bağlam sıkıştırma notu, model seçici, görsel ekleme (data URL ile multimodal), `write_file`
   için artifact paneli. Tasarım tokenları `DESIGN.md` içinde.
 
 ## Test
@@ -262,7 +262,7 @@ bun run typecheck   # tsc --noEmit (tüm paketler)
 bun run build       # UI üretim derlemesi
 ```
 
-Faz 2 sonu itibarıyla: **263 test** (core 185, cli 32, ui 46) — `bun run typecheck` temiz.
+Faz 2 sonu itibarıyla: **266 test** (core 186, cli 32, ui 48) — `bun run typecheck` temiz.
 
 Testler gerçek `bun:sqlite` veritabanı, gerçek HTTP/SSE sunucusu, SSE taklidi yapan
 yerel bir mock sağlayıcı, stdio konuşan yerel bir mock MCP sunucusu, sahte Telegram API
