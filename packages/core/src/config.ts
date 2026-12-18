@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { parse as parseYaml } from "yaml";
+import { parse as parseYaml, parseDocument } from "yaml";
 
 export interface ModelEntry {
   id: string;
@@ -351,5 +351,110 @@ export function publicModels(config: UlaqConfig) {
     label: m.label ?? m.id,
     base_url: m.base_url,
     model: m.model ?? m.id,
+    apiKeyConfigured: Boolean(m.api_key || config.api_key),
   }));
+}
+
+/** Config dosyasının yolu (ULAQ_CONFIG ortam değişkeni varsa onu kullanır). */
+export function configFilePath(config: UlaqConfig): string {
+  return process.env.ULAQ_CONFIG
+    ? resolve(process.env.ULAQ_CONFIG)
+    : join(config.home, "config.yaml");
+}
+
+/**
+ * Arayüzden gelen ayarları doğrular, ~/.ulaq/config.yaml dosyasına yazar ve
+ * çalışan config nesnesini yerinde günceller (sunucu yeniden başlatılmaz).
+ * Bilinmeyen alanlar yok sayılır; en az bir geçerli alan gerekir.
+ */
+export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unknown>): void {
+  if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
+    throw new Error("Geçersiz ayar gövdesi");
+  }
+
+  const next: {
+    model?: string;
+    fallback?: string[];
+    contextLimit?: number;
+    learning?: boolean;
+  } = {};
+
+  if ("model" in patch && patch.model !== undefined) {
+    if (typeof patch.model !== "string" || !patch.model.trim()) {
+      throw new Error("model boş olamaz");
+    }
+    const id = patch.model.trim();
+    if (!config.models.some((m) => m.id === id)) {
+      throw new Error(`Bilinmeyen model: ${id}`);
+    }
+    next.model = id;
+  }
+
+  if ("fallback" in patch && patch.fallback !== undefined) {
+    if (!Array.isArray(patch.fallback)) {
+      throw new Error("fallback bir model id listesi olmalı");
+    }
+    const list: string[] = [];
+    for (const raw of patch.fallback) {
+      if (typeof raw !== "string" || !raw.trim()) {
+        throw new Error("fallback model id'leri boş olamaz");
+      }
+      const id = raw.trim();
+      if (!config.models.some((m) => m.id === id)) {
+        throw new Error(`Bilinmeyen model: ${id}`);
+      }
+      if (!list.includes(id)) list.push(id);
+    }
+    next.fallback = list;
+  }
+
+  const hasLimit = "contextLimit" in patch || "context_limit" in patch;
+  if (hasLimit) {
+    const raw = "contextLimit" in patch ? patch.contextLimit : patch.context_limit;
+    if (raw !== undefined) {
+      const n =
+        typeof raw === "number"
+          ? raw
+          : typeof raw === "string" && raw.trim() !== ""
+            ? Number(raw)
+            : NaN;
+      if (!Number.isFinite(n) || n < 1) {
+        throw new Error("context_limit pozitif bir sayı olmalı");
+      }
+      next.contextLimit = Math.floor(n);
+    }
+  }
+
+  if ("learning" in patch && patch.learning !== undefined) {
+    if (typeof patch.learning !== "boolean") {
+      throw new Error("learning true/false olmalı");
+    }
+    next.learning = patch.learning;
+  }
+
+  if (Object.keys(next).length === 0) {
+    throw new Error("Güncellenecek alan yok");
+  }
+
+  const file = configFilePath(config);
+  let doc;
+  if (existsSync(file)) {
+    doc = parseDocument(readFileSync(file, "utf8"));
+    if (doc.errors.length > 0) {
+      throw new Error("config.yaml ayrıştırılamadı");
+    }
+  } else {
+    doc = parseDocument(defaultConfigText());
+  }
+  if (next.model !== undefined) doc.set("model", next.model);
+  if (next.fallback !== undefined) doc.set("fallback", next.fallback);
+  if (next.contextLimit !== undefined) doc.set("context_limit", next.contextLimit);
+  if (next.learning !== undefined) doc.set("learning", next.learning);
+  writeFileSync(file, doc.toString());
+
+  // Yalnızca dosya başarıyla yazıldıktan sonra canlı config'i güncelle.
+  if (next.model !== undefined) config.model = next.model;
+  if (next.fallback !== undefined) config.fallback = next.fallback;
+  if (next.contextLimit !== undefined) config.contextLimit = next.contextLimit;
+  if (next.learning !== undefined) config.learning = next.learning;
 }

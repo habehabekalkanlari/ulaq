@@ -6,6 +6,7 @@ import {
   loadConfig,
   resolveModel,
   publicModels,
+  saveConfigSettings,
 } from "../config";
 import { tempDir } from "./helpers";
 
@@ -276,6 +277,109 @@ models:
       { name: "ayni", command: "b" },
     ]);
     expect(dup.map((s: any) => s.name)).toEqual(["ayni", "ayni-2"]);
+  });
+
+  test("saveConfigSettings ayarları yaml'a yazar, yorumları korur ve canlı config'i günceller", () => {
+    process.env.TEST_KEY = "cok-gizli-anahtar";
+    writeFileSync(
+      join(home, "config.yaml"),
+      [
+        "# kullanıcı yorumu",
+        "base_url: http://x/v1",
+        "model: ana",
+        "api_key: ${TEST_KEY}",
+        "port: 5555",
+        "context_limit: 2048",
+        "learning: true",
+        "fallback:",
+        "  - yedek",
+        "models:",
+        "  - id: ana",
+        "    base_url: http://x/v1",
+        "    model: ana-1",
+        "  - id: yedek",
+        "    base_url: http://x/v1",
+        "    model: yedek-1",
+        "",
+      ].join("\n"),
+    );
+    const config = loadConfig({ cwd: work });
+    expect(config.api_key).toBe("cok-gizli-anahtar");
+    expect(config.model).toBe("ana");
+
+    saveConfigSettings(config, {
+      model: "yedek",
+      fallback: ["ana", "ana", "yedek"],
+      contextLimit: 4096,
+      learning: false,
+    });
+
+    // canlı nesne hemen güncel
+    expect(config.model).toBe("yedek");
+    expect(config.fallback).toEqual(["ana", "yedek"]);
+    expect(config.contextLimit).toBe(4096);
+    expect(config.learning).toBe(false);
+
+    const written = readFileSync(join(home, "config.yaml"), "utf8");
+    expect(written).toContain("# kullanıcı yorumu");
+    expect(written).toContain("api_key: ${TEST_KEY}");
+    expect(written).toContain("model: yedek");
+    expect(written).toContain("context_limit: 4096");
+    expect(written).toContain("learning: false");
+    expect(written).not.toContain("cok-gizli-anahtar");
+
+    // yeniden yüklenince kalıcı
+    const reloaded = loadConfig({ cwd: work });
+    expect(reloaded.model).toBe("yedek");
+    expect(reloaded.fallback).toEqual(["ana", "yedek"]);
+    expect(reloaded.contextLimit).toBe(4096);
+    expect(reloaded.learning).toBe(false);
+    expect(reloaded.models.map((m) => m.id)).toEqual(["ana", "yedek"]);
+
+    // publicModels yalnızca tanımlı bilgisini verir, anahtarı sızdırmaz
+    const models = publicModels(reloaded);
+    expect(models[0].apiKeyConfigured).toBe(true);
+    expect(JSON.stringify(models)).not.toContain("cok-gizli-anahtar");
+  });
+
+  test("saveConfigSettings geçersiz değerleri reddeder ve dosyayı değiştirmez", () => {
+    writeFileSync(
+      join(home, "config.yaml"),
+      [
+        "base_url: http://x/v1",
+        "model: ana",
+        "models:",
+        "  - id: ana",
+        "    base_url: http://x/v1",
+        "  - id: yedek",
+        "    base_url: http://x/v1",
+        "",
+      ].join("\n"),
+    );
+    const config = loadConfig({ cwd: work });
+    const before = readFileSync(join(home, "config.yaml"), "utf8");
+
+    expect(() => saveConfigSettings(config, { model: "yok" })).toThrow(/Bilinmeyen model/);
+    expect(() => saveConfigSettings(config, { fallback: ["yok"] })).toThrow(/Bilinmeyen model/);
+    expect(() => saveConfigSettings(config, { fallback: "ana" })).toThrow(/liste/);
+    expect(() => saveConfigSettings(config, { contextLimit: 0 })).toThrow(/pozitif/);
+    expect(() => saveConfigSettings(config, { contextLimit: "abc" })).toThrow(/pozitif/);
+    expect(() => saveConfigSettings(config, { learning: "evet" as any })).toThrow(/true\/false/);
+    expect(() => saveConfigSettings(config, {})).toThrow(/Güncellenecek alan/);
+
+    expect(readFileSync(join(home, "config.yaml"), "utf8")).toBe(before);
+    expect(config.model).toBe("ana");
+    expect(config.contextLimit).toBe(8192);
+    expect(config.learning).toBe(true);
+  });
+
+  test("apiKeyConfigured tanımsız anahtarda false döner", () => {
+    const config = loadConfig({ cwd: work });
+    expect(publicModels(config)[0].apiKeyConfigured).toBe(false);
+    const config2 = loadConfig({ cwd: work });
+    config2.api_key = "secret-x";
+    expect(publicModels(config2)[0].apiKeyConfigured).toBe(true);
+    expect(JSON.stringify(publicModels(config2))).not.toContain("secret-x");
   });
 
   test("telegram varsayılan olarak tanımsızdır; örnek config telegram içerir", () => {

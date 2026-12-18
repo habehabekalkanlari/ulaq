@@ -110,11 +110,28 @@ describe("streamChat", () => {
 });
 
 describe("api yardımcıları", () => {
-  test("getConfig, listSessions, search, deleteSession, approve doğru istek atar", async () => {
+  test("getConfig, updateConfig, listSessions, renameSession, search, deleteSession, approve doğru istek atar", async () => {
     const calls: any[] = [];
     globalThis.fetch = (async (input: any, init?: any) => {
       const url = String(input);
       calls.push({ url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(init.body) : undefined });
+      if (url === "/api/config" && init?.method === "PATCH") {
+        return new Response(
+          JSON.stringify({
+            name: "ulaq",
+            version: "0.1.0",
+            defaultModel: "a",
+            models: [{ id: "a", label: "A", model: "a", base_url: "http://x" }],
+            cwd: "/tmp",
+            memoryLimits: { memory: 2200, user: 1375 },
+            learning: false,
+            fallback: ["a"],
+            contextLimit: 2048,
+            apiKeyConfigured: true,
+          }),
+          { headers: { "content-type": "application/json" } },
+        );
+      }
       if (url === "/api/config") {
         return new Response(
           JSON.stringify({
@@ -138,6 +155,14 @@ describe("api yardımcıları", () => {
           headers: { "content-type": "application/json" },
         });
       }
+      if (url === "/api/sessions/s1" && init?.method === "PATCH") {
+        return new Response(
+          JSON.stringify({
+            session: { id: "s1", title: JSON.parse(init.body).title, model: "a", created_at: 1, updated_at: 2 },
+          }),
+          { headers: { "content-type": "application/json" } },
+        );
+      }
       if (url === "/api/sessions/s1" && init?.method === "DELETE") {
         return new Response(JSON.stringify({ ok: true }), {
           headers: { "content-type": "application/json" },
@@ -153,8 +178,17 @@ describe("api yardımcıları", () => {
 
     const cfg = await api.getConfig();
     expect(cfg.defaultModel).toBe("a");
+    const updated = await api.updateConfig({
+      model: "a",
+      fallback: ["a"],
+      contextLimit: 2048,
+      learning: false,
+    });
+    expect(updated).toMatchObject({ fallback: ["a"], contextLimit: 2048, learning: false });
     const sessions = await api.listSessions();
     expect(sessions[0].id).toBe("s1");
+    const renamed = await api.renameSession("s1", "Yeni başlık");
+    expect(renamed.title).toBe("Yeni başlık");
     const results = await api.search("kedi & köpek");
     expect(results).toHaveLength(1);
     await api.deleteSession("s1");
@@ -162,13 +196,22 @@ describe("api yardımcıları", () => {
 
     expect(calls.map((c) => `${c.method} ${c.url.split("?")[0]}`)).toEqual([
       "GET /api/config",
+      "PATCH /api/config",
       "GET /api/sessions",
+      "PATCH /api/sessions/s1",
       "GET /api/search",
       "DELETE /api/sessions/s1",
       "POST /api/approvals/apr1",
     ]);
-    expect(calls[2].url).toContain("q=kedi%20%26%20k%C3%B6pek");
-    expect(calls[4].body).toEqual({ approved: true, remember: true });
+    expect(calls[1].body).toEqual({
+      model: "a",
+      fallback: ["a"],
+      contextLimit: 2048,
+      learning: false,
+    });
+    expect(calls[3].body).toEqual({ title: "Yeni başlık" });
+    expect(calls[4].url).toContain("q=kedi%20%26%20k%C3%B6pek");
+    expect(calls[6].body).toEqual({ approved: true, remember: true });
 
     await expect(api.getSession("yok")).rejects.toBeInstanceOf(ApiError);
   });

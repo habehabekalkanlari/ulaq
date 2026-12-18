@@ -4,6 +4,7 @@ import { historyToItems } from "./history";
 import ArtifactPanel from "./components/ArtifactPanel";
 import Composer from "./components/Composer";
 import MessageList from "./components/Message";
+import SettingsPanel from "./components/SettingsPanel";
 import Sidebar from "./components/Sidebar";
 import Suggestions from "./components/Suggestions";
 import type {
@@ -11,6 +12,7 @@ import type {
   Artifact,
   AssistantItem,
   ChatItem,
+  ConfigUpdate,
   ServerConfig,
   SessionSummary,
   UiToolCall,
@@ -44,6 +46,7 @@ export default function App() {
   const [artifact, setArtifact] = useState<Artifact | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -123,6 +126,27 @@ export default function App() {
     },
     [currentId, refreshSessions],
   );
+
+  const handleRename = useCallback(
+    async (id: string, title: string) => {
+      const trimmed = title.trim();
+      if (!trimmed) return;
+      try {
+        await api.renameSession(id, trimmed);
+        await refreshSessions();
+      } catch (err) {
+        setError(`Oturum yeniden adlandırılamadı: ${(err as Error).message}`);
+      }
+    },
+    [refreshSessions],
+  );
+
+  const handleSaveSettings = useCallback(async (patch: ConfigUpdate) => {
+    const updated = await api.updateConfig(patch);
+    setConfig(updated);
+    setModel(updated.defaultModel);
+    return updated;
+  }, []);
 
   const handleSend = useCallback(
     async (text: string, images: string[]) => {
@@ -437,6 +461,7 @@ export default function App() {
         onSelect={(id) => void handleSelect(id)}
         onNew={handleNew}
         onDelete={(id) => void handleDelete(id)}
+        onRename={handleRename}
         onSearch={handleSearch}
         onClose={() => setSidebarOpen(false)}
       />
@@ -459,6 +484,16 @@ export default function App() {
             <span className={`status-dot ${connected ? "ok" : "err"}`} aria-hidden="true" />
             <span>{connected ? "Core bağlı" : "Core bağlantısı yok"}</span>
           </div>
+          <button
+            type="button"
+            className="icon-btn settings-btn"
+            aria-label="Ayarlar"
+            title="Ayarlar"
+            disabled={!config}
+            onClick={() => setSettingsOpen(true)}
+          >
+            ⚙
+          </button>
         </header>
 
         <div className="chat-scroll" ref={scrollRef}>
@@ -502,6 +537,15 @@ export default function App() {
       </main>
 
       <ArtifactPanel artifact={artifact} onClose={() => setArtifact(null)} />
+
+      {config && (
+        <SettingsPanel
+          config={config}
+          open={settingsOpen}
+          onClose={() => setSettingsOpen(false)}
+          onSave={handleSaveSettings}
+        />
+      )}
     </div>
   );
 }

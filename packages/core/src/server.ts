@@ -1,7 +1,7 @@
 import { existsSync, statSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 import { runAgent, type AgentEvent } from "./agent";
-import { loadConfig, publicModels, ulaqHome, type UlaqConfig } from "./config";
+import { loadConfig, publicModels, saveConfigSettings, ulaqHome, type UlaqConfig } from "./config";
 import { CronScheduler } from "./cron";
 import { SkillUsageStore, runCurator } from "./curator";
 import { errorMessage, logError } from "./log";
@@ -54,7 +54,7 @@ const MIME: Record<string, string> = {
 
 const CORS_HEADERS: Record<string, string> = {
   "access-control-allow-origin": "*",
-  "access-control-allow-methods": "GET, POST, PATCH, DELETE, OPTIONS",
+  "access-control-allow-methods": "GET, POST, PATCH, PUT, DELETE, OPTIONS",
   "access-control-allow-headers": "content-type, authorization",
 };
 
@@ -111,6 +111,39 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
     pendingApprovals.delete(id);
     pending.resolve(decision);
     return true;
+  };
+
+  const configPayload = () => ({
+    name: "ulaq",
+    version: "0.1.0",
+    defaultModel: config.model,
+    models: publicModels(config),
+    cwd: config.cwd,
+    memoryLimits: { memory: MEMORY_LIMIT, user: USER_LIMIT },
+    learning: config.learning,
+    fallback: config.fallback,
+    contextLimit: config.contextLimit,
+    compactionThreshold: config.compactionThreshold,
+    apiKeyConfigured: Boolean(config.api_key),
+    mcp: mcp.statuses,
+  });
+
+  const handleConfigUpdate = async (req: Request): Promise<Response> => {
+    let body: any;
+    try {
+      body = await req.json();
+    } catch {
+      return errorJson("Geçersiz JSON gövdesi", 400);
+    }
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return errorJson("Geçersiz ayar gövdesi", 400);
+    }
+    try {
+      saveConfigSettings(config, body);
+    } catch (err) {
+      return errorJson((err as Error).message, 400);
+    }
+    return json(configPayload());
   };
 
   const handleChat = async (req: Request): Promise<Response> => {
@@ -262,19 +295,11 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
     }
 
     if (path === "/api/config" && req.method === "GET") {
-      return json({
-        name: "ulaq",
-        version: "0.1.0",
-        defaultModel: config.model,
-        models: publicModels(config),
-        cwd: config.cwd,
-        memoryLimits: { memory: MEMORY_LIMIT, user: USER_LIMIT },
-        learning: config.learning,
-        fallback: config.fallback,
-        contextLimit: config.contextLimit,
-        compactionThreshold: config.compactionThreshold,
-        mcp: mcp.statuses,
-      });
+      return json(configPayload());
+    }
+
+    if (path === "/api/config" && (req.method === "PATCH" || req.method === "PUT")) {
+      return handleConfigUpdate(req);
     }
 
     if (path === "/api/models" && req.method === "GET") {

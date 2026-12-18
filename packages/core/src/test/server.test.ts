@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startServer, type UlaqServer } from "../server";
 import { readSse, startMockProvider, type MockProvider } from "./mock-provider";
@@ -303,6 +303,98 @@ describe("HTTP API", () => {
     expect(opt.status).toBe(204);
     expect(opt.headers.get("access-control-allow-origin")).toBe("*");
     expect(opt.headers.get("access-control-allow-methods")).toContain("POST");
+  });
+
+  test("PATCH /api/config ayarları yazar, anında geçerli olur ve anahtar sızdırmaz", async () => {
+    const before = await (await fetch(url + "/api/config")).json();
+    expect(before).toMatchObject({
+      defaultModel: "test-model",
+      fallback: [],
+      contextLimit: 100000,
+      learning: false,
+      apiKeyConfigured: false,
+    });
+    expect(before.models[0].apiKeyConfigured).toBe(false);
+    expect(JSON.stringify(before)).not.toContain("api_key");
+
+    const patchRes = await fetch(url + "/api/config", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "ikinci",
+        fallback: ["test-model"],
+        contextLimit: 4096,
+        learning: true,
+      }),
+    });
+    expect(patchRes.status).toBe(200);
+    const updated = await patchRes.json();
+    expect(updated).toMatchObject({
+      defaultModel: "ikinci",
+      fallback: ["test-model"],
+      contextLimit: 4096,
+      learning: true,
+    });
+
+    const file = readFileSync(join(home, "config.yaml"), "utf8");
+    expect(file).toContain("model: ikinci");
+    expect(file).toContain("- test-model");
+    expect(file).toContain("context_limit: 4096");
+    expect(file).toContain("learning: true");
+
+    // GET aynı güncel ayarları döner
+    const after = await (await fetch(url + "/api/config")).json();
+    expect(after).toMatchObject({
+      defaultModel: "ikinci",
+      fallback: ["test-model"],
+      contextLimit: 4096,
+      learning: true,
+    });
+
+    // Sunucu yeniden başlatılmadan yeni varsayılan model sohbette kullanılır
+    mock.setTurns([{ text: "yeni varsayılan" }]);
+    const res = await post("/api/chat", { message: "selam" });
+    const events = await readSse(res);
+    expect(events.find((e) => e.type === "done").stopReason).toBe("complete");
+    expect(mock.requests.at(-1)!.model).toBe("mock-b");
+
+    // Geçersiz güncelleme 400 ve eski değerler korunur
+    const bad = await fetch(url + "/api/config", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "bilinmeyen" }),
+    });
+    expect(bad.status).toBe(400);
+    expect((await bad.json()).error).toContain("Bilinmeyen model");
+    const still = await (await fetch(url + "/api/config")).json();
+    expect(still.defaultModel).toBe("ikinci");
+  });
+
+  test("API anahtarı tanımlıysa yalnızca apiKeyConfigured true döner, değer asla dönmez", async () => {
+    const a = tempDir("ulaq-home-key-");
+    const b = tempDir("ulaq-cwd-key-");
+    const secretConfig = testConfig(a.dir, b.dir, {
+      api_key: "cok-gizli-anahtar",
+      base_url: mock.url,
+    });
+    const s = startServer({
+      config: secretConfig,
+      port: 0,
+      uiDistDir: join(b.dir, "ui-dist"),
+      cron: false,
+      mcp: false,
+    });
+    try {
+      const body = await (await fetch(s.url + "/api/config")).json();
+      expect(body.apiKeyConfigured).toBe(true);
+      expect(body.models[0].apiKeyConfigured).toBe(true);
+      expect(JSON.stringify(body)).not.toContain("cok-gizli-anahtar");
+      expect(JSON.stringify(body)).not.toContain("api_key");
+    } finally {
+      s.stop();
+      a.cleanup();
+      b.cleanup();
+    }
   });
 
   test("GET /api/memory hafıza içeriğini ve sınırları döner", async () => {

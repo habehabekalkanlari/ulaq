@@ -12,22 +12,30 @@ interface TestState {
   scripts: any[][];
   pendingApproval: ((decision: any) => void) | null;
   deleted: string[];
+  renamed: Array<{ id: string; title: string }>;
+  configUpdates: any[];
+  config: any;
   configFail: boolean;
 }
 
 let state: TestState;
 const originalFetch = globalThis.fetch;
 
-const config = {
+const baseConfig = {
   name: "ulaq",
   version: "0.1.0",
   defaultModel: "model-a",
   models: [
-    { id: "model-a", label: "Model A", model: "a", base_url: "http://x" },
-    { id: "model-b", label: "Model B", model: "b", base_url: "http://x" },
+    { id: "model-a", label: "Model A", model: "a", base_url: "http://x", apiKeyConfigured: true },
+    { id: "model-b", label: "Model B", model: "b", base_url: "http://x", apiKeyConfigured: true },
   ],
   cwd: "/tmp/proje",
   memoryLimits: { memory: 2200, user: 1375 },
+  learning: true,
+  fallback: [],
+  contextLimit: 8192,
+  compactionThreshold: 0.75,
+  apiKeyConfigured: true,
 };
 
 function jsonResponse(data: unknown, status = 200): Response {
@@ -42,9 +50,21 @@ function installFetch() {
     const url = String(input);
     const method = init?.method ?? "GET";
 
+    if (url === "/api/config" && method === "PATCH") {
+      const body = JSON.parse(init.body);
+      state.configUpdates.push(body);
+      state.config = {
+        ...state.config,
+        ...(body.model !== undefined ? { defaultModel: body.model } : {}),
+        ...(body.fallback !== undefined ? { fallback: body.fallback } : {}),
+        ...(body.contextLimit !== undefined ? { contextLimit: body.contextLimit } : {}),
+        ...(body.learning !== undefined ? { learning: body.learning } : {}),
+      };
+      return jsonResponse(state.config);
+    }
     if (url === "/api/config") {
       if (state.configFail) throw new Error("bağlantı reddedildi");
-      return jsonResponse(config);
+      return jsonResponse(state.config);
     }
     if (url === "/api/sessions" && method === "GET") {
       state.listSessionsCalls += 1;
@@ -106,6 +126,14 @@ function installFetch() {
     const sessionMatch = /^\/api\/sessions\/([^/]+)$/.exec(url);
     if (sessionMatch) {
       const id = decodeURIComponent(sessionMatch[1]);
+      if (method === "PATCH") {
+        const body = JSON.parse(init.body);
+        state.renamed.push({ id, title: body.title });
+        const session = state.sessions.find((s) => s.id === id);
+        if (!session) return jsonResponse({ error: "Oturum bulunamadı" }, 404);
+        session.title = body.title;
+        return jsonResponse({ session });
+      }
       if (method === "DELETE") {
         state.deleted.push(id);
         state.sessions = state.sessions.filter((s) => s.id !== id);
@@ -140,6 +168,9 @@ beforeEach(() => {
     scripts: [],
     pendingApproval: null,
     deleted: [],
+    renamed: [],
+    configUpdates: [],
+    config: JSON.parse(JSON.stringify(baseConfig)),
     configFail: false,
   };
   installFetch();
@@ -539,6 +570,59 @@ describe("App", () => {
     fireEvent.click(screen.getByRole("button", { name: "Sil: Eski sohbet" }));
     await waitFor(() => expect(state.deleted).toEqual(["eski-1"]));
     await screen.findByText(/Henüz sohbet yok/);
+  });
+
+  test("oturum yeniden adlandırma: PATCH atılır ve liste güncellenir", async () => {
+    render(<App />);
+    await screen.findByText("Merhaba. Bugün ne kuralım?");
+    fireEvent.click(screen.getByRole("button", { name: "Yeniden adlandır: Eski sohbet" }));
+    const input = screen.getByLabelText("Oturum başlığı") as HTMLInputElement;
+    expect(input.value).toBe("Eski sohbet");
+    fireEvent.change(input, { target: { value: "Yeni başlık" } });
+    fireEvent.click(screen.getByRole("button", { name: "Kaydet" }));
+
+    await waitFor(() =>
+      expect(state.renamed).toEqual([{ id: "eski-1", title: "Yeni başlık" }]),
+    );
+    await screen.findByText("Yeni başlık");
+    expect(state.listSessionsCalls).toBeGreaterThanOrEqual(2);
+  });
+
+  test("ayarlar paneli: değerler /api/config'den gelir, kaydet PATCH atar ve model güncellenir", async () => {
+    render(<App />);
+    await screen.findByText("Merhaba. Bugün ne kuralım?");
+    fireEvent.click(screen.getByRole("button", { name: "Ayarlar" }));
+
+    expect(screen.getByRole("dialog", { name: "Ayarlar" })).toBeTruthy();
+    expect((screen.getByLabelText("Varsayılan model") as HTMLSelectElement).value).toBe("model-a");
+    expect((screen.getByLabelText("Bağlam sınırı (context_limit)") as HTMLInputElement).value).toBe(
+      "8192",
+    );
+    expect((screen.getByLabelText("Öğrenme döngüsü") as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByText("tanımlı")).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("Varsayılan model"), { target: { value: "model-b" } });
+    fireEvent.change(screen.getByLabelText("Yedek modele ekle"), { target: { value: "model-a" } });
+    fireEvent.change(screen.getByLabelText("Bağlam sınırı (context_limit)"), {
+      target: { value: "4096" },
+    });
+    fireEvent.click(screen.getByLabelText("Öğrenme döngüsü"));
+    fireEvent.click(screen.getByRole("button", { name: "Kaydet" }));
+
+    await waitFor(() =>
+      expect(state.configUpdates).toEqual([
+        {
+          model: "model-b",
+          fallback: ["model-a"],
+          contextLimit: 4096,
+          learning: false,
+        },
+      ]),
+    );
+    await screen.findByText("Ayarlar kaydedildi.");
+    // kaydedilen model hem ayarlarda hem composer model seçicide geçerli
+    expect((screen.getByLabelText("Varsayılan model") as HTMLSelectElement).value).toBe("model-b");
+    expect((screen.getByLabelText("Model seç") as HTMLSelectElement).value).toBe("model-b");
   });
 
   test("mobil çekmece: menü butonu açar, kapat butonu kapatır", async () => {

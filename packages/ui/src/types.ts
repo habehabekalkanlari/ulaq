@@ -59,6 +59,8 @@ export interface ModelInfo {
   label: string;
   model: string;
   base_url: string;
+  /** Anahtar değeri asla gönderilmez; yalnızca tanımlı olup olmadığı bilgisi. */
+  apiKeyConfigured?: boolean;
 }
 
 export interface ServerConfig {
@@ -72,6 +74,15 @@ export interface ServerConfig {
   fallback?: string[];
   contextLimit?: number;
   compactionThreshold?: number;
+  /** Genel API anahtarı tanımlı mı? Anahtarın kendisi asla dönmez. */
+  apiKeyConfigured?: boolean;
+}
+
+export interface ConfigUpdate {
+  model?: string;
+  fallback?: string[];
+  contextLimit?: number;
+  learning?: boolean;
 }
 
 export interface SessionSummary {

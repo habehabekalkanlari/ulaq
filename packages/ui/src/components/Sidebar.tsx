@@ -9,6 +9,7 @@ export interface SidebarProps {
   onSelect(id: string): void;
   onNew(): void;
   onDelete(id: string): void;
+  onRename?: (id: string, title: string) => void | Promise<void>;
   onSearch?: (query: string) => Promise<SearchResult[]>;
   /** Mobil çekmecede paneli kapatmak için (masaüstünde gizli buton). */
   onClose?: () => void;
@@ -38,12 +39,32 @@ export default function Sidebar({
   onSelect,
   onNew,
   onDelete,
+  onRename,
   onSearch,
   onClose,
 }: SidebarProps) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResult[] | null>(null);
   const [searching, setSearching] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [draftTitle, setDraftTitle] = useState("");
+
+  const startRename = (s: SessionSummary) => {
+    setEditingId(s.id);
+    setDraftTitle(s.title);
+  };
+
+  const cancelRename = () => {
+    setEditingId(null);
+    setDraftTitle("");
+  };
+
+  const submitRename = (s: SessionSummary) => {
+    const title = draftTitle.trim();
+    const id = s.id;
+    cancelRename();
+    if (title && title !== s.title) void onRename?.(id, title);
+  };
 
   useEffect(() => {
     const q = query.trim();
@@ -151,29 +172,84 @@ export default function Sidebar({
               key={s.id}
               className={`session-item${s.id === currentId ? " active" : ""}`}
             >
-              <button
-                type="button"
-                className="session-open"
-                aria-current={s.id === currentId ? "page" : undefined}
-                onClick={() => onSelect(s.id)}
-              >
-                <span className="session-title">{s.title}</span>
-                <span className="session-meta">
-                  {formatWhen(s.updated_at)} · {s.message_count} mesaj
-                </span>
-              </button>
-              <button
-                type="button"
-                className="session-delete"
-                aria-label={`Sil: ${s.title}`}
-                title="Sohbeti sil"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onDelete(s.id);
-                }}
-              >
-                ×
-              </button>
+              {editingId === s.id ? (
+                <form
+                  className="session-rename"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    submitRename(s);
+                  }}
+                >
+                  <input
+                    className="session-rename-input"
+                    aria-label="Oturum başlığı"
+                    value={draftTitle}
+                    autoFocus
+                    onChange={(e) => setDraftTitle(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") cancelRename();
+                    }}
+                  />
+                  <button
+                    type="submit"
+                    className="session-action session-rename-save"
+                    aria-label="Kaydet"
+                    title="Kaydet"
+                    disabled={!draftTitle.trim()}
+                  >
+                    ✓
+                  </button>
+                  <button
+                    type="button"
+                    className="session-action"
+                    aria-label="Vazgeç"
+                    title="Vazgeç"
+                    onClick={cancelRename}
+                  >
+                    ×
+                  </button>
+                </form>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="session-open"
+                    aria-current={s.id === currentId ? "page" : undefined}
+                    onClick={() => onSelect(s.id)}
+                  >
+                    <span className="session-title">{s.title}</span>
+                    <span className="session-meta">
+                      {formatWhen(s.updated_at)} · {s.message_count} mesaj
+                    </span>
+                  </button>
+                  {onRename && (
+                    <button
+                      type="button"
+                      className="session-rename-btn"
+                      aria-label={`Yeniden adlandır: ${s.title}`}
+                      title="Sohbeti yeniden adlandır"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        startRename(s);
+                      }}
+                    >
+                      ✎
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="session-delete"
+                    aria-label={`Sil: ${s.title}`}
+                    title="Sohbeti sil"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDelete(s.id);
+                    }}
+                  >
+                    ×
+                  </button>
+                </>
+              )}
             </div>
           ))
         )}

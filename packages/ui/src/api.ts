@@ -1,6 +1,7 @@
 import type {
   ApprovalDecision,
   ChatMessagePart,
+  ConfigUpdate,
   SearchResult,
   ServerConfig,
   SessionRow,
@@ -120,12 +121,30 @@ export async function streamChat(
 export const api = {
   getConfig: () => request<ServerConfig>("/api/config"),
 
+  updateConfig(patch: ConfigUpdate): Promise<ServerConfig> {
+    return request<ServerConfig>("/api/config", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+  },
+
   async listSessions(): Promise<SessionSummary[]> {
     return (await request<{ sessions: SessionSummary[] }>("/api/sessions")).sessions;
   },
 
   getSession(id: string): Promise<{ session: SessionRow; messages: StoredMessage[] }> {
     return request(`/api/sessions/${encodeURIComponent(id)}`);
+  },
+
+  async renameSession(id: string, title: string): Promise<SessionRow> {
+    return (
+      await request<{ session: SessionRow }>(`/api/sessions/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ title }),
+      })
+    ).session;
   },
 
   async deleteSession(id: string): Promise<void> {

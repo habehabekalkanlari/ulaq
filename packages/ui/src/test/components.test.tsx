@@ -3,9 +3,10 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import ArtifactPanel from "../components/ArtifactPanel";
 import Composer from "../components/Composer";
 import MessageList, { SubagentCard, ToolCard } from "../components/Message";
+import SettingsPanel from "../components/SettingsPanel";
 import Sidebar from "../components/Sidebar";
 import Suggestions from "../components/Suggestions";
-import type { AssistantItem, SessionSummary, UiToolCall, UserItem } from "../types";
+import type { AssistantItem, ConfigUpdate, ServerConfig, SessionSummary, UiToolCall, UserItem } from "../types";
 
 afterEach(() => cleanup());
 
@@ -61,6 +62,35 @@ describe("Sidebar", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Yeni sohbet/ }));
     expect(onNew).toHaveBeenCalledTimes(1);
+  });
+
+  test("oturum yeniden adlandırma formu açar, kaydeder ve Escape ile iptal eder", () => {
+    const onRename = mock((_id: string, _title: string) => {});
+    render(
+      <Sidebar
+        sessions={sessions}
+        currentId="s1"
+        open={true}
+        connected={true}
+        onSelect={() => {}}
+        onNew={() => {}}
+        onDelete={() => {}}
+        onRename={onRename}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Yeniden adlandır: İlk sohbet" }));
+    const input = screen.getByLabelText("Oturum başlığı") as HTMLInputElement;
+    expect(input.value).toBe("İlk sohbet");
+    fireEvent.change(input, { target: { value: "  Yeni ad  " } });
+    fireEvent.click(screen.getByRole("button", { name: "Kaydet" }));
+    expect(onRename).toHaveBeenCalledWith("s1", "Yeni ad");
+    expect(screen.queryByLabelText("Oturum başlığı")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Yeniden adlandır: İkinci sohbet" }));
+    fireEvent.keyDown(screen.getByLabelText("Oturum başlığı"), { key: "Escape" });
+    expect(screen.queryByLabelText("Oturum başlığı")).toBeNull();
+    expect(onRename).toHaveBeenCalledTimes(1);
   });
 
   test("mobil kapat butonu verilince görünür ve çağrılır", () => {
@@ -150,6 +180,127 @@ describe("Sidebar", () => {
     );
     fireEvent.change(screen.getByLabelText("Sohbetlerde ara"), { target: { value: "yok" } });
     await screen.findByText("Sonuç bulunamadı");
+  });
+});
+
+describe("SettingsPanel", () => {
+  const settingsConfig: ServerConfig = {
+    name: "ulaq",
+    version: "0.1.0",
+    defaultModel: "model-a",
+    models: [
+      { id: "model-a", label: "Model A", model: "a", base_url: "http://x", apiKeyConfigured: true },
+      { id: "model-b", label: "Model B", model: "b", base_url: "http://x", apiKeyConfigured: true },
+      { id: "model-c", label: "Model C", model: "c", base_url: "http://x" },
+    ],
+    cwd: "/tmp",
+    memoryLimits: { memory: 2200, user: 1375 },
+    learning: true,
+    fallback: ["model-b", "model-c"],
+    contextLimit: 8192,
+    compactionThreshold: 0.75,
+    apiKeyConfigured: true,
+  };
+
+  test("sunucudan gelen değerlerle dolar, API anahtarını göstermez", () => {
+    render(
+      <SettingsPanel
+        config={settingsConfig}
+        open={true}
+        onClose={() => {}}
+        onSave={async () => {}}
+      />,
+    );
+    expect(screen.getByRole("dialog", { name: "Ayarlar" })).toBeTruthy();
+    expect((screen.getByLabelText("Varsayılan model") as HTMLSelectElement).value).toBe("model-a");
+    expect((screen.getByLabelText("Bağlam sınırı (context_limit)") as HTMLInputElement).value).toBe(
+      "8192",
+    );
+    expect((screen.getByLabelText("Öğrenme döngüsü") as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByText("tanımlı")).toBeTruthy();
+    expect(document.body.innerHTML).not.toContain("secret");
+  });
+
+  test("kapalıyken render etmez; tanımsız anahtar 'tanımlı değil' gösterir", () => {
+    const { container, rerender } = render(
+      <SettingsPanel
+        config={settingsConfig}
+        open={false}
+        onClose={() => {}}
+        onSave={async () => {}}
+      />,
+    );
+    expect(container.innerHTML).toBe("");
+    rerender(
+      <SettingsPanel
+        config={{ ...settingsConfig, apiKeyConfigured: false, models: settingsConfig.models.map((m) => ({ ...m, apiKeyConfigured: false })) }}
+        open={true}
+        onClose={() => {}}
+        onSave={async () => {}}
+      />,
+    );
+    expect(screen.getByText("tanımlı değil")).toBeTruthy();
+  });
+
+  test("fallback sırası değiştirilir, eklenir/kaldırılır ve kaydet doğru patch gönderir", async () => {
+    const saved: ConfigUpdate[] = [];
+    render(
+      <SettingsPanel
+        config={settingsConfig}
+        open={true}
+        onClose={() => {}}
+        onSave={async (patch) => {
+          saved.push(patch);
+        }}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Yukarı taşı: model-c" }));
+    let items = document.querySelectorAll(".fallback-item");
+    expect(items[0].textContent).toContain("Model C");
+    expect(items[1].textContent).toContain("Model B");
+
+    fireEvent.click(screen.getByRole("button", { name: "Kaldır: model-b" }));
+    expect(document.querySelectorAll(".fallback-item")).toHaveLength(1);
+
+    fireEvent.change(screen.getByLabelText("Yedek modele ekle"), { target: { value: "model-b" } });
+    items = document.querySelectorAll(".fallback-item");
+    expect(items[1].textContent).toContain("Model B");
+
+    // ana modeli model-b yapınca fallback listesinden model-b temizlenir
+    fireEvent.change(screen.getByLabelText("Varsayılan model"), { target: { value: "model-b" } });
+    fireEvent.change(screen.getByLabelText("Bağlam sınırı (context_limit)"), {
+      target: { value: "4096" },
+    });
+    fireEvent.click(screen.getByLabelText("Öğrenme döngüsü"));
+    fireEvent.click(screen.getByRole("button", { name: "Kaydet" }));
+
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0]).toEqual({
+      model: "model-b",
+      fallback: ["model-c"],
+      contextLimit: 4096,
+      learning: false,
+    });
+    await screen.findByText("Ayarlar kaydedildi.");
+  });
+
+  test("geçersiz context_limit kaydetmez ve hata gösterir", async () => {
+    const onSave = mock(async (_patch: ConfigUpdate) => {});
+    render(
+      <SettingsPanel
+        config={settingsConfig}
+        open={true}
+        onClose={() => {}}
+        onSave={onSave}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("Bağlam sınırı (context_limit)"), {
+      target: { value: "0" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Kaydet" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("pozitif");
+    expect(onSave).not.toHaveBeenCalled();
   });
 });
 
