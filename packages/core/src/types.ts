@@ -1,3 +1,5 @@
+import type { CompletionRequest } from "./provider";
+
 export type Role = "system" | "user" | "assistant" | "tool";
 
 export interface TextPart {
@@ -53,12 +55,34 @@ export interface ApprovalDecision {
   remember?: boolean;
 }
 
+export type SubagentUiEvent =
+  | { type: "subagent_start"; id: string; role: string; task: string; label?: string }
+  | { type: "subagent_progress"; id: string; role: string; note: string; turn?: number }
+  | {
+      type: "subagent_done";
+      id: string;
+      role: string;
+      ok: boolean;
+      summary: string;
+      turns: number;
+      error?: string;
+    };
+
 export interface ToolContext {
   cwd: string;
   sessionId: string;
   config: import("./config").UlaqConfig;
   requestApproval(req: ApprovalRequest): Promise<ApprovalDecision>;
   signal?: AbortSignal;
+  /** Ana agent'ın provider'ı; delegate_task gibi tool'lar alt agent çalıştırırken kullanır. */
+  provider?: (req: CompletionRequest) => AsyncGenerator<ProviderEvent>;
+  model?: string;
+  autoApprove?: boolean;
+  approvedTools?: Set<string>;
+  skills?: import("./skills").SkillEntry[];
+  memory?: import("./memory").MemoryStore;
+  /** Tool çalışırken ana agent olay akışına ek olay gönderir (ör. subagent_start). */
+  emit?: (ev: SubagentUiEvent) => void;
 }
 
 export interface ToolDef {

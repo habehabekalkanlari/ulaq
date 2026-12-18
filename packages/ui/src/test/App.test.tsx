@@ -370,6 +370,62 @@ describe("App", () => {
     );
   });
 
+  test("subagent olayları UI kartını günceller (çalışıyor → bitti + özet)", async () => {
+    state.scripts.push([
+      { type: "session", sessionId: "s-sub" },
+      { type: "turn_start", turn: 1 },
+      {
+        type: "tool_call_start",
+        id: "d1",
+        name: "delegate_task",
+        args: { role: "elestirmen", task: "src dosyalarını incele" },
+        requiresApproval: false,
+      },
+      { type: "subagent_start", id: "sub1", role: "elestirmen", task: "src dosyalarını incele" },
+      { type: "subagent_progress", id: "sub1", role: "elestirmen", note: "read_file: src/a.ts" },
+      {
+        type: "tool_result",
+        id: "d1",
+        name: "delegate_task",
+        output: "### [1] elestirmen\nBlocker yok",
+        isError: false,
+        summary: "1 alt agent tamamlandı",
+      },
+      {
+        type: "subagent_done",
+        id: "sub1",
+        role: "elestirmen",
+        ok: true,
+        summary: "Blocker yok",
+        turns: 2,
+      },
+      { type: "turn_end", turn: 1, finishReason: "tool_calls" },
+      { type: "turn_start", turn: 2 },
+      { type: "text_delta", text: "İnceleme tamamlandı." },
+      { type: "turn_end", turn: 2, finishReason: "stop" },
+      {
+        type: "done",
+        sessionId: "s-sub",
+        text: "İnceleme tamamlandı.",
+        turns: 2,
+        stopReason: "complete",
+      },
+    ]);
+    render(<App />);
+    await screen.findByText("Merhaba. Bugün ne kuralım?");
+    await sendMessage("incele");
+
+    await screen.findByText("İnceleme tamamlandı.");
+    expect(screen.getByText("elestirmen")).toBeTruthy();
+    expect(screen.getByText("src dosyalarını incele")).toBeTruthy();
+    expect(screen.getByText("bitti")).toBeTruthy();
+    expect(screen.getByText("2 tur")).toBeTruthy();
+    expect(screen.queryByText("Blocker yok")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Özeti göster" }));
+    expect(screen.getByText("Blocker yok")).toBeTruthy();
+  });
+
   test("geçmiş oturumu yükler (reasoning ve tool kartlarıyla)", async () => {
     state.messagesBySession["eski-1"] = [
       {

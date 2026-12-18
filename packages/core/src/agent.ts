@@ -10,10 +10,12 @@ import {
   ProviderError,
   streamCompletion,
   type CompletionRequest,
+  type ProviderFn,
   type ToolSpec,
 } from "./provider";
 import { contentToText, type SessionStore } from "./sessions";
 import { scanSkills, type SkillEntry } from "./skills";
+import { createDelegateTool } from "./subagent";
 import { createToolRegistry } from "./tools";
 import type {
   ApprovalDecision,
@@ -21,8 +23,10 @@ import type {
   Artifact,
   ChatMessage,
   ProviderEvent,
+  SubagentUiEvent,
   ToolCall,
   ToolDef,
+  ToolResult,
 } from "./types";
 
 export type StopReason = "complete" | "max_turns" | "aborted";
@@ -44,9 +48,10 @@ export type AgentEvent =
   | { type: "tool_result"; id: string; name: string; output: string; isError: boolean; summary?: string; artifact?: Artifact }
   | { type: "turn_end"; turn: number; finishReason: string }
   | { type: "done"; sessionId: string; text: string; turns: number; stopReason: StopReason }
-  | { type: "error"; message: string };
+  | { type: "error"; message: string }
+  | SubagentUiEvent;
 
-export type ProviderFn = (req: CompletionRequest) => AsyncGenerator<ProviderEvent>;
+export type { ProviderFn };
 
 export interface RunAgentOptions {
   config: UlaqConfig;
@@ -74,6 +79,8 @@ export interface RunAgentOptions {
   noLearning?: boolean;
   /** skill_view kullanım sayacı deposu (varsayılan: ~/.ulaq/skill-usage.json). */
   skillUsage?: SkillUsageStore;
+  /** Sistem promptunu tamamen değiştirir (alt agent rolleri için). */
+  systemPrompt?: string;
 }
 
 function parseArgs(raw: string): Record<string, unknown> | null {
@@ -109,11 +116,14 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
   const skillUsage = opts.skillUsage ?? new SkillUsageStore(join(config.home, "skill-usage.json"));
   const tools =
     opts.tools ??
-    createToolRegistry({
-      memory,
-      skills,
-      onSkillUse: (skill) => skillUsage.recordUse(skill),
-    });
+    [
+      ...createToolRegistry({
+        memory,
+        skills,
+        onSkillUse: (skill) => skillUsage.recordUse(skill),
+      }),
+      createDelegateTool(),
+    ];
   const toolMap = new Map(tools.map((t) => [t.name, t]));
   const resolved = resolveModel(config, opts.model);
 
@@ -142,14 +152,16 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
 
   yield { type: "session", sessionId, title: store.getSession(sessionId)?.title ?? session.title };
 
-  const systemPrompt = buildSystemPrompt({
-    config,
-    memory: memory.read("memory"),
-    user: memory.read("user"),
-    skills: skills.map(({ name, description, path }) => ({ name, description, path })),
-    cwd,
-    maxTurns,
-  });
+  const systemPrompt =
+    opts.systemPrompt ??
+    buildSystemPrompt({
+      config,
+      memory: memory.read("memory"),
+      user: memory.read("user"),
+      skills: skills.map(({ name, description, path }) => ({ name, description, path })),
+      cwd,
+      maxTurns,
+    });
 
   const messages: ChatMessage[] = [
     { role: "system", content: systemPrompt },
@@ -333,14 +345,59 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
         }
 
         if (!denied) {
+          const queue: AgentEvent[] = [];
+          let wake: (() => void) | null = null;
+          const notify = () => {
+            const w = wake;
+            wake = null;
+            w?.();
+          };
+          const emit = (ev: SubagentUiEvent) => {
+            queue.push(ev);
+            notify();
+          };
           try {
-            const result = await tool.execute(parsedArgs, {
+            let settled = false;
+            let value: ToolResult | undefined;
+            let failure: unknown;
+            let failed = false;
+            const promise = tool.execute(parsedArgs, {
               cwd,
               sessionId,
               config,
               signal: opts.signal,
               requestApproval: async () => ({ approved: false }),
+              provider,
+              model: opts.model,
+              autoApprove: opts.autoApprove,
+              approvedTools: opts.approvedTools,
+              skills,
+              memory,
+              emit,
             });
+            promise.then(
+              (r) => {
+                value = r;
+                settled = true;
+                notify();
+              },
+              (e) => {
+                failure = e;
+                failed = true;
+                settled = true;
+                notify();
+              },
+            );
+            while (true) {
+              while (queue.length > 0) yield queue.shift()!;
+              if (settled) break;
+              await new Promise<void>((resolve) => {
+                wake = resolve;
+              });
+            }
+            while (queue.length > 0) yield queue.shift()!;
+            if (failed) throw failure;
+            const result = value!;
             output = result.output;
             isError = Boolean(result.isError);
             summary = result.summary;

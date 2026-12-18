@@ -17,6 +17,8 @@ export interface CompletionRequest {
   temperature?: number;
 }
 
+export type ProviderFn = (req: CompletionRequest) => AsyncGenerator<ProviderEvent>;
+
 export class ProviderError extends Error {
   status: number;
   body: string;

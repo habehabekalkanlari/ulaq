@@ -24,12 +24,24 @@ export interface UserItem {
   images: string[];
 }
 
+export interface UiSubagent {
+  id: string;
+  role: string;
+  task: string;
+  status: "running" | "done" | "error";
+  note?: string;
+  summary?: string;
+  turns?: number;
+  error?: string;
+}
+
 export interface AssistantItem {
   id: string;
   kind: "assistant";
   text: string;
   reasoning: string;
   tools: UiToolCall[];
+  subagents?: UiSubagent[];
   note?: string;
   streaming?: boolean;
   /** Aynı kullanıcı isteğine ait devam turu: avatar tekrar çizilmez. */

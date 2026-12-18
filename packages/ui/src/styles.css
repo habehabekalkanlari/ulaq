@@ -636,6 +636,136 @@ button:disabled {
   color: var(--text-3);
 }
 
+/* Subagent cards */
+
+.subagents {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.subagent-card {
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.subagent-card.subagent-running {
+  border-left-color: var(--focus);
+}
+
+.subagent-card.subagent-done {
+  border-left-color: var(--ok);
+}
+
+.subagent-card.subagent-error {
+  border-left-color: var(--danger);
+}
+
+.subagent-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  font-size: 12.5px;
+}
+
+.subagent-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-3);
+  flex-shrink: 0;
+}
+
+.subagent-dot.running {
+  background: var(--focus);
+  animation: pulse 1.2s ease infinite;
+}
+
+.subagent-dot.done {
+  background: var(--ok);
+}
+
+.subagent-dot.error {
+  background: var(--danger);
+}
+
+.subagent-role {
+  font-family: var(--mono);
+  font-weight: 600;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  flex-shrink: 0;
+}
+
+.subagent-task {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.subagent-status {
+  color: var(--text-3);
+  font-size: 11.5px;
+  flex-shrink: 0;
+}
+
+.subagent-note {
+  padding: 6px 12px 8px;
+  border-top: 1px solid var(--border);
+  color: var(--text-2);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.subagent-error {
+  color: var(--danger);
+}
+
+.subagent-result {
+  border-top: 1px solid var(--border);
+}
+
+.subagent-result-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+}
+
+.subagent-meta {
+  flex: 1;
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+
+.subagent-summary {
+  margin: 0;
+  padding: 10px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-2);
+  font-family: var(--mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 280px;
+  overflow: auto;
+}
+
 /* Reasoning */
 
 .reasoning {

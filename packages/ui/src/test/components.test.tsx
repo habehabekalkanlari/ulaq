@@ -2,7 +2,7 @@ import { afterEach, describe, expect, mock, test } from "bun:test";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import ArtifactPanel from "../components/ArtifactPanel";
 import Composer from "../components/Composer";
-import MessageList, { ToolCard } from "../components/Message";
+import MessageList, { SubagentCard, ToolCard } from "../components/Message";
 import Sidebar from "../components/Sidebar";
 import Suggestions from "../components/Suggestions";
 import type { AssistantItem, SessionSummary, UiToolCall, UserItem } from "../types";
@@ -279,6 +279,69 @@ describe("ToolCard", () => {
   });
 });
 
+describe("SubagentCard", () => {
+  test("çalışan alt agent rol, görev ve son adımı gösterir", () => {
+    render(
+      <SubagentCard
+        subagent={{
+          id: "s1",
+          role: "elestirmen",
+          task: "src dosyalarını incele",
+          status: "running",
+          note: "read_file: src/a.ts",
+        }}
+      />,
+    );
+    expect(screen.getByText("elestirmen")).toBeTruthy();
+    expect(screen.getByText("src dosyalarını incele")).toBeTruthy();
+    expect(screen.getByText("çalışıyor")).toBeTruthy();
+    expect(screen.getByText("read_file: src/a.ts")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Özeti göster" })).toBeNull();
+  });
+
+  test("biten alt agent 'bitti' gösterir, özet açılıp kapanır", () => {
+    render(
+      <SubagentCard
+        subagent={{
+          id: "s2",
+          role: "kodcu",
+          task: "dosya yaz",
+          status: "done",
+          turns: 3,
+          summary: "a.txt yazıldı",
+        }}
+      />,
+    );
+    expect(screen.getByText("kodcu")).toBeTruthy();
+    expect(screen.getByText("bitti")).toBeTruthy();
+    expect(screen.getByText("3 tur")).toBeTruthy();
+    expect(screen.queryByText("a.txt yazıldı")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Özeti göster" }));
+    expect(screen.getByText("a.txt yazıldı")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Özeti gizle" }));
+    expect(screen.queryByText("a.txt yazıldı")).toBeNull();
+  });
+
+  test("hatalı alt agent hata etiketi ve hatayı gösterir", () => {
+    render(
+      <SubagentCard
+        subagent={{
+          id: "s3",
+          role: "testci",
+          task: "testleri çalıştır",
+          status: "error",
+          turns: 2,
+          summary: "",
+          error: "tur bütçesi doldu",
+        }}
+      />,
+    );
+    expect(screen.getByText("hata")).toBeTruthy();
+    expect(screen.getByText("tur bütçesi doldu")).toBeTruthy();
+  });
+});
+
 describe("MessageList", () => {
   test("kullanıcı balonu (metin+görsel), asistan metni, reasoning aç/kapa", () => {
     const user: UserItem = {
@@ -335,6 +398,28 @@ describe("MessageList", () => {
     expect(screen.getByText("Tur bütçesi doldu (25 tur).")).toBeTruthy();
     const log = screen.getByRole("log", { name: "Sohbet" });
     expect(log.querySelector(".cursor")).toBeTruthy();
+  });
+
+  test("asistan bloğu alt agent kartlarını listeler", () => {
+    const assistant: AssistantItem = {
+      id: "a3",
+      kind: "assistant",
+      text: "Bitti.",
+      reasoning: "",
+      tools: [],
+      subagents: [
+        { id: "sub1", role: "arastirmaci", task: "web araştırması", status: "done", summary: "özet", turns: 2 },
+        { id: "sub2", role: "testci", task: "testler", status: "running", note: "tur 1" },
+      ],
+    };
+    render(
+      <MessageList items={[assistant]} onApproval={() => {}} onOpenArtifact={() => {}} />,
+    );
+    expect(screen.getByText("arastirmaci")).toBeTruthy();
+    expect(screen.getByText("testci")).toBeTruthy();
+    expect(screen.getByText("web araştırması")).toBeTruthy();
+    expect(screen.getByText("çalışıyor")).toBeTruthy();
+    expect(screen.getByText("bitti")).toBeTruthy();
   });
 });
 

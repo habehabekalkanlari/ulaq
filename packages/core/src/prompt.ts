@@ -17,7 +17,16 @@ export function buildSystemPrompt(input: SystemPromptInput): string {
   const cwd = input.cwd ?? config.cwd;
   const now = input.date ?? new Date();
   const maxTurns = input.maxTurns ?? config.maxTurns;
-  const toolNames = ["terminal", "read_file", "write_file", "list_files", "web_search", "memory", "skill_view"];
+  const toolNames = [
+    "terminal",
+    "read_file",
+    "write_file",
+    "list_files",
+    "web_search",
+    "memory",
+    "skill_view",
+    "delegate_task",
+  ];
 
   const parts: string[] = [];
 
@@ -46,6 +55,7 @@ export function buildSystemPrompt(input: SystemPromptInput): string {
       "- web_search queries the web; cite the URLs you used when answering from search results.",
       "- skill_view opens the full instructions of a skill listed below. Open a skill before following it.",
       "- memory manages persistent notes (see below). Save durable facts about the user or ongoing work with it; keep entries short.",
+      "- delegate_task spawns subagents with isolated context and a 15-turn budget for independent or parallel work (roles: kodcu, testci, hata-avcisi, arastirmaci, elestirmen; up to 4 concurrently). Each returns a concise summary that you must relay or integrate.",
     ].join("\n"),
   );
 

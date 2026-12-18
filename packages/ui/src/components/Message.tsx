@@ -5,6 +5,7 @@ import type {
   Artifact,
   AssistantItem,
   ChatItem,
+  UiSubagent,
   UiToolCall,
   UserItem,
 } from "../types";
@@ -113,6 +114,56 @@ export function ToolCard({ tool, onApproval, onOpenArtifact }: ToolCardProps) {
   );
 }
 
+export function SubagentCard({ subagent }: { subagent: UiSubagent }) {
+  const [open, setOpen] = useState(false);
+  const statusText =
+    subagent.status === "running" ? "çalışıyor" : subagent.status === "done" ? "bitti" : "hata";
+  return (
+    <div
+      className={`subagent-card subagent-${subagent.status}`}
+      data-status={subagent.status}
+      aria-label={`Alt agent: ${subagent.role}`}
+    >
+      <div className="subagent-head">
+        <span className={`subagent-dot ${subagent.status}`} aria-hidden="true" />
+        <span className="subagent-role">{subagent.role}</span>
+        <span className="subagent-task" title={subagent.task}>
+          {subagent.task}
+        </span>
+        <span className="subagent-status">{statusText}</span>
+      </div>
+      {subagent.status === "running" && subagent.note && (
+        <div className="subagent-note">{subagent.note}</div>
+      )}
+      {subagent.status !== "running" && subagent.summary && (
+        <div className="subagent-result">
+          <div className="subagent-result-head">
+            {subagent.turns !== undefined && (
+              <span className="subagent-meta">{subagent.turns} tur</span>
+            )}
+            <button
+              type="button"
+              className="btn-secondary subagent-toggle"
+              aria-expanded={open}
+              onClick={() => setOpen((v) => !v)}
+            >
+              {open ? "Özeti gizle" : "Özeti göster"}
+            </button>
+          </div>
+          {open && (
+            <pre className="subagent-summary" aria-label={`${subagent.role} özeti`}>
+              {subagent.summary}
+            </pre>
+          )}
+        </div>
+      )}
+      {subagent.status === "error" && subagent.error && !subagent.summary && (
+        <div className="subagent-note subagent-error">{subagent.error}</div>
+      )}
+    </div>
+  );
+}
+
 function ReasoningBlock({ text }: { text: string }) {
   const [open, setOpen] = useState(false);
   return (
@@ -168,6 +219,13 @@ export function AssistantBlock({
                 ▍
               </span>
             )}
+          </div>
+        )}
+        {(item.subagents ?? []).length > 0 && (
+          <div className="subagents" aria-label="Alt agentlar">
+            {(item.subagents ?? []).map((s) => (
+              <SubagentCard key={s.id} subagent={s} />
+            ))}
           </div>
         )}
         {item.tools.length > 0 && (

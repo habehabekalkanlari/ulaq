@@ -195,6 +195,25 @@ async function runChat(
               process.stdout.write(dim(`  ${mark} ${detail}`) + "\n");
               break;
             }
+            case "subagent_start":
+              endLine();
+              process.stdout.write(
+                dim(`[alt-agent:${ev.role}] başladı — ${firstLine(ev.task, 100)}`) + "\n",
+              );
+              break;
+            case "subagent_progress":
+              process.stdout.write(dim(`  [${ev.role}] ${ev.note}`) + "\n");
+              break;
+            case "subagent_done":
+              process.stdout.write(
+                dim(
+                  `  [${ev.role}] ${ev.ok ? "tamamlandı" : "hata"} (${ev.turns} tur): ${firstLine(
+                    ev.summary ?? ev.error ?? "",
+                    140,
+                  )}`,
+                ) + "\n",
+              );
+              break;
             case "done":
               endLine();
               if (ev.stopReason === "max_turns") {

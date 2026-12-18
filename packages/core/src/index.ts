@@ -6,6 +6,8 @@ export * from "./skills";
 export * from "./curator";
 export * from "./learning";
 export * from "./log";
+export * from "./roles";
+export * from "./subagent";
 export * from "./prompt";
 export * from "./sessions";
 export * from "./agent";

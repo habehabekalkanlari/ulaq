@@ -141,6 +141,7 @@ export default function App() {
         text: "",
         reasoning: "",
         tools: [],
+        subagents: [],
         streaming: true,
       };
       setItems((prev) => [...prev, userItem, placeholder]);
@@ -169,6 +170,7 @@ export default function App() {
                       text: "",
                       reasoning: "",
                       tools: [],
+                      subagents: [],
                       streaming: true,
                       continuation: true,
                     },
@@ -259,6 +261,52 @@ export default function App() {
                   })),
                 );
                 if (ev.artifact) setArtifact(ev.artifact);
+                break;
+              case "subagent_start":
+                setItems((prev) =>
+                  updateLastAssistant(prev, (it) => ({
+                    ...it,
+                    subagents: [
+                      ...(it.subagents ?? []),
+                      {
+                        id: ev.id,
+                        role: ev.role,
+                        task: ev.task,
+                        status: "running",
+                        note: "başladı",
+                      },
+                    ],
+                  })),
+                );
+                break;
+              case "subagent_progress":
+                setItems((prev) =>
+                  updateLastAssistant(prev, (it) => ({
+                    ...it,
+                    subagents: (it.subagents ?? []).map((s) =>
+                      s.id === ev.id ? { ...s, note: ev.note } : s,
+                    ),
+                  })),
+                );
+                break;
+              case "subagent_done":
+                setItems((prev) =>
+                  updateLastAssistant(prev, (it) => ({
+                    ...it,
+                    subagents: (it.subagents ?? []).map((s) =>
+                      s.id === ev.id
+                        ? {
+                            ...s,
+                            status: ev.ok ? "done" : "error",
+                            summary: ev.summary,
+                            turns: ev.turns,
+                            error: ev.error,
+                            note: ev.ok ? "tamamlandı" : ev.error ?? "hata",
+                          }
+                        : s,
+                    ),
+                  })),
+                );
                 break;
               case "done":
                 setItems((prev) =>
