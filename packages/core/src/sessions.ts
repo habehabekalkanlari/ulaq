@@ -81,6 +81,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
 /** SQLite + FTS5 oturum ve mesaj deposu. */
 export class SessionStore {
   readonly db: Database;
+  private lastTs = 0;
 
   constructor(path: string) {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
@@ -90,8 +91,15 @@ export class SessionStore {
     this.db.exec(SCHEMA);
   }
 
+  /** Aynı milisaniyede yapılan yazımlarda sıralamayı belirlemek için tek düze zaman. */
+  private nextTimestamp(): number {
+    const now = Math.max(Date.now(), this.lastTs + 1);
+    this.lastTs = now;
+    return now;
+  }
+
   createSession(opts: { id?: string; title?: string; model?: string } = {}): SessionRow {
-    const now = Date.now();
+    const now = this.nextTimestamp();
     const id = opts.id ?? crypto.randomUUID();
     const title = (opts.title ?? "Yeni sohbet").trim() || "Yeni sohbet";
     this.db
@@ -116,7 +124,7 @@ export class SessionStore {
         `SELECT s.id, s.title, s.model, s.created_at, s.updated_at,
                 (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS message_count
          FROM sessions s
-         ORDER BY s.updated_at DESC, s.created_at DESC`,
+         ORDER BY s.updated_at DESC, s.created_at DESC, s.rowid DESC`,
       )
       .all() as SessionSummary[];
   }
@@ -124,7 +132,7 @@ export class SessionStore {
   renameSession(id: string, title: string): boolean {
     const res = this.db
       .query("UPDATE sessions SET title = ?, updated_at = ? WHERE id = ?")
-      .run(title.trim() || "Yeni sohbet", Date.now(), id);
+      .run(title.trim() || "Yeni sohbet", this.nextTimestamp(), id);
     return res.changes > 0;
   }
 

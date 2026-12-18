@@ -47,6 +47,23 @@ describe("SessionStore", () => {
     expect(store.deleteSession(s1.id)).toBe(false);
   });
 
+  test("aynı milisaniyede açılan oturumlar da en yeni önce sıralanır", () => {
+    const created = [
+      store.createSession({ title: "s1" }),
+      store.createSession({ title: "s2" }),
+      store.createSession({ title: "s3" }),
+      store.createSession({ title: "s4" }),
+      store.createSession({ title: "s5" }),
+    ];
+    let list = store.listSessions();
+    expect(list.map((s) => s.title)).toEqual(["s5", "s4", "s3", "s2", "s1"]);
+    expect(new Set(created.map((s) => s.updated_at)).size).toBe(5);
+
+    store.renameSession(created[0].id, "s1 güncel");
+    list = store.listSessions();
+    expect(list[0].title).toBe("s1 güncel");
+  });
+
   test("mesajlar reasoning, tool_calls, tool sonuçları ve multimodal içerikle geri okunur", () => {
     const s = store.createSession({ title: "t" });
     store.appendMessage(s.id, { role: "user", content: "Dosyaya bak" });
