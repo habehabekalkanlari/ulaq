@@ -74,6 +74,8 @@ export interface RunAgentOptions {
   cwd?: string;
   signal?: AbortSignal;
   autoApprove?: boolean;
+  /** Onay gerektiren tool çağrılarını kullanıcıya sormadan reddeder. */
+  autoDeny?: boolean;
   /** Oturum boyunca onaylanan tool adları (remember=true ile eklenir). */
   approvedTools?: Set<string>;
   /** Onay gerektiren tool'lar için karar kaynağı. Verilmezse reddedilir. */
@@ -415,10 +417,12 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
         yield { type: "tool_call_start", id: call.id, name, args: parsedArgs, requiresApproval: false };
         yield { type: "tool_result", id: call.id, name, output, isError };
       } else {
-        const needsApproval =
+        const approvalRequired =
           Boolean(tool.requiresApproval) &&
           !opts.autoApprove &&
           !opts.approvedTools?.has(name);
+        const autoDenied = approvalRequired && Boolean(opts.autoDeny);
+        const needsApproval = approvalRequired && !autoDenied;
 
         yield {
           type: "tool_call_start",
@@ -429,7 +433,13 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
         };
 
         let denied = false;
-        if (needsApproval) {
+        if (autoDenied) {
+          denied = true;
+          output =
+            "Kullanıcı bu tool çağrısını reddetti. Komutu çalıştırma; gerekirse alternatif öner veya kullanıcıya sor.";
+          isError = true;
+          summary = "kullanıcı reddetti";
+        } else if (needsApproval) {
           const req: ApprovalRequest = {
             id: `apr_${randomUUID()}`,
             tool: name,

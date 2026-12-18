@@ -54,6 +54,10 @@ learning: true               # tur sonrası arka plan öğrenme incelemesi (fals
 #     api_key: ${OPENAI_API_KEY}
 #     model: gpt-4o-mini
 # port: 4317
+# max_turns: 25                  # ana agent tur bütçesi
+# subagent_max_turns: 15         # alt agent tur bütçesi
+# terminal_timeout_ms: 30000     # terminal komutu varsayılan zaman aşımı (1000-120000)
+# approval_mode: ask             # ask | auto | deny
 # context_limit: 8192            # yaklaşık token sınırı; sıkıştırma eşiği altında tetiklenir
 # compaction_threshold: 0.75
 # fallback:                      # ana model hata/limit verirse sırayla denenecek model id'leri
@@ -239,8 +243,11 @@ packages/cli    `ulaq` komutu (chat/serve/sessions/search/config/cron/gateway)
   Mesajlar (reasoning, tool çağrıları, multimodal içerik dahil) saklanır; arama önek
   eşleşmeli FTS5 (`kedi` → `kediler`).
 - **Sunucu API'si** (`core/src/server.ts`, `127.0.0.1:4317`):
-  - `GET /api/health`, `GET /api/config` (fallback, bağlam ayarları, `mcp` durumları),
-    `GET /api/models`, `GET /api/memory`
+  - `GET /api/health`, `GET/PATCH/PUT /api/config` (fallback, bağlam, agent ayarları,
+    modeller, MCP ve güvenli Telegram durumu — anahtar değerleri asla dönmez),
+    `GET /api/models`, `POST /api/config/models/test`
+  - `GET/PUT/PATCH /api/memory`, `GET /api/skills`, `GET/PUT/PATCH /api/skills/:name`
+  - `GET /api/cron`, `DELETE /api/cron/:id`
   - `GET/POST /api/sessions`, `GET/PATCH/DELETE /api/sessions/:id`
   - `GET /api/search?q=`
   - `POST /api/chat` → SSE olayları (`session`, `turn_start`, `text_delta`,
@@ -252,7 +259,10 @@ packages/cli    `ulaq` komutu (chat/serve/sessions/search/config/cron/gateway)
   karşılama + 4 öneri kartı, streaming cevap, açılır reasoning, tool kartları
   (durum, çıktı, onay butonları), subagent kartları (rol/görev/durum/özet), model
   fallback notu, bağlam sıkıştırma notu, model seçici, görsel ekleme (data URL ile multimodal), `write_file`
-  için artifact paneli. Tasarım tokenları `DESIGN.md` içinde.
+  için artifact paneli. Ayarlar paneli sekmeleri: **Genel, Modeller, Agent, MCP, Hafıza,
+  Zamanlanmış, Gateway**; değişiklikler `PATCH /api/config` ile `config.yaml`'a yorumları ve
+  `${ENV}` referanslarını koruyarak yazılır ve sunucu yeniden başlatılmadan uygulanır.
+  Tasarım tokenları `DESIGN.md` içinde.
 
 ## Test
 
@@ -262,7 +272,7 @@ bun run typecheck   # tsc --noEmit (tüm paketler)
 bun run build       # UI üretim derlemesi
 ```
 
-Faz 2 sonu itibarıyla: **266 test** (core 186, cli 32, ui 48) — `bun run typecheck` temiz.
+Güncel: **305 test** (core 211, cli 32, ui 62) — `bun run typecheck` ve `bun run build` temiz.
 
 Testler gerçek `bun:sqlite` veritabanı, gerçek HTTP/SSE sunucusu, SSE taklidi yapan
 yerel bir mock sağlayıcı, stdio konuşan yerel bir mock MCP sunucusu, sahte Telegram API

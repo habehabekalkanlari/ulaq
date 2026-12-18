@@ -85,7 +85,7 @@ export async function runSubagent(opts: RunSubagentOptions): Promise<RunSubagent
   const config = opts.config;
   const memory = opts.memory ?? new MemoryStore(config.home);
   const skills = opts.skills ?? scanSkills(config.skillsDirs);
-  const maxTurns = opts.maxTurns ?? SUBAGENT_MAX_TURNS;
+  const maxTurns = opts.maxTurns ?? config.subagentMaxTurns ?? SUBAGENT_MAX_TURNS;
   const allowed = new Set(role.tools);
   const baseTools = createToolRegistry({
     memory,

@@ -302,6 +302,324 @@ describe("SettingsPanel", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("pozitif");
     expect(onSave).not.toHaveBeenCalled();
   });
+
+  const fullConfig: ServerConfig = {
+    ...settingsConfig,
+    baseUrl: "http://x",
+    port: 4317,
+    searchUrl: "",
+    maxTurns: 25,
+    subagentMaxTurns: 15,
+    terminalTimeoutMs: 30000,
+    approvalMode: "ask",
+    apiKeyEnv: "TEST_KEY",
+    models: [
+      {
+        id: "model-a",
+        label: "Model A",
+        model: "a",
+        base_url: "http://x",
+        apiKeyEnv: "TEST_KEY",
+        apiKeyConfigured: true,
+      },
+      { id: "model-b", label: "Model B", model: "b", base_url: "http://x", apiKeyConfigured: true },
+      {
+        id: "model-c",
+        label: "Model C",
+        model: "c",
+        base_url: "http://x",
+        apiKeyEnv: "MISSING_KEY",
+        apiKeyConfigured: false,
+      },
+    ],
+    mcpServers: [
+      {
+        name: "dosyalar",
+        command: "npx",
+        args: ["-y", "@mcp/fs", "/tmp"],
+        cwd: "/tmp",
+        envKeys: ["DEBUG"],
+      },
+    ],
+    mcp: [{ name: "dosyalar", ok: true, toolCount: 2 }],
+    telegram: {
+      configured: true,
+      tokenConfigured: true,
+      tokenEnv: "ULAQ_TELEGRAM_TOKEN",
+      allowedUsers: ["123", "456"],
+      running: false,
+    },
+  };
+
+  test("Modeller sekmesi modelleri listeler, ekler/siler, bağlantıyı test eder ve anahtar göstermez", async () => {
+    const saved: ConfigUpdate[] = [];
+    const testModel = mock(async (_input: any) => ({
+      ok: true,
+      latencyMs: 12,
+      model: "a",
+      baseUrl: "http://x",
+    }));
+    render(
+      <SettingsPanel
+        config={fullConfig}
+        open={true}
+        onClose={() => {}}
+        onSave={async (patch) => {
+          saved.push(patch);
+        }}
+        testModel={testModel as any}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Modeller" }));
+    expect(screen.getByText("env: TEST_KEY")).toBeTruthy();
+    expect(screen.getByText("env: MISSING_KEY")).toBeTruthy();
+    expect(screen.getAllByText("tanımlı").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText("tanımlı değil")).toBeTruthy();
+    expect(document.body.innerHTML).not.toContain("api_key");
+
+    fireEvent.click(screen.getByRole("button", { name: "Bağlantıyı test et: model-a" }));
+    await waitFor(() => expect(testModel).toHaveBeenCalledWith({ id: "model-a" }));
+    await screen.findByText("Bağlantı başarılı (12 ms)");
+
+    fireEvent.change(screen.getByLabelText("Model id"), { target: { value: "model-d" } });
+    fireEvent.change(screen.getByLabelText("Model etiketi"), { target: { value: "Model D" } });
+    fireEvent.change(screen.getByLabelText("Model base URL"), {
+      target: { value: "http://y/v1/" },
+    });
+    fireEvent.change(screen.getByLabelText("Model adı"), { target: { value: "d" } });
+    fireEvent.change(screen.getByLabelText("API anahtarı ortam değişkeni"), {
+      target: { value: "NEW_KEY" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Model ekle" }));
+    expect(screen.getByText("Model D")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Modeli sil: model-c" }));
+    expect(screen.queryByText("Model C")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Kaydet" }));
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0].models?.map((m) => m.id)).toEqual(["model-a", "model-b", "model-d"]);
+    expect(saved[0].models?.[2]).toMatchObject({
+      id: "model-d",
+      label: "Model D",
+      base_url: "http://y/v1",
+      model: "d",
+      apiKeyEnv: "NEW_KEY",
+    });
+    expect(JSON.stringify(saved[0])).not.toContain("api_key");
+  });
+
+  test("Agent sekmesi tur, zaman aşımı, onay modu ve arama URL'sini kaydeder", async () => {
+    const saved: ConfigUpdate[] = [];
+    render(
+      <SettingsPanel
+        config={fullConfig}
+        open={true}
+        onClose={() => {}}
+        onSave={async (patch) => {
+          saved.push(patch);
+        }}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Agent" }));
+    fireEvent.change(screen.getByLabelText("Maksimum tur (max_turns)"), {
+      target: { value: "40" },
+    });
+    fireEvent.change(screen.getByLabelText("Alt agent tur bütçesi (subagent_max_turns)"), {
+      target: { value: "8" },
+    });
+    fireEvent.change(screen.getByLabelText("Terminal zaman aşımı (ms)"), {
+      target: { value: "45000" },
+    });
+    fireEvent.change(screen.getByLabelText("Onay modu (approval_mode)"), {
+      target: { value: "auto" },
+    });
+    fireEvent.change(screen.getByLabelText("Arama URL'si (search_url)"), {
+      target: { value: "http://searx.local/" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Kaydet" }));
+
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0]).toEqual({
+      maxTurns: 40,
+      subagentMaxTurns: 8,
+      terminalTimeoutMs: 45000,
+      approvalMode: "auto",
+      searchUrl: "http://searx.local",
+    });
+  });
+
+  test("MCP sekmesi sunucuları gösterir, kaldırır, ekler ve durumu korur", async () => {
+    const saved: ConfigUpdate[] = [];
+    render(
+      <SettingsPanel
+        config={fullConfig}
+        open={true}
+        onClose={() => {}}
+        onSave={async (patch) => {
+          saved.push(patch);
+        }}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "MCP" }));
+    expect(screen.getByText("dosyalar")).toBeTruthy();
+    expect(screen.getByText("bağlı · 2 tool")).toBeTruthy();
+    expect(screen.getByText("env: DEBUG")).toBeTruthy();
+    expect(document.body.innerHTML).not.toContain("gizli-env");
+
+    fireEvent.click(screen.getByRole("button", { name: "MCP sunucusunu kaldır: dosyalar" }));
+    expect(screen.getByText("Tanımlı MCP sunucusu yok.")).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("MCP adı"), { target: { value: "yeni" } });
+    fireEvent.change(screen.getByLabelText("MCP komutu"), { target: { value: "node" } });
+    fireEvent.change(screen.getByLabelText("MCP argümanları"), {
+      target: { value: "server.js --root /tmp" },
+    });
+    fireEvent.change(screen.getByLabelText("MCP çalışma klasörü"), { target: { value: "/tmp" } });
+    fireEvent.click(screen.getByRole("button", { name: "MCP sunucusu ekle" }));
+    expect(screen.getByText("yeni")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Kaydet" }));
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0].mcpServers).toEqual([
+      { name: "yeni", command: "node", args: ["server.js", "--root", "/tmp"], cwd: "/tmp" },
+    ]);
+  });
+
+  test("Hafıza sekmesi MEMORY.md, USER.md ve skill içeriklerini yükler, düzenler ve kaydeder", async () => {
+    const getMemory = mock(async () => ({
+      memory: "eski not",
+      user: "eski profil",
+      limits: { memory: 2200, user: 1375 },
+    }));
+    const saveMemory = mock(async (patch: { memory?: string; user?: string }) => ({
+      memory: patch.memory ?? "",
+      user: patch.user ?? "",
+      limits: { memory: 2200, user: 1375 },
+    }));
+    const listSkills = mock(async () => [
+      { name: "ozet", description: "Özet çıkarır", path: "/tmp/ozet.md", content: "# ozet ilk" },
+      { name: "test", description: "Test yazar", path: "/tmp/test.md", content: "# test ilk" },
+    ]);
+    const saveSkill = mock(async (name: string, content: string) => ({
+      name,
+      description: "Güncel",
+      path: `/tmp/${name}.md`,
+      content,
+    }));
+
+    render(
+      <SettingsPanel
+        config={fullConfig}
+        open={true}
+        onClose={() => {}}
+        onSave={async () => {}}
+        getMemory={getMemory}
+        saveMemory={saveMemory}
+        listSkills={listSkills}
+        saveSkill={saveSkill}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Hafıza" }));
+    const memoryArea = (await screen.findByLabelText(/MEMORY\.md/)) as HTMLTextAreaElement;
+    expect(memoryArea.value).toBe("eski not");
+    expect(getMemory).toHaveBeenCalledTimes(1);
+    expect(listSkills).toHaveBeenCalledTimes(1);
+    expect((screen.getByLabelText(/USER\.md/) as HTMLTextAreaElement).value).toBe("eski profil");
+    expect(screen.getByRole("button", { name: "Skill seç: ozet" })).toBeTruthy();
+
+    fireEvent.change(memoryArea, { target: { value: "yeni not" } });
+    fireEvent.change(screen.getByLabelText(/USER\.md/), { target: { value: "yeni profil" } });
+    fireEvent.click(screen.getByRole("button", { name: "Hafızayı kaydet" }));
+    await waitFor(() =>
+      expect(saveMemory).toHaveBeenCalledWith({ memory: "yeni not", user: "yeni profil" }),
+    );
+    await screen.findByText("Hafıza kaydedildi.");
+
+    fireEvent.click(screen.getByRole("button", { name: "Skill seç: test" }));
+    const skillArea = screen.getByLabelText("Skill içeriği (test)") as HTMLTextAreaElement;
+    expect(skillArea.value).toBe("# test ilk");
+    fireEvent.change(skillArea, { target: { value: "# test güncel" } });
+    fireEvent.click(screen.getByRole("button", { name: "Skill'i kaydet" }));
+    await waitFor(() => expect(saveSkill).toHaveBeenCalledWith("test", "# test güncel"));
+    await screen.findByText("Skill kaydedildi.");
+  });
+
+  test("Zamanlanmış sekmesi cron görevlerini listeler ve siler", async () => {
+    const listCron = mock(async () => [
+      {
+        id: "cron_1",
+        name: "Günlük özet",
+        schedule: "her gun 09:00",
+        prompt: "özet çıkar",
+        enabled: true,
+        created_at: Date.UTC(2026, 0, 1),
+        next_run: Date.UTC(2026, 0, 2, 9, 0),
+      },
+    ]);
+    const deleteCron = mock(async (_id: string) => {});
+
+    render(
+      <SettingsPanel
+        config={fullConfig}
+        open={true}
+        onClose={() => {}}
+        onSave={async () => {}}
+        listCron={listCron}
+        deleteCron={deleteCron}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Zamanlanmış" }));
+    await screen.findByText("Günlük özet");
+    expect(listCron).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/zamanlama: her gun 09:00/)).toBeTruthy();
+    expect(screen.getByText(/prompt: özet çıkar/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Zamanlanmış görevi sil: Günlük özet" }));
+    await waitFor(() => expect(deleteCron).toHaveBeenCalledWith("cron_1"));
+    await waitFor(() => expect(screen.queryByText("Günlük özet")).toBeNull());
+    expect(screen.getByText("Zamanlanmış görev yok.")).toBeTruthy();
+    await screen.findByText("Zamanlanmış görev silindi.");
+  });
+
+  test("Gateway sekmesi Telegram durumunu gösterir ve ayarları kaydeder; token değeri yok", async () => {
+    const saved: ConfigUpdate[] = [];
+    render(
+      <SettingsPanel
+        config={fullConfig}
+        open={true}
+        onClose={() => {}}
+        onSave={async (patch) => {
+          saved.push(patch);
+        }}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Gateway" }));
+    expect(screen.getByText("yapılandırıldı")).toBeTruthy();
+    expect(screen.getByText("tanımlı")).toBeTruthy();
+    expect(screen.getByDisplayValue("ULAQ_TELEGRAM_TOKEN")).toBeTruthy();
+    expect(screen.getByText("123, 456")).toBeTruthy();
+    expect(screen.getByText(/çalışmıyor/)).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("Telegram token ortam değişkeni"), {
+      target: { value: "YENI_TOKEN" },
+    });
+    fireEvent.change(screen.getByLabelText("Telegram izinli kullanıcılar"), {
+      target: { value: "789, 101" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Kaydet" }));
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0].telegram).toEqual({
+      tokenEnv: "YENI_TOKEN",
+      allowedUsers: ["789", "101"],
+    });
+  });
 });
 
 describe("Suggestions", () => {

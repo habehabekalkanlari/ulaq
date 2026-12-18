@@ -1,8 +1,8 @@
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 import { runAgent, type AgentEvent } from "./agent";
-import { loadConfig, publicModels, saveConfigSettings, ulaqHome, type UlaqConfig } from "./config";
-import { CronScheduler } from "./cron";
+import { loadConfig, publicModels, resolveModel, saveConfigSettings, ulaqHome, type UlaqConfig } from "./config";
+import { CronScheduler, CronStore, cronFilePath } from "./cron";
 import { SkillUsageStore, runCurator } from "./curator";
 import { errorMessage, logError } from "./log";
 import { McpManager, type McpServerStatus } from "./mcp";
@@ -83,7 +83,8 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
   const sessionAllowlists = new Map<string, Set<string>>();
 
   // MCP sunucularına bağlan (uyumsuz/başlamayan sunucular loglanır ve atlanır)
-  const mcp = new McpManager(opts.mcp === false ? [] : config.mcpServers, { home: config.home });
+  const mcpEnabled = opts.mcp !== false;
+  const mcp = new McpManager(mcpEnabled ? config.mcpServers : [], { home: config.home });
   const mcpReady = mcp.connectAll().catch((err) => {
     logError(config.home, "mcp", `connectAll failed: ${errorMessage(err)}`);
     return mcp.statuses;
@@ -113,20 +114,46 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
     return true;
   };
 
-  const configPayload = () => ({
-    name: "ulaq",
-    version: "0.1.0",
-    defaultModel: config.model,
-    models: publicModels(config),
-    cwd: config.cwd,
-    memoryLimits: { memory: MEMORY_LIMIT, user: USER_LIMIT },
-    learning: config.learning,
-    fallback: config.fallback,
-    contextLimit: config.contextLimit,
-    compactionThreshold: config.compactionThreshold,
-    apiKeyConfigured: Boolean(config.api_key),
-    mcp: mcp.statuses,
-  });
+  const configPayload = () => {
+    const allowedUsers = config.telegram?.allowedUsers ?? config.telegramAllowedUsers ?? [];
+    const tokenConfigured = Boolean(config.telegram?.token);
+    return {
+      name: "ulaq",
+      version: "0.1.0",
+      defaultModel: config.model,
+      models: publicModels(config),
+      cwd: config.cwd,
+      memoryLimits: { memory: MEMORY_LIMIT, user: USER_LIMIT },
+      learning: config.learning,
+      fallback: config.fallback,
+      contextLimit: config.contextLimit,
+      compactionThreshold: config.compactionThreshold,
+      baseUrl: config.base_url,
+      port: config.port,
+      searchUrl: config.searchUrl ?? "",
+      maxTurns: config.maxTurns,
+      subagentMaxTurns: config.subagentMaxTurns,
+      terminalTimeoutMs: config.terminalTimeoutMs,
+      approvalMode: config.approvalMode,
+      apiKeyConfigured: Boolean(config.api_key),
+      apiKeyEnv: config.apiKeyEnv,
+      mcpServers: config.mcpServers.map((srv) => ({
+        name: srv.name,
+        command: srv.command,
+        args: srv.args,
+        cwd: srv.cwd,
+        envKeys: Object.keys(srv.env ?? {}),
+      })),
+      mcp: mcp.statuses,
+      telegram: {
+        configured: tokenConfigured && allowedUsers.length > 0,
+        tokenConfigured,
+        tokenEnv: config.telegramTokenEnv,
+        allowedUsers,
+        running: false,
+      },
+    };
+  };
 
   const handleConfigUpdate = async (req: Request): Promise<Response> => {
     let body: any;
@@ -138,12 +165,108 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
     if (!body || typeof body !== "object" || Array.isArray(body)) {
       return errorJson("Geçersiz ayar gövdesi", 400);
     }
+    const mcpTouched =
+      Object.prototype.hasOwnProperty.call(body, "mcpServers") ||
+      Object.prototype.hasOwnProperty.call(body, "mcp_servers");
     try {
       saveConfigSettings(config, body);
     } catch (err) {
       return errorJson((err as Error).message, 400);
     }
+    if (mcpEnabled && mcpTouched) {
+      try {
+        await mcp.reconfigure(config.mcpServers);
+      } catch (err) {
+        logError(config.home, "mcp", `reconfigure failed: ${errorMessage(err)}`);
+      }
+    }
     return json(configPayload());
+  };
+
+  const handleModelTest = async (req: Request): Promise<Response> => {
+    let body: any;
+    try {
+      body = await req.json();
+    } catch {
+      return errorJson("Geçersiz JSON gövdesi", 400);
+    }
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return errorJson("Geçersiz istek gövdesi", 400);
+    }
+    let target: { baseUrl: string; apiKey: string; model: string };
+    const hasDraftFields =
+      typeof body.base_url === "string" && body.base_url.trim().length > 0;
+    if (typeof body.id === "string" && body.id.trim() && !hasDraftFields) {
+      try {
+        const found = resolveModel(config, body.id.trim());
+        target = { baseUrl: found.baseUrl, apiKey: found.apiKey, model: found.model };
+      } catch (err) {
+        return errorJson((err as Error).message, 400);
+      }
+    } else {
+      const baseUrl =
+        typeof body.base_url === "string" ? body.base_url.trim().replace(/\/+$/, "") : "";
+      if (!baseUrl || !/^https?:\/\//i.test(baseUrl)) {
+        return errorJson("base_url http(s) adresi olmalı", 400);
+      }
+      const modelName =
+        typeof body.model === "string" && body.model.trim()
+          ? body.model.trim()
+          : typeof body.id === "string" && body.id.trim()
+            ? body.id.trim()
+            : "";
+      if (!modelName) return errorJson("model adı gerekli", 400);
+      let apiKey = config.api_key;
+      if (typeof body.apiKeyEnv === "string" && body.apiKeyEnv.trim()) {
+        const env = body.apiKeyEnv.trim();
+        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(env)) {
+          return errorJson("Geçersiz ortam değişkeni adı", 400);
+        }
+        apiKey = process.env[env] ?? "";
+      }
+      target = { baseUrl, apiKey, model: modelName };
+    }
+
+    const started = Date.now();
+    try {
+      const res = await fetch(`${target.baseUrl}/chat/completions`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          ...(target.apiKey ? { authorization: `Bearer ${target.apiKey}` } : {}),
+        },
+        body: JSON.stringify({
+          model: target.model,
+          messages: [{ role: "user", content: "ping" }],
+          max_tokens: 1,
+          stream: false,
+        }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      const latencyMs = Date.now() - started;
+      if (!res.ok) {
+        const text = await res.text().catch(() => "");
+        let detail = text;
+        try {
+          const jsonBody = JSON.parse(text);
+          detail = jsonBody?.error?.message ?? jsonBody?.error ?? text;
+        } catch {
+          /* düz metin */
+        }
+        return json({
+          ok: false,
+          latencyMs,
+          error: `Sağlayıcı hatası ${res.status}: ${String(detail).slice(0, 300)}`,
+        });
+      }
+      return json({ ok: true, latencyMs, model: target.model, baseUrl: target.baseUrl });
+    } catch (err) {
+      return json({
+        ok: false,
+        latencyMs: Date.now() - started,
+        error: `Bağlantı kurulamadı: ${(err as Error).message}`,
+      });
+    }
   };
 
   const handleChat = async (req: Request): Promise<Response> => {
@@ -212,12 +335,16 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
             userMessage: { role: "user", content },
             model,
             signal: abortController.signal,
-            autoApprove: body.autoApprove === true,
+            autoApprove: body.autoApprove === true || config.approvalMode === "auto",
+            autoDeny: config.approvalMode === "deny" && body.autoApprove !== true,
             approvedTools: allowedForSession(sessionId),
             extraTools: mcp.toolDefs(),
             approvalTimeoutMs: opts.approvalTimeoutMs,
-            onApproval: (approval) =>
-              new Promise<ApprovalDecision>((resolveDecision) => {
+            onApproval: (approval) => {
+              if (config.approvalMode === "deny" && body.autoApprove !== true) {
+                return Promise.resolve<ApprovalDecision>({ approved: false });
+              }
+              return new Promise<ApprovalDecision>((resolveDecision) => {
                 localPending.set(approval.id, resolveDecision);
                 pendingApprovals.set(approval.id, {
                   sessionId,
@@ -226,7 +353,8 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
                     resolveDecision(d);
                   },
                 });
-              }),
+              });
+            },
           })) {
             send(ev);
           }
@@ -300,6 +428,13 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
 
     if (path === "/api/config" && (req.method === "PATCH" || req.method === "PUT")) {
       return handleConfigUpdate(req);
+    }
+
+    if (
+      (path === "/api/config/models/test" || path === "/api/models/test") &&
+      req.method === "POST"
+    ) {
+      return handleModelTest(req);
     }
 
     if (path === "/api/models" && req.method === "GET") {
@@ -388,6 +523,102 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
         user: memory.read("user"),
         limits: { memory: MEMORY_LIMIT, user: USER_LIMIT },
       });
+    }
+
+    if (path === "/api/memory" && (req.method === "PUT" || req.method === "PATCH")) {
+      let body: any;
+      try {
+        body = await req.json();
+      } catch {
+        return errorJson("Geçersiz JSON gövdesi", 400);
+      }
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        return errorJson("Geçersiz istek gövdesi", 400);
+      }
+      const writes: Array<["memory" | "user", string]> = [];
+      for (const kind of ["memory", "user"] as const) {
+        if (!(kind in body) || body[kind] === undefined) continue;
+        if (typeof body[kind] !== "string") {
+          return errorJson(`${kind} metin olmalı`, 400);
+        }
+        const content = body[kind] as string;
+        const limit = kind === "memory" ? MEMORY_LIMIT : USER_LIMIT;
+        const cleanLength = content.replace(/\s+$/, "").length;
+        if (cleanLength > limit) {
+          return errorJson(
+            `${kind === "memory" ? "MEMORY.md" : "USER.md"} ${cleanLength}/${limit} karakter sınırını aşıyor`,
+            400,
+          );
+        }
+        writes.push([kind, content]);
+      }
+      if (writes.length === 0) return errorJson("Güncellenecek alan yok", 400);
+      for (const [kind, content] of writes) {
+        const result = memory.write(kind, content);
+        if (!result.ok) return errorJson(result.error ?? "Hafıza yazılamadı", 400);
+      }
+      return json({
+        memory: memory.read("memory"),
+        user: memory.read("user"),
+        limits: { memory: MEMORY_LIMIT, user: USER_LIMIT },
+      });
+    }
+
+    if (path === "/api/skills" && req.method === "GET") {
+      const skills = scanSkills(config.skillsDirs).map((s) => {
+        let content = "";
+        try {
+          content = readFileSync(s.path, "utf8");
+        } catch {
+          /* okunamayan dosya boş içerikle döner */
+        }
+        return { name: s.name, description: s.description, path: s.path, content };
+      });
+      return json({ skills });
+    }
+
+    const skillMatch = /^\/api\/skills\/([^/]+)$/.exec(path);
+    if (skillMatch) {
+      const name = decodeURIComponent(skillMatch[1]);
+      const skill = scanSkills(config.skillsDirs).find((s) => s.name === name);
+      if (!skill) return errorJson("Skill bulunamadı", 404);
+      const readSkill = () => {
+        const fresh = scanSkills(config.skillsDirs).find((s) => s.name === name) ?? skill;
+        let content = "";
+        try {
+          content = readFileSync(fresh.path, "utf8");
+        } catch {
+          /* boş */
+        }
+        return { name: fresh.name, description: fresh.description, path: fresh.path, content };
+      };
+      if (req.method === "GET") return json({ skill: readSkill() });
+      if (req.method === "PUT" || req.method === "PATCH") {
+        let body: any;
+        try {
+          body = await req.json();
+        } catch {
+          return errorJson("Geçersiz JSON gövdesi", 400);
+        }
+        if (!body || typeof body !== "object" || typeof body.content !== "string") {
+          return errorJson("content metni gerekli", 400);
+        }
+        writeFileSync(skill.path, body.content);
+        return json({ skill: readSkill() });
+      }
+    }
+
+    if (path === "/api/cron" && req.method === "GET") {
+      const cronStore = new CronStore(cronFilePath(config));
+      return json({ jobs: cronStore.list() });
+    }
+
+    const cronMatch = /^\/api\/cron\/([^/]+)$/.exec(path);
+    if (cronMatch && req.method === "DELETE") {
+      const id = decodeURIComponent(cronMatch[1]);
+      const removed = new CronStore(cronFilePath(config)).remove(id);
+      if (!removed) return errorJson("Zamanlanmış görev bulunamadı", 404);
+      return json({ ok: true, id: removed.id });
     }
 
     if (path.startsWith("/api/")) {

@@ -16,7 +16,7 @@ export const terminalTool: ToolDef = {
       cwd: { type: "string", description: "Çalışma klasörü (varsayılan: oturum klasörü)" },
       timeout_ms: {
         type: "integer",
-        description: "Zaman aşımı milisaniye (varsayılan 30000, en fazla 120000)",
+        description: "Zaman aşımı milisaniye (varsayılan config terminal_timeout_ms, en fazla 120000)",
       },
     },
     required: ["command"],
@@ -25,7 +25,9 @@ export const terminalTool: ToolDef = {
     const command = String(args.command ?? "").trim();
     if (!command) return { output: "Boş komut.", isError: true };
     const cwd = args.cwd ? resolve(ctx.cwd, String(args.cwd)) : ctx.cwd;
-    const timeoutMs = Math.min(120000, Math.max(1000, Number(args.timeout_ms ?? 30000) || 30000));
+    const configured = Number(ctx.config?.terminalTimeoutMs) || 30000;
+    const requested = args.timeout_ms !== undefined ? Number(args.timeout_ms) : configured;
+    const timeoutMs = Math.min(120000, Math.max(1000, requested || configured));
 
     if (ctx.signal?.aborted) return { output: "İptal edildi.", isError: true };
 

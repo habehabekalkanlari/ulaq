@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { parse as parseYaml, parseDocument } from "yaml";
 
 export interface ModelEntry {
@@ -8,6 +8,8 @@ export interface ModelEntry {
   label?: string;
   base_url: string;
   api_key?: string;
+  /** config.yaml'daki api_key ${ENV} referansının ortam değişkeni adı (değer değil). */
+  apiKeyEnv?: string;
   model?: string;
 }
 
@@ -20,6 +22,10 @@ export interface UlaqConfig {
   models: ModelEntry[];
   port: number;
   maxTurns: number;
+  subagentMaxTurns: number;
+  terminalTimeoutMs: number;
+  approvalMode: ApprovalMode;
+  apiKeyEnv?: string;
   skillsDirs: string[];
   searchUrl?: string;
   /** Tur sonrası arka plan öğrenme incelemesi (hafıza/skill). */
@@ -34,7 +40,11 @@ export interface UlaqConfig {
   mcpServers: import("./mcp").McpServerConfig[];
   /** Telegram gateway ayarları (token + izinli kullanıcı id'leri). */
   telegram?: import("./telegram").TelegramConfig;
+  telegramTokenEnv?: string;
+  telegramAllowedUsers?: string[];
 }
+
+export type ApprovalMode = "ask" | "auto" | "deny";
 
 export interface ResolvedModel {
   id: string;
@@ -50,6 +60,30 @@ const DEFAULT_PORT = 4317;
 export const MAX_TURNS = 25;
 export const DEFAULT_CONTEXT_LIMIT = 8192;
 export const DEFAULT_COMPACTION_THRESHOLD = 0.75;
+export const DEFAULT_SUBAGENT_MAX_TURNS = 15;
+export const DEFAULT_TERMINAL_TIMEOUT_MS = 30_000;
+export const MAX_TERMINAL_TIMEOUT_MS = 120_000;
+export const DEFAULT_APPROVAL_MODE: ApprovalMode = "ask";
+
+const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+function envRefName(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const m = /^\s*\$\{([A-Za-z_][A-Za-z0-9_]*)\}\s*$/.exec(value);
+  return m?.[1];
+}
+
+function parsePositiveInt(value: unknown, fallback: number, min: number, max: number): number {
+  if (value === undefined || value === null || value === "") return fallback;
+  const n = typeof value === "number" ? value : Number(String(value).trim());
+  if (!Number.isFinite(n) || !Number.isInteger(n) || n < min || n > max) return fallback;
+  return n;
+}
+
+function parseApprovalMode(value: unknown): ApprovalMode {
+  if (value === "auto" || value === "deny" || value === "ask") return value;
+  return DEFAULT_APPROVAL_MODE;
+}
 
 /** Proje kökündeki .env dosyasını (varsa) mevcut ortam değişkenlerini ezmeden yükler. */
 export function loadDotEnv(file: string): void {
@@ -113,6 +147,11 @@ api_key: \${ULAQ_API_KEY}
 port: ${DEFAULT_PORT}
 # Tur sonrası arka plan öğrenme incelemesi (hafıza/skill güncelleme)
 learning: true
+# Agent tur bütçeleri, terminal zaman aşımı ve onay modu (ask | auto | deny)
+# max_turns: 25
+# subagent_max_turns: 15
+# terminal_timeout_ms: 30000
+# approval_mode: ask
 # Bağlam penceresi (yaklaşık token) ve sıkıştırma eşiği
 # context_limit: 8192
 # compaction_threshold: 0.75
@@ -153,6 +192,7 @@ export function loadConfig(opts: { cwd?: string; writeDefault?: boolean } = {}):
     if (parsed && typeof parsed === "object") raw = parsed as Record<string, any>;
   }
 
+  const rawApiKeyEnv = envRefName(raw.api_key);
   const baseUrl = expandEnv(String(raw.base_url ?? DEFAULT_BASE_URL)).replace(/\/+$/, "");
   const apiKey =
     expandEnv(raw.api_key !== undefined ? String(raw.api_key) : "") ||
@@ -170,14 +210,15 @@ export function loadConfig(opts: { cwd?: string; writeDefault?: boolean } = {}):
         label: m.label ? String(m.label) : undefined,
         base_url: expandEnv(String(m.base_url ?? baseUrl)).replace(/\/+$/, ""),
         api_key: m.api_key !== undefined ? expandEnv(String(m.api_key)) : undefined,
+        apiKeyEnv: envRefName(m.api_key),
         model: m.model ? String(m.model) : undefined,
       });
     }
   }
   if (models.length === 0) {
-    models.push({ id: model, base_url: baseUrl, api_key: apiKey, model });
+    models.push({ id: model, base_url: baseUrl, api_key: apiKey, apiKeyEnv: rawApiKeyEnv, model });
   } else if (!models.some((m) => m.id === model)) {
-    models.unshift({ id: model, base_url: baseUrl, api_key: apiKey, model });
+    models.unshift({ id: model, base_url: baseUrl, api_key: apiKey, apiKeyEnv: rawApiKeyEnv, model });
   }
 
   const portEnv = process.env.ULAQ_PORT !== undefined ? Number(process.env.ULAQ_PORT) : NaN;
@@ -217,18 +258,21 @@ export function loadConfig(opts: { cwd?: string; writeDefault?: boolean } = {}):
   const mcpServers = parseMcpServers(raw.mcp_servers);
 
   let telegram: import("./telegram").TelegramConfig | undefined;
+  let telegramTokenEnv: string | undefined;
+  let telegramAllowedUsers: string[] = [];
   if (raw.telegram && typeof raw.telegram === "object" && !Array.isArray(raw.telegram)) {
     const tg = raw.telegram as Record<string, unknown>;
+    telegramTokenEnv = envRefName(tg.token);
     const token = typeof tg.token === "string" ? expandEnv(tg.token).trim() : "";
     const allowedRaw = Array.isArray(tg.allowed_users)
       ? tg.allowed_users
       : Array.isArray(tg.allowedUsers)
         ? tg.allowedUsers
         : [];
-    const allowedUsers = [
+    telegramAllowedUsers = [
       ...new Set(allowedRaw.map((x: unknown) => String(x ?? "").trim()).filter(Boolean)),
     ];
-    if (token) telegram = { token, allowedUsers };
+    if (token) telegram = { token, allowedUsers: telegramAllowedUsers };
   }
 
   return {
@@ -236,10 +280,24 @@ export function loadConfig(opts: { cwd?: string; writeDefault?: boolean } = {}):
     cwd,
     base_url: baseUrl,
     api_key: apiKey,
+    apiKeyEnv: rawApiKeyEnv,
     model,
     models,
     port,
-    maxTurns: MAX_TURNS,
+    maxTurns: parsePositiveInt(raw.max_turns, MAX_TURNS, 1, 1000),
+    subagentMaxTurns: parsePositiveInt(
+      raw.subagent_max_turns,
+      DEFAULT_SUBAGENT_MAX_TURNS,
+      1,
+      1000,
+    ),
+    terminalTimeoutMs: parsePositiveInt(
+      raw.terminal_timeout_ms,
+      DEFAULT_TERMINAL_TIMEOUT_MS,
+      1000,
+      MAX_TERMINAL_TIMEOUT_MS,
+    ),
+    approvalMode: parseApprovalMode(raw.approval_mode),
     skillsDirs,
     searchUrl: raw.search_url ? expandEnv(String(raw.search_url)) : undefined,
     learning,
@@ -248,6 +306,8 @@ export function loadConfig(opts: { cwd?: string; writeDefault?: boolean } = {}):
     fallback,
     mcpServers,
     telegram,
+    telegramTokenEnv,
+    telegramAllowedUsers,
   };
 }
 
@@ -351,6 +411,7 @@ export function publicModels(config: UlaqConfig) {
     label: m.label ?? m.id,
     base_url: m.base_url,
     model: m.model ?? m.id,
+    apiKeyEnv: m.apiKeyEnv,
     apiKeyConfigured: Boolean(m.api_key || config.api_key),
   }));
 }
@@ -366,31 +427,184 @@ export function configFilePath(config: UlaqConfig): string {
  * Arayüzden gelen ayarları doğrular, ~/.ulaq/config.yaml dosyasına yazar ve
  * çalışan config nesnesini yerinde günceller (sunucu yeniden başlatılmaz).
  * Bilinmeyen alanlar yok sayılır; en az bir geçerli alan gerekir.
+ * API anahtarları yalnızca ${ENV} referansı olarak yazılır; değerleri dosyaya
+ * veya yanıtlara asla konmaz.
  */
 export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unknown>): void {
   if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
     throw new Error("Geçersiz ayar gövdesi");
   }
 
+  const file = configFilePath(config);
+  const doc = existsSync(file)
+    ? parseDocument(readFileSync(file, "utf8"))
+    : parseDocument(defaultConfigText());
+  if (doc.errors.length > 0) {
+    throw new Error("config.yaml ayrıştırılamadı");
+  }
+  const currentRaw = ((doc.toJS() ?? {}) as Record<string, any>) || {};
+  const oldBaseUrl = config.base_url;
+
   const next: {
     model?: string;
+    models?: import("./config").ModelEntry[];
+    rawModels?: Record<string, unknown>[];
     fallback?: string[];
     contextLimit?: number;
+    compactionThreshold?: number;
     learning?: boolean;
+    baseUrl?: string;
+    port?: number;
+    searchUrl?: string | null;
+    maxTurns?: number;
+    subagentMaxTurns?: number;
+    terminalTimeoutMs?: number;
+    approvalMode?: ApprovalMode;
+    apiKeyEnv?: string | null;
+    mcpServers?: import("./mcp").McpServerConfig[];
+    rawMcpServers?: Record<string, unknown>[];
+    telegram?: import("./telegram").TelegramConfig | null;
+    telegramTokenEnv?: string | null;
+    telegramAllowedUsers?: string[];
+    rawTelegram?: Record<string, unknown> | null;
   } = {};
 
-  if ("model" in patch && patch.model !== undefined) {
+  const hasOwn = (obj: Record<string, unknown>, key: string) =>
+    Object.prototype.hasOwnProperty.call(obj, key);
+  const pick = (...keys: string[]): { found: boolean; value: unknown } => {
+    for (const k of keys) {
+      if (hasOwn(patch, k) && patch[k] !== undefined) return { found: true, value: patch[k] };
+    }
+    return { found: false, value: undefined };
+  };
+
+  // ---- models (ekleme/silme/güncelleme) ----
+  if (hasOwn(patch, "models") && patch.models !== undefined) {
+    if (!Array.isArray(patch.models) || patch.models.length === 0) {
+      throw new Error("models en az bir model içermeli");
+    }
+    const existingRaw = Array.isArray(currentRaw.models) ? currentRaw.models : [];
+    const seen = new Set<string>();
+    const rawModels: Record<string, unknown>[] = [];
+    const liveModels: ModelEntry[] = [];
+    for (const item of patch.models) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) {
+        throw new Error("Her model bir nesne olmalı");
+      }
+      const rawItem = item as Record<string, unknown>;
+      const id = typeof rawItem.id === "string" ? rawItem.id.trim() : "";
+      if (!id) throw new Error("Model id boş olamaz");
+      if (seen.has(id)) throw new Error(`Tekrarlanan model id: ${id}`);
+      seen.add(id);
+      const baseUrlRaw = typeof rawItem.base_url === "string" ? rawItem.base_url.trim() : "";
+      if (!baseUrlRaw) throw new Error(`Model base_url gerekli: ${id}`);
+      if (!/^https?:\/\//i.test(baseUrlRaw)) {
+        throw new Error(`Model base_url http(s) adresi olmalı: ${id}`);
+      }
+      const baseUrl = baseUrlRaw.replace(/\/+$/, "");
+      const label = typeof rawItem.label === "string" && rawItem.label.trim()
+        ? rawItem.label.trim()
+        : undefined;
+      const modelName = typeof rawItem.model === "string" && rawItem.model.trim()
+        ? rawItem.model.trim()
+        : undefined;
+      if (hasOwn(rawItem, "model") && rawItem.model !== undefined && !modelName) {
+        throw new Error(`Model adı boş olamaz: ${id}`);
+      }
+      if (hasOwn(rawItem, "label") && rawItem.label !== undefined && typeof rawItem.label !== "string") {
+        throw new Error(`Model etiketi metin olmalı: ${id}`);
+      }
+
+      const oldRaw = existingRaw.find(
+        (m: any) => m && typeof m === "object" && String(m.id) === id,
+      ) as Record<string, unknown> | undefined;
+      const oldLive = config.models.find((m) => m.id === id);
+
+      let rawApiKey: string | undefined;
+      let liveEnv: string | undefined;
+      let explicitEnv: string | null | undefined;
+      if (hasOwn(rawItem, "apiKeyEnv")) {
+        const val = rawItem.apiKeyEnv;
+        if (val === null || val === "") {
+          explicitEnv = null;
+        } else if (typeof val === "string" && ENV_NAME_RE.test(val.trim())) {
+          explicitEnv = val.trim();
+        } else {
+          throw new Error(`Geçersiz ortam değişkeni adı (${id}): ${String(val)}`);
+        }
+      }
+
+      if (explicitEnv === null) {
+        rawApiKey = undefined;
+        liveEnv = undefined;
+      } else if (typeof explicitEnv === "string") {
+        rawApiKey = `\${${explicitEnv}}`;
+        liveEnv = explicitEnv;
+      } else if (oldRaw && oldRaw.api_key !== undefined) {
+        rawApiKey = String(oldRaw.api_key);
+        liveEnv = envRefName(rawApiKey);
+      } else if (oldLive?.apiKeyEnv && oldRaw) {
+        rawApiKey = `\${${oldLive.apiKeyEnv}}`;
+        liveEnv = oldLive.apiKeyEnv;
+      } else {
+        rawApiKey = undefined;
+        liveEnv = undefined;
+      }
+
+      const rawEntry: Record<string, unknown> = {
+        id,
+        ...(label ? { label } : {}),
+        base_url: baseUrl,
+        ...(rawApiKey !== undefined ? { api_key: rawApiKey } : {}),
+        ...(modelName ? { model: modelName } : {}),
+      };
+      rawModels.push(rawEntry);
+
+      const liveApiKey =
+        rawApiKey !== undefined
+          ? expandEnv(rawApiKey)
+          : explicitEnv === null
+            ? ""
+            : oldLive?.api_key;
+      liveModels.push({
+        id,
+        label,
+        base_url: baseUrl,
+        api_key: liveApiKey,
+        apiKeyEnv: liveEnv,
+        model: modelName,
+      });
+    }
+    next.models = liveModels;
+    next.rawModels = rawModels;
+  }
+
+  const modelIds = (next.models ?? config.models).map((m) => m.id);
+  if (next.models && !hasOwn(patch, "model")) {
+    if (!modelIds.includes(config.model)) {
+      next.model = modelIds[0];
+    } else if (String(currentRaw.model ?? "") !== config.model) {
+      // Programatik test/başlangıç config'i dosyadaki modelden farklıysa dosyayı canlıyla hizala.
+      next.model = config.model;
+    }
+  }
+  if (next.models && !hasOwn(patch, "fallback")) {
+    const filtered = config.fallback.filter((id) => modelIds.includes(id));
+    if (filtered.length !== config.fallback.length) next.fallback = filtered;
+  }
+
+  if (hasOwn(patch, "model") && patch.model !== undefined) {
     if (typeof patch.model !== "string" || !patch.model.trim()) {
       throw new Error("model boş olamaz");
     }
     const id = patch.model.trim();
-    if (!config.models.some((m) => m.id === id)) {
+    if (!modelIds.includes(id)) {
       throw new Error(`Bilinmeyen model: ${id}`);
     }
     next.model = id;
   }
 
-  if ("fallback" in patch && patch.fallback !== undefined) {
+  if (hasOwn(patch, "fallback") && patch.fallback !== undefined) {
     if (!Array.isArray(patch.fallback)) {
       throw new Error("fallback bir model id listesi olmalı");
     }
@@ -400,7 +614,7 @@ export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unk
         throw new Error("fallback model id'leri boş olamaz");
       }
       const id = raw.trim();
-      if (!config.models.some((m) => m.id === id)) {
+      if (!modelIds.includes(id)) {
         throw new Error(`Bilinmeyen model: ${id}`);
       }
       if (!list.includes(id)) list.push(id);
@@ -408,53 +622,295 @@ export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unk
     next.fallback = list;
   }
 
-  const hasLimit = "contextLimit" in patch || "context_limit" in patch;
-  if (hasLimit) {
-    const raw = "contextLimit" in patch ? patch.contextLimit : patch.context_limit;
-    if (raw !== undefined) {
-      const n =
-        typeof raw === "number"
-          ? raw
-          : typeof raw === "string" && raw.trim() !== ""
-            ? Number(raw)
-            : NaN;
-      if (!Number.isFinite(n) || n < 1) {
-        throw new Error("context_limit pozitif bir sayı olmalı");
-      }
-      next.contextLimit = Math.floor(n);
+  const limitPick = pick("contextLimit", "context_limit");
+  if (limitPick.found) {
+    const raw = limitPick.value;
+    const n =
+      typeof raw === "number"
+        ? raw
+        : typeof raw === "string" && raw.trim() !== ""
+          ? Number(raw)
+          : NaN;
+    if (!Number.isFinite(n) || n < 1) {
+      throw new Error("context_limit pozitif bir sayı olmalı");
     }
+    next.contextLimit = Math.floor(n);
   }
 
-  if ("learning" in patch && patch.learning !== undefined) {
+  const thresholdPick = pick("compactionThreshold", "compaction_threshold");
+  if (thresholdPick.found) {
+    const raw = thresholdPick.value;
+    const n = typeof raw === "number" ? raw : Number(String(raw ?? "").trim());
+    if (!Number.isFinite(n) || n <= 0 || n >= 1) {
+      throw new Error("compaction_threshold 0 ile 1 arasında bir sayı olmalı");
+    }
+    next.compactionThreshold = n;
+  }
+
+  if (hasOwn(patch, "learning") && patch.learning !== undefined) {
     if (typeof patch.learning !== "boolean") {
       throw new Error("learning true/false olmalı");
     }
     next.learning = patch.learning;
   }
 
+  const baseUrlPick = pick("baseUrl", "base_url");
+  if (baseUrlPick.found) {
+    if (typeof baseUrlPick.value !== "string" || !baseUrlPick.value.trim()) {
+      throw new Error("base_url boş olamaz");
+    }
+    const value = baseUrlPick.value.trim().replace(/\/+$/, "");
+    if (!/^https?:\/\//i.test(value)) {
+      throw new Error("base_url http(s) adresi olmalı");
+    }
+    next.baseUrl = value;
+  }
+
+  if (hasOwn(patch, "port") && patch.port !== undefined) {
+    const raw = patch.port;
+    const n = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() ? Number(raw) : NaN;
+    if (!Number.isInteger(n) || n < 0 || n > 65535) {
+      throw new Error("port 0-65535 arası bir tam sayı olmalı");
+    }
+    next.port = n;
+  }
+
+  const searchPick = pick("searchUrl", "search_url");
+  if (searchPick.found) {
+    if (searchPick.value === null || searchPick.value === "") {
+      next.searchUrl = null;
+    } else if (typeof searchPick.value !== "string" || !/^https?:\/\//i.test(searchPick.value.trim())) {
+      throw new Error("search_url http(s) adresi olmalı");
+    } else {
+      next.searchUrl = searchPick.value.trim().replace(/\/+$/, "");
+    }
+  }
+
+  const maxTurnsPick = pick("maxTurns", "max_turns");
+  if (maxTurnsPick.found) {
+    const n = Number(maxTurnsPick.value);
+    if (!Number.isInteger(n) || n < 1 || n > 1000) {
+      throw new Error("max_turns 1-1000 arası bir tam sayı olmalı");
+    }
+    next.maxTurns = n;
+  }
+
+  const subPick = pick("subagentMaxTurns", "subagent_max_turns");
+  if (subPick.found) {
+    const n = Number(subPick.value);
+    if (!Number.isInteger(n) || n < 1 || n > 1000) {
+      throw new Error("subagent_max_turns 1-1000 arası bir tam sayı olmalı");
+    }
+    next.subagentMaxTurns = n;
+  }
+
+  const termPick = pick("terminalTimeoutMs", "terminal_timeout_ms");
+  if (termPick.found) {
+    const n = Number(termPick.value);
+    if (!Number.isInteger(n) || n < 1000 || n > MAX_TERMINAL_TIMEOUT_MS) {
+      throw new Error(`terminal_timeout_ms 1000-${MAX_TERMINAL_TIMEOUT_MS} arası bir tam sayı olmalı`);
+    }
+    next.terminalTimeoutMs = n;
+  }
+
+  const approvalPick = pick("approvalMode", "approval_mode");
+  if (approvalPick.found) {
+    if (approvalPick.value !== "ask" && approvalPick.value !== "auto" && approvalPick.value !== "deny") {
+      throw new Error("approval_mode ask, auto veya deny olmalı");
+    }
+    next.approvalMode = approvalPick.value;
+  }
+
+  const apiEnvPick = pick("apiKeyEnv", "api_key_env");
+  if (apiEnvPick.found) {
+    if (apiEnvPick.value === null || apiEnvPick.value === "") {
+      next.apiKeyEnv = null;
+    } else if (typeof apiEnvPick.value !== "string" || !ENV_NAME_RE.test(apiEnvPick.value.trim())) {
+      throw new Error("Geçersiz ortam değişkeni adı");
+    } else {
+      next.apiKeyEnv = apiEnvPick.value.trim();
+    }
+  }
+
+  // ---- mcp_servers ----
+  const mcpPick = pick("mcpServers", "mcp_servers");
+  if (mcpPick.found) {
+    if (!Array.isArray(mcpPick.value)) {
+      throw new Error("mcp_servers bir liste olmalı");
+    }
+    const rawList: Record<string, unknown>[] = [];
+    for (const item of mcpPick.value) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) {
+        throw new Error("Her MCP sunucusu bir nesne olmalı");
+      }
+      const entry = item as Record<string, unknown>;
+      const command = typeof entry.command === "string" ? entry.command.trim() : "";
+      if (!command) throw new Error("MCP sunucusu için command gerekli");
+      const name = typeof entry.name === "string" && entry.name.trim() ? entry.name.trim() : basename(command);
+      if (hasOwn(entry, "args") && entry.args !== undefined && !Array.isArray(entry.args)) {
+        throw new Error(`MCP args listesi olmalı: ${name}`);
+      }
+      const args = Array.isArray(entry.args) ? entry.args.map((a) => String(a)) : [];
+      let env: Record<string, string> | undefined;
+      if (entry.env !== undefined) {
+        if (!entry.env || typeof entry.env !== "object" || Array.isArray(entry.env)) {
+          throw new Error(`MCP env nesnesi olmalı: ${name}`);
+        }
+        env = {};
+        for (const [k, v] of Object.entries(entry.env as Record<string, unknown>)) {
+          env[k] = String(v);
+        }
+      } else {
+        // Arayüz env değerlerini görmez; mevcut sunucunun env'i korunur.
+        const old = config.mcpServers.find((s) => s.name === name);
+        if (old?.env) env = old.env;
+      }
+      const cwd = typeof entry.cwd === "string" && entry.cwd.trim() ? entry.cwd.trim() : undefined;
+      const rawEntry: Record<string, unknown> = {
+        name,
+        command,
+        args,
+        ...(env && Object.keys(env).length > 0 ? { env } : {}),
+        ...(cwd ? { cwd } : {}),
+      };
+      rawList.push(rawEntry);
+    }
+    const parsed = parseMcpServers(rawList);
+    next.mcpServers = parsed;
+    next.rawMcpServers = rawList;
+  }
+
+  // ---- telegram ----
+  if (hasOwn(patch, "telegram") && patch.telegram !== undefined) {
+    if (!patch.telegram || typeof patch.telegram !== "object" || Array.isArray(patch.telegram)) {
+      throw new Error("telegram bir nesne olmalı");
+    }
+    const input = patch.telegram as Record<string, unknown>;
+    const oldRawTg =
+      currentRaw.telegram && typeof currentRaw.telegram === "object" && !Array.isArray(currentRaw.telegram)
+        ? (currentRaw.telegram as Record<string, unknown>)
+        : {};
+    const rawTg: Record<string, unknown> = { ...oldRawTg };
+    const existingAllowed = Array.isArray(oldRawTg.allowed_users)
+      ? oldRawTg.allowed_users
+      : Array.isArray(oldRawTg.allowedUsers)
+        ? oldRawTg.allowedUsers
+        : config.telegramAllowedUsers ?? [];
+
+    let tokenEnv: string | undefined;
+    let tokenEnvChanged = false;
+    const tokenEnvRaw = hasOwn(input, "tokenEnv") ? input.tokenEnv : hasOwn(input, "token_env") ? input.token_env : undefined;
+    if (hasOwn(input, "tokenEnv") || hasOwn(input, "token_env")) {
+      tokenEnvChanged = true;
+      if (tokenEnvRaw === null || tokenEnvRaw === "") {
+        delete rawTg.token;
+        tokenEnv = undefined;
+      } else if (typeof tokenEnvRaw === "string" && ENV_NAME_RE.test(tokenEnvRaw.trim())) {
+        tokenEnv = tokenEnvRaw.trim();
+        rawTg.token = `\${${tokenEnv}}`;
+      } else {
+        throw new Error("Geçersiz Telegram token ortam değişkeni adı");
+      }
+    } else {
+      tokenEnv = envRefName(rawTg.token) ?? config.telegramTokenEnv;
+    }
+
+    let allowedUsers: string[] = existingAllowed.map((x: unknown) => String(x ?? "").trim()).filter(Boolean);
+    if (hasOwn(input, "allowedUsers") || hasOwn(input, "allowed_users")) {
+      const rawAllowed = hasOwn(input, "allowedUsers") ? input.allowedUsers : input.allowed_users;
+      if (!Array.isArray(rawAllowed)) {
+        throw new Error("telegram.allowed_users bir liste olmalı");
+      }
+      allowedUsers = [];
+      for (const v of rawAllowed) {
+        if (typeof v !== "string" && typeof v !== "number") {
+          throw new Error("Telegram kullanıcı id'leri metin veya sayı olmalı");
+        }
+        const id = String(v).trim();
+        if (!id) throw new Error("Telegram kullanıcı id'si boş olamaz");
+        if (!/^-?\d+$/.test(id)) throw new Error(`Geçersiz Telegram kullanıcı id'si: ${id}`);
+        if (!allowedUsers.includes(id)) allowedUsers.push(id);
+      }
+    }
+    const uniqueAllowed = [...new Set(allowedUsers)];
+    if (uniqueAllowed.length > 0) rawTg.allowed_users = uniqueAllowed;
+    else delete rawTg.allowed_users;
+
+    const tokenValue = typeof rawTg.token === "string" ? expandEnv(rawTg.token).trim() : "";
+    const rawTokenRef = envRefName(rawTg.token);
+    const finalTokenEnv = tokenEnvChanged ? tokenEnv : rawTokenRef ?? config.telegramTokenEnv;
+    const hasAny = Object.keys(rawTg).length > 0;
+    next.rawTelegram = hasAny ? rawTg : null;
+    next.telegramTokenEnv = finalTokenEnv ?? null;
+    next.telegramAllowedUsers = uniqueAllowed;
+    next.telegram = tokenValue ? { token: tokenValue, allowedUsers: uniqueAllowed } : null;
+  }
+
   if (Object.keys(next).length === 0) {
     throw new Error("Güncellenecek alan yok");
   }
 
-  const file = configFilePath(config);
-  let doc;
-  if (existsSync(file)) {
-    doc = parseDocument(readFileSync(file, "utf8"));
-    if (doc.errors.length > 0) {
-      throw new Error("config.yaml ayrıştırılamadı");
-    }
-  } else {
-    doc = parseDocument(defaultConfigText());
-  }
+  // ---- YAML belgesine yaz ----
+  if (next.baseUrl !== undefined) doc.set("base_url", next.baseUrl);
   if (next.model !== undefined) doc.set("model", next.model);
+  if (next.rawModels !== undefined) doc.set("models", next.rawModels);
   if (next.fallback !== undefined) doc.set("fallback", next.fallback);
   if (next.contextLimit !== undefined) doc.set("context_limit", next.contextLimit);
+  if (next.compactionThreshold !== undefined) doc.set("compaction_threshold", next.compactionThreshold);
   if (next.learning !== undefined) doc.set("learning", next.learning);
+  if (next.port !== undefined) doc.set("port", next.port);
+  if (next.searchUrl === null) doc.delete("search_url");
+  else if (typeof next.searchUrl === "string") doc.set("search_url", next.searchUrl);
+  if (next.maxTurns !== undefined) doc.set("max_turns", next.maxTurns);
+  if (next.subagentMaxTurns !== undefined) doc.set("subagent_max_turns", next.subagentMaxTurns);
+  if (next.terminalTimeoutMs !== undefined) doc.set("terminal_timeout_ms", next.terminalTimeoutMs);
+  if (next.approvalMode !== undefined) doc.set("approval_mode", next.approvalMode);
+  if (next.apiKeyEnv !== undefined) {
+    if (next.apiKeyEnv === null) doc.delete("api_key");
+    else doc.set("api_key", `\${${next.apiKeyEnv}}`);
+  }
+  if (next.rawMcpServers !== undefined) doc.set("mcp_servers", next.rawMcpServers);
+  if (next.rawTelegram !== undefined) {
+    if (next.rawTelegram === null) doc.delete("telegram");
+    else doc.set("telegram", next.rawTelegram);
+  }
+
+  mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, doc.toString());
 
-  // Yalnızca dosya başarıyla yazıldıktan sonra canlı config'i güncelle.
+  // ---- Yalnızca dosya başarıyla yazıldıktan sonra canlı config'i güncelle ----
+  if (next.baseUrl !== undefined) {
+    config.base_url = next.baseUrl;
+    if (!next.models && !Array.isArray(currentRaw.models)) {
+      for (const m of config.models) {
+        if (m.base_url === oldBaseUrl) m.base_url = next.baseUrl;
+      }
+    }
+  }
   if (next.model !== undefined) config.model = next.model;
+  if (next.models !== undefined) config.models = next.models;
   if (next.fallback !== undefined) config.fallback = next.fallback;
   if (next.contextLimit !== undefined) config.contextLimit = next.contextLimit;
+  if (next.compactionThreshold !== undefined) config.compactionThreshold = next.compactionThreshold;
   if (next.learning !== undefined) config.learning = next.learning;
+  if (next.port !== undefined) config.port = next.port;
+  if (next.searchUrl !== undefined) config.searchUrl = next.searchUrl ?? undefined;
+  if (next.maxTurns !== undefined) config.maxTurns = next.maxTurns;
+  if (next.subagentMaxTurns !== undefined) config.subagentMaxTurns = next.subagentMaxTurns;
+  if (next.terminalTimeoutMs !== undefined) config.terminalTimeoutMs = next.terminalTimeoutMs;
+  if (next.approvalMode !== undefined) config.approvalMode = next.approvalMode;
+  if (next.apiKeyEnv !== undefined) {
+    config.apiKeyEnv = next.apiKeyEnv ?? undefined;
+    config.api_key = next.apiKeyEnv ? (process.env[next.apiKeyEnv] ?? "") : "";
+    if (!next.models && !Array.isArray(currentRaw.models) && config.models.length === 1) {
+      config.models[0].api_key = config.api_key;
+      config.models[0].apiKeyEnv = config.apiKeyEnv;
+    }
+  }
+  if (next.mcpServers !== undefined) config.mcpServers = next.mcpServers;
+  if (next.telegram !== undefined) {
+    config.telegram = next.telegram ?? undefined;
+    config.telegramTokenEnv = next.telegramTokenEnv ?? undefined;
+    config.telegramAllowedUsers = next.telegramAllowedUsers ?? [];
+  }
 }

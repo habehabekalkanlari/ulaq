@@ -59,8 +59,33 @@ export interface ModelInfo {
   label: string;
   model: string;
   base_url: string;
+  /** config.yaml'daki ${ENV} referansının adı; anahtar değeri asla gönderilmez. */
+  apiKeyEnv?: string;
   /** Anahtar değeri asla gönderilmez; yalnızca tanımlı olup olmadığı bilgisi. */
   apiKeyConfigured?: boolean;
+}
+
+export interface McpServerConfigInfo {
+  name: string;
+  command: string;
+  args: string[];
+  cwd?: string;
+  envKeys?: string[];
+}
+
+export interface McpStatusInfo {
+  name: string;
+  ok: boolean;
+  toolCount: number;
+  error?: string;
+}
+
+export interface TelegramStatusInfo {
+  configured: boolean;
+  tokenConfigured: boolean;
+  tokenEnv?: string;
+  allowedUsers: string[];
+  running?: boolean;
 }
 
 export interface ServerConfig {
@@ -74,8 +99,41 @@ export interface ServerConfig {
   fallback?: string[];
   contextLimit?: number;
   compactionThreshold?: number;
+  baseUrl?: string;
+  port?: number;
+  searchUrl?: string;
+  maxTurns?: number;
+  subagentMaxTurns?: number;
+  terminalTimeoutMs?: number;
+  approvalMode?: ApprovalMode;
   /** Genel API anahtarı tanımlı mı? Anahtarın kendisi asla dönmez. */
   apiKeyConfigured?: boolean;
+  apiKeyEnv?: string;
+  mcpServers?: McpServerConfigInfo[];
+  mcp?: McpStatusInfo[];
+  telegram?: TelegramStatusInfo;
+}
+
+export type ApprovalMode = "ask" | "auto" | "deny";
+
+export interface ModelUpdate {
+  id: string;
+  label?: string;
+  base_url: string;
+  model?: string;
+  apiKeyEnv?: string | null;
+}
+
+export interface McpServerUpdate {
+  name: string;
+  command: string;
+  args: string[];
+  cwd?: string;
+}
+
+export interface TelegramUpdate {
+  tokenEnv?: string | null;
+  allowedUsers?: string[];
 }
 
 export interface ConfigUpdate {
@@ -83,6 +141,63 @@ export interface ConfigUpdate {
   fallback?: string[];
   contextLimit?: number;
   learning?: boolean;
+  compactionThreshold?: number;
+  baseUrl?: string;
+  port?: number;
+  searchUrl?: string | null;
+  maxTurns?: number;
+  subagentMaxTurns?: number;
+  terminalTimeoutMs?: number;
+  approvalMode?: ApprovalMode;
+  apiKeyEnv?: string | null;
+  models?: ModelUpdate[];
+  mcpServers?: McpServerUpdate[];
+  telegram?: TelegramUpdate;
+}
+
+export interface MemoryData {
+  memory: string;
+  user: string;
+  limits: { memory: number; user: number };
+}
+
+export interface SkillInfo {
+  name: string;
+  description: string;
+  path: string;
+  content: string;
+}
+
+export interface CronJobInfo {
+  id: string;
+  name?: string;
+  schedule: string;
+  prompt?: string;
+  script?: string;
+  cwd?: string;
+  model?: string;
+  enabled: boolean;
+  created_at: number;
+  last_run?: number;
+  last_status?: "ok" | "error";
+  last_error?: string;
+  session_id?: string;
+  next_run?: number;
+}
+
+export interface ModelTestInput {
+  id?: string;
+  base_url?: string;
+  model?: string;
+  apiKeyEnv?: string | null;
+}
+
+export interface ModelTestResult {
+  ok: boolean;
+  latencyMs?: number;
+  model?: string;
+  baseUrl?: string;
+  error?: string;
 }
 
 export interface SessionSummary {

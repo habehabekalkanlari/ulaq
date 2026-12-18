@@ -289,6 +289,7 @@ export class TelegramGateway {
     const sessionId = this.getOrCreateChatSession(chatId, msg.from);
     let replyText = "";
     let error: string | undefined;
+    const approvalMode = this.opts.config.approvalMode ?? "ask";
     try {
       for await (const ev of runAgent({
         config: this.opts.config,
@@ -297,8 +298,11 @@ export class TelegramGateway {
         userMessage: { role: "user", content: text },
         provider: this.opts.provider,
         extraTools: this.opts.extraTools,
-        autoApprove: false,
-        onApproval: (req) => this.askApproval(chatId, msg.message_id, req),
+        autoApprove: approvalMode === "auto",
+        onApproval: (req) =>
+          approvalMode === "deny"
+            ? Promise.resolve({ approved: false })
+            : this.askApproval(chatId, msg.message_id, req),
       })) {
         if (ev.type === "text_delta") replyText += ev.text;
         else if (ev.type === "done") {

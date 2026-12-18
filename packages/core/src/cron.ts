@@ -570,7 +570,7 @@ export class CronScheduler {
           model: job.model,
           cwd,
           provider: this.opts.provider,
-          autoApprove: false,
+          autoApprove: config.approvalMode === "auto",
           onApproval: async () => ({ approved: false }),
           extraTools: this.opts.extraTools?.() ?? [],
         })) {

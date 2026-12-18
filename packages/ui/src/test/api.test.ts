@@ -216,6 +216,60 @@ describe("api yardımcıları", () => {
     await expect(api.getSession("yok")).rejects.toBeInstanceOf(ApiError);
   });
 
+  test("testModel, hafıza, skill ve cron yardımcıları doğru istekleri atar", async () => {
+    const calls: any[] = [];
+    globalThis.fetch = (async (input: any, init?: any) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      calls.push({
+        url,
+        method,
+        body: init?.body ? JSON.parse(init.body) : undefined,
+      });
+      const ok = (data: unknown) =>
+        new Response(JSON.stringify(data), {
+          headers: { "content-type": "application/json" },
+        });
+      if (url === "/api/config/models/test") return ok({ ok: true, latencyMs: 5 });
+      if (url === "/api/memory" && method === "GET") {
+        return ok({ memory: "m", user: "u", limits: { memory: 2200, user: 1375 } });
+      }
+      if (url === "/api/memory" && method === "PUT") {
+        return ok({ memory: "m2", user: "u", limits: { memory: 2200, user: 1375 } });
+      }
+      if (url === "/api/skills") return ok({ skills: [{ name: "ozet", content: "a" }] });
+      if (url === "/api/skills/ozet" && method === "PUT") {
+        return ok({ skill: { name: "ozet", content: "b" } });
+      }
+      if (url === "/api/cron") return ok({ jobs: [{ id: "cron_1", schedule: "30dk" }] });
+      if (url === "/api/cron/cron_1" && method === "DELETE") {
+        return ok({ ok: true, id: "cron_1" });
+      }
+      return ok({ error: "yok" });
+    }) as any;
+
+    expect(await api.testModel({ id: "model-a" })).toMatchObject({ ok: true, latencyMs: 5 });
+    expect((await api.getMemory()).memory).toBe("m");
+    expect((await api.saveMemory({ memory: "m2" })).memory).toBe("m2");
+    expect((await api.listSkills())[0].name).toBe("ozet");
+    expect((await api.saveSkill("ozet", "b")).content).toBe("b");
+    expect((await api.listCron())[0].id).toBe("cron_1");
+    await api.deleteCron("cron_1");
+
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      "POST /api/config/models/test",
+      "GET /api/memory",
+      "PUT /api/memory",
+      "GET /api/skills",
+      "PUT /api/skills/ozet",
+      "GET /api/cron",
+      "DELETE /api/cron/cron_1",
+    ]);
+    expect(calls[0].body).toEqual({ id: "model-a" });
+    expect(calls[2].body).toEqual({ memory: "m2" });
+    expect(calls[4].body).toEqual({ content: "b" });
+  });
+
   test("JSON olmayan yanıt ApiError olur", async () => {
     globalThis.fetch = (async () =>
       new Response("<html>hata</html>", { status: 200 })) as any;

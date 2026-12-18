@@ -299,7 +299,7 @@ export class McpManager {
   private connected = false;
 
   constructor(
-    private readonly configs: McpServerConfig[],
+    private configs: McpServerConfig[],
     private readonly opts: McpManagerOptions = {},
   ) {}
 
@@ -338,6 +338,19 @@ export class McpManager {
       .map((o) => o.client);
     this.statusList = outcomes.map((o) => o.status);
     return this.statusList;
+  }
+
+  /** Ayarlar panelinden MCP listesi değişince bağlantıları yeniden kurar. */
+  async reconfigure(
+    configs: McpServerConfig[],
+    timeoutMs: number = 15_000,
+  ): Promise<McpServerStatus[]> {
+    this.close();
+    this.configs = configs;
+    this.clients = [];
+    this.statusList = [];
+    this.connected = false;
+    return this.connectAll(timeoutMs);
   }
 
   toolDefs(): ToolDef[] {

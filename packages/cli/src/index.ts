@@ -45,6 +45,9 @@ function printConfig(config: UlaqConfig): void {
     `  model:      ${config.model}`,
     `  port:       ${config.port}`,
     `  maxTurns:   ${config.maxTurns}`,
+    `  subagent:   ${config.subagentMaxTurns} tur`,
+    `  terminal:   ${config.terminalTimeoutMs} ms`,
+    `  onay:       ${config.approvalMode}`,
     `  skillsDirs: ${config.skillsDirs.join(", ")}`,
     "  models:",
     ...config.models.map(

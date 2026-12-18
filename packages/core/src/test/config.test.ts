@@ -420,3 +420,302 @@ models:
     expect(loadConfig({ cwd: work }).telegram).toBeUndefined();
   });
 });
+
+describe("genişletilmiş ayarlar", () => {
+  test("max_turns, subagent_max_turns, terminal_timeout_ms ve approval_mode okunur; geçersizler varsayılana düşer", () => {
+    writeFileSync(
+      join(home, "config.yaml"),
+      [
+        "base_url: http://x/v1",
+        "model: m",
+        "max_turns: 40",
+        "subagent_max_turns: 7",
+        "terminal_timeout_ms: 45000",
+        "approval_mode: auto",
+        "",
+      ].join("\n"),
+    );
+    const config = loadConfig({ cwd: work });
+    expect(config.maxTurns).toBe(40);
+    expect(config.subagentMaxTurns).toBe(7);
+    expect(config.terminalTimeoutMs).toBe(45000);
+    expect(config.approvalMode).toBe("auto");
+
+    writeFileSync(
+      join(home, "config.yaml"),
+      [
+        "base_url: http://x/v1",
+        "model: m",
+        "max_turns: 0",
+        "subagent_max_turns: abc",
+        "terminal_timeout_ms: 500",
+        "approval_mode: belki",
+        "",
+      ].join("\n"),
+    );
+    const invalid = loadConfig({ cwd: work });
+    expect(invalid.maxTurns).toBe(25);
+    expect(invalid.subagentMaxTurns).toBe(15);
+    expect(invalid.terminalTimeoutMs).toBe(30000);
+    expect(invalid.approvalMode).toBe("ask");
+  });
+
+  test("saveConfigSettings agent ayarları, port, search_url ve base_url yazar; canlı ve kalıcıdır", () => {
+    process.env.TEST_KEY = "cok-gizli";
+    writeFileSync(
+      join(home, "config.yaml"),
+      [
+        "# kullanıcı yorumu",
+        "base_url: http://x/v1",
+        "model: ana",
+        "api_key: ${TEST_KEY}",
+        "port: 5555",
+        "",
+      ].join("\n"),
+    );
+    const config = loadConfig({ cwd: work });
+
+    saveConfigSettings(config, {
+      baseUrl: "https://yeni.example.com/v1/",
+      port: 6000,
+      searchUrl: "http://searx.local/",
+      maxTurns: 40,
+      subagentMaxTurns: 8,
+      terminalTimeoutMs: 45000,
+      approvalMode: "deny",
+    });
+
+    expect(config.base_url).toBe("https://yeni.example.com/v1");
+    expect(config.port).toBe(6000);
+    expect(config.searchUrl).toBe("http://searx.local");
+    expect(config.maxTurns).toBe(40);
+    expect(config.subagentMaxTurns).toBe(8);
+    expect(config.terminalTimeoutMs).toBe(45000);
+    expect(config.approvalMode).toBe("deny");
+
+    const written = readFileSync(join(home, "config.yaml"), "utf8");
+    expect(written).toContain("# kullanıcı yorumu");
+    expect(written).toContain("api_key: ${TEST_KEY}");
+    expect(written).not.toContain("cok-gizli");
+    expect(written).toContain("max_turns: 40");
+    expect(written).toContain("subagent_max_turns: 8");
+    expect(written).toContain("terminal_timeout_ms: 45000");
+    expect(written).toContain("approval_mode: deny");
+
+    const reloaded = loadConfig({ cwd: work });
+    expect(reloaded.base_url).toBe("https://yeni.example.com/v1");
+    expect(reloaded.port).toBe(6000);
+    expect(reloaded.searchUrl).toBe("http://searx.local");
+    expect(reloaded.maxTurns).toBe(40);
+    expect(reloaded.approvalMode).toBe("deny");
+
+    // search_url temizlenebilir
+    saveConfigSettings(config, { searchUrl: null });
+    expect(config.searchUrl).toBeUndefined();
+    expect(readFileSync(join(home, "config.yaml"), "utf8")).not.toContain("search_url:");
+  });
+
+  test("saveConfigSettings geçersiz agent/port/url değerlerini reddeder", () => {
+    writeFileSync(join(home, "config.yaml"), "base_url: http://x/v1\nmodel: m\n");
+    const config = loadConfig({ cwd: work });
+    const before = readFileSync(join(home, "config.yaml"), "utf8");
+
+    expect(() => saveConfigSettings(config, { maxTurns: 0 })).toThrow(/max_turns/);
+    expect(() => saveConfigSettings(config, { maxTurns: 1001 })).toThrow(/max_turns/);
+    expect(() => saveConfigSettings(config, { subagentMaxTurns: 0 })).toThrow(/subagent_max_turns/);
+    expect(() => saveConfigSettings(config, { terminalTimeoutMs: 999 })).toThrow(/terminal_timeout_ms/);
+    expect(() => saveConfigSettings(config, { terminalTimeoutMs: 120001 })).toThrow(/terminal_timeout_ms/);
+    expect(() => saveConfigSettings(config, { approvalMode: "hepsi" })).toThrow(/approval_mode/);
+    expect(() => saveConfigSettings(config, { port: 70000 })).toThrow(/port/);
+    expect(() => saveConfigSettings(config, { searchUrl: "ftp://x" })).toThrow(/search_url/);
+    expect(() => saveConfigSettings(config, { baseUrl: "x" })).toThrow(/base_url/);
+    expect(() => saveConfigSettings(config, { apiKeyEnv: "kötü ad" })).toThrow(/ortam/);
+
+    expect(readFileSync(join(home, "config.yaml"), "utf8")).toBe(before);
+    expect(config.maxTurns).toBe(25);
+    expect(config.approvalMode).toBe("ask");
+  });
+
+  test("models ekleme/silme/güncelleme ${ENV} referansını korur, anahtar değerini sızdırmaz", () => {
+    process.env.TEST_KEY = "ana-secret";
+    process.env.TEST_CLOUD_KEY = "bulut-secret";
+    writeFileSync(
+      join(home, "config.yaml"),
+      [
+        "# modeller yorumu",
+        "base_url: http://x/v1",
+        "model: ana",
+        "api_key: ${TEST_KEY}",
+        "models:",
+        "  - id: ana",
+        "    base_url: http://x/v1",
+        "    model: ana-1",
+        "  - id: bulut",
+        "    label: Bulut",
+        "    base_url: https://api.example.com/v1",
+        "    api_key: ${TEST_CLOUD_KEY}",
+        "    model: gpt-4o-mini",
+        "",
+      ].join("\n"),
+    );
+    const config = loadConfig({ cwd: work });
+    const pub = publicModels(config);
+    expect(pub.find((m) => m.id === "bulut")?.apiKeyEnv).toBe("TEST_CLOUD_KEY");
+    expect(JSON.stringify(pub)).not.toContain("bulut-secret");
+    expect(JSON.stringify(pub)).not.toContain("ana-secret");
+
+    // cloud modeli apiKeyEnv gönderilmeden güncellenince eski ${ENV} korunur
+    saveConfigSettings(config, {
+      models: [
+        { id: "ana", base_url: "http://x/v1", model: "ana-1" },
+        { id: "bulut", label: "Yeni Bulut", base_url: "https://api.example.com/v1", model: "gpt-4o" },
+      ],
+    });
+    let written = readFileSync(join(home, "config.yaml"), "utf8");
+    expect(written).toContain("# modeller yorumu");
+    expect(written).toContain("api_key: ${TEST_CLOUD_KEY}");
+    expect(written).not.toContain("bulut-secret");
+    expect(config.models.find((m) => m.id === "bulut")?.label).toBe("Yeni Bulut");
+    expect(resolveModel(config, "bulut").apiKey).toBe("bulut-secret");
+    expect(config.models.find((m) => m.id === "bulut")?.apiKeyEnv).toBe("TEST_CLOUD_KEY");
+
+    // silme + yeni model ekleme
+    saveConfigSettings(config, {
+      models: [
+        { id: "ana", base_url: "http://x/v1" },
+        { id: "yeni", label: "Yeni", base_url: "https://yeni.example.com/v1", model: "y", apiKeyEnv: "TEST_KEY" },
+      ],
+    });
+    written = readFileSync(join(home, "config.yaml"), "utf8");
+    expect(written).not.toContain("${TEST_CLOUD_KEY}");
+    expect(written).toContain("api_key: ${TEST_KEY}");
+    expect(config.models.map((m) => m.id)).toEqual(["ana", "yeni"]);
+    expect(resolveModel(config, "yeni").apiKey).toBe("ana-secret");
+    expect(resolveModel(config, "yeni").model).toBe("y");
+
+    const reloaded = loadConfig({ cwd: work });
+    expect(reloaded.models.map((m) => m.id)).toEqual(["ana", "yeni"]);
+    expect(resolveModel(reloaded, "yeni").apiKey).toBe("ana-secret");
+    expect(JSON.stringify(publicModels(reloaded))).not.toContain("ana-secret");
+
+    // geçersiz model gövdeleri reddedilir
+    expect(() => saveConfigSettings(config, { models: [] })).toThrow(/en az/);
+    expect(() =>
+      saveConfigSettings(config, {
+        models: [
+          { id: "a", base_url: "http://x" },
+          { id: "a", base_url: "http://x" },
+        ],
+      }),
+    ).toThrow(/Tekrarlanan/);
+    expect(() => saveConfigSettings(config, { models: [{ id: "a", base_url: "ftp://x" }] })).toThrow(
+      /base_url/,
+    );
+    expect(() =>
+      saveConfigSettings(config, {
+        models: [{ id: "a", base_url: "http://x", apiKeyEnv: "bad name" }],
+      }),
+    ).toThrow(/ortam/);
+  });
+
+  test("apiKeyEnv güncellemesi ${ENV} yazar ve canlı anahtarı yeniler", () => {
+    process.env.TEST_KEY = "bir";
+    process.env.TEST_CLOUD_KEY = "iki";
+    writeFileSync(join(home, "config.yaml"), "base_url: http://x/v1\nmodel: m\napi_key: ${TEST_KEY}\n");
+    const config = loadConfig({ cwd: work });
+    expect(config.api_key).toBe("bir");
+    expect(config.apiKeyEnv).toBe("TEST_KEY");
+
+    saveConfigSettings(config, { apiKeyEnv: "TEST_CLOUD_KEY" });
+    expect(config.apiKeyEnv).toBe("TEST_CLOUD_KEY");
+    expect(config.api_key).toBe("iki");
+    const written = readFileSync(join(home, "config.yaml"), "utf8");
+    expect(written).toContain("api_key: ${TEST_CLOUD_KEY}");
+    expect(written).not.toContain("${TEST_KEY}");
+    expect(written).not.toContain("iki");
+
+    saveConfigSettings(config, { apiKeyEnv: null });
+    expect(config.apiKeyEnv).toBeUndefined();
+    expect(config.api_key).toBe("");
+    expect(readFileSync(join(home, "config.yaml"), "utf8")).not.toContain("api_key:");
+  });
+
+  test("mcp_servers env gizliliğini korur, telegram ${ENV} referansıyla güncellenir", () => {
+    process.env.ULAQ_TELEGRAM_TOKEN = "tg-gizli-token";
+    try {
+      writeFileSync(
+        join(home, "config.yaml"),
+        [
+          "# gateway yorumu",
+          "base_url: http://x/v1",
+          "model: m",
+          "mcp_servers:",
+          "  - name: dosyalar",
+          "    command: npx",
+          '    args: ["-y", "pkg", "/tmp"]',
+          "    env:",
+          "      DEBUG: '1'",
+          "      API_TOKEN: gizli-env-degeri",
+          "    cwd: /tmp",
+          "telegram:",
+          "  token: ${ULAQ_TELEGRAM_TOKEN}",
+          "  allowed_users: [123]",
+          "",
+        ].join("\n"),
+      );
+      const config = loadConfig({ cwd: work });
+      expect(config.mcpServers[0].env).toEqual({ DEBUG: "1", API_TOKEN: "gizli-env-degeri" });
+      expect(config.telegram?.token).toBe("tg-gizli-token");
+
+      // env alanı gönderilmezse mevcut env korunur; tokenEnv gönderilmezse token korunur
+      saveConfigSettings(config, {
+        mcpServers: [
+          { name: "dosyalar", command: "npx", args: ["-y", "pkg", "/tmp"], cwd: "/tmp" },
+          { name: "yeni", command: "/bin/mcp", args: [] },
+        ],
+        telegram: { allowedUsers: ["456", "456"] },
+      });
+
+      expect(config.mcpServers.map((s) => s.name)).toEqual(["dosyalar", "yeni"]);
+      expect(config.mcpServers[0].env).toEqual({ DEBUG: "1", API_TOKEN: "gizli-env-degeri" });
+      expect(config.telegram).toEqual({ token: "tg-gizli-token", allowedUsers: ["456"] });
+      expect(config.telegramTokenEnv).toBe("ULAQ_TELEGRAM_TOKEN");
+      expect(config.telegramAllowedUsers).toEqual(["456"]);
+
+      let written = readFileSync(join(home, "config.yaml"), "utf8");
+      expect(written).toContain("# gateway yorumu");
+      expect(written).toContain("telegram:");
+      expect(written).toContain("token: ${ULAQ_TELEGRAM_TOKEN}");
+      expect(written).not.toContain("tg-gizli-token");
+
+      process.env.OTHER_TG_TOKEN = "yeni-token";
+      saveConfigSettings(config, {
+        telegram: { tokenEnv: "OTHER_TG_TOKEN", allowedUsers: ["789"] },
+      });
+      expect(config.telegram).toEqual({ token: "yeni-token", allowedUsers: ["789"] });
+      written = readFileSync(join(home, "config.yaml"), "utf8");
+      expect(written).toContain("token: ${OTHER_TG_TOKEN}");
+      expect(written).not.toContain("yeni-token");
+
+      expect(() =>
+        saveConfigSettings(config, { mcpServers: [{ name: "x", command: "", args: [] }] }),
+      ).toThrow(/command/);
+      expect(() =>
+        saveConfigSettings(config, { telegram: { allowedUsers: ["abc"] } }),
+      ).toThrow(/kullanıcı/);
+      expect(() =>
+        saveConfigSettings(config, { telegram: { tokenEnv: "kötü ad" } }),
+      ).toThrow(/ortam/);
+
+      // token temizlenince telegram kaldırılır
+      saveConfigSettings(config, { telegram: { tokenEnv: null, allowedUsers: [] } });
+      expect(config.telegram).toBeUndefined();
+      expect(config.telegramTokenEnv).toBeUndefined();
+      written = readFileSync(join(home, "config.yaml"), "utf8");
+      expect(written).not.toContain("telegram:");
+      delete process.env.OTHER_TG_TOKEN;
+    } finally {
+      delete process.env.ULAQ_TELEGRAM_TOKEN;
+    }
+  });
+});

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startServer, type UlaqServer } from "../server";
+import { CronStore, cronFilePath } from "../cron";
 import { readSse, startMockProvider, type MockProvider } from "./mock-provider";
 import { tempDir, testConfig } from "./helpers";
 
@@ -404,5 +405,362 @@ describe("HTTP API", () => {
     expect(body.memory.trim()).toBe("notlar");
     expect(body.user.trim()).toBe("profil");
     expect(body.limits).toEqual({ memory: 2200, user: 1375 });
+  });
+
+  test("GET /api/config genişletilmiş ayarları, MCP ve güvenli Telegram durumunu döner", async () => {
+    const body = await (await fetch(url + "/api/config")).json();
+    expect(body).toMatchObject({
+      baseUrl: mock.url,
+      port: 0,
+      searchUrl: "",
+      maxTurns: 25,
+      subagentMaxTurns: 15,
+      terminalTimeoutMs: 30000,
+      approvalMode: "ask",
+      apiKeyConfigured: false,
+      mcpServers: [],
+      mcp: [],
+    });
+    expect(body.telegram).toMatchObject({
+      configured: false,
+      tokenConfigured: false,
+      allowedUsers: [],
+      running: false,
+    });
+    expect(body.telegram.tokenEnv).toBeUndefined();
+    expect(JSON.stringify(body)).not.toContain("api_key");
+  });
+
+  test("PATCH /api/config yeni agent ayarlarını dosyaya yazar ve canlı uygular", async () => {
+    const res = await fetch(url + "/api/config", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        baseUrl: mock.url,
+        port: 5555,
+        searchUrl: "http://searx.local/",
+        maxTurns: 4,
+        subagentMaxTurns: 6,
+        terminalTimeoutMs: 12000,
+        approvalMode: "deny",
+      }),
+    });
+    expect(res.status).toBe(200);
+    const updated = await res.json();
+    expect(updated).toMatchObject({
+      baseUrl: mock.url,
+      port: 5555,
+      searchUrl: "http://searx.local",
+      maxTurns: 4,
+      subagentMaxTurns: 6,
+      terminalTimeoutMs: 12000,
+      approvalMode: "deny",
+    });
+
+    const file = readFileSync(join(home, "config.yaml"), "utf8");
+    expect(file).toContain("max_turns: 4");
+    expect(file).toContain("subagent_max_turns: 6");
+    expect(file).toContain("terminal_timeout_ms: 12000");
+    expect(file).toContain("approval_mode: deny");
+    expect(file).toContain("search_url: http://searx.local");
+    expect(file).toContain("port: 5555");
+
+    // approval_mode deny canlı olarak onay sormadan reddeder
+    mock.setTurns([
+      { toolCalls: [{ name: "terminal", arguments: { command: "echo engellendi" } }] },
+      { text: "Reddedildi." },
+    ]);
+    const denied = await readSse(await post("/api/chat", { message: "komut çalıştır" }));
+    expect(denied.some((e) => e.type === "approval_request")).toBe(false);
+    const deniedResult = denied.find((e) => e.type === "tool_result");
+    expect(deniedResult.isError).toBe(true);
+    expect(deniedResult.output).toContain("reddetti");
+
+    // auto olarak güncellenince aynı sunucuda onaysız çalışır
+    const autoRes = await fetch(url + "/api/config", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ approvalMode: "auto" }),
+    });
+    expect((await autoRes.json()).approvalMode).toBe("auto");
+    mock.setTurns([
+      { toolCalls: [{ name: "terminal", arguments: { command: "echo canli-auto" } }] },
+      { text: "Tamam." },
+    ]);
+    const autoEvents = await readSse(await post("/api/chat", { message: "oto çalıştır" }));
+    expect(autoEvents.some((e) => e.type === "approval_request")).toBe(false);
+    const autoResult = autoEvents.find((e) => e.type === "tool_result");
+    expect(autoResult.isError).toBe(false);
+    expect(autoResult.output).toContain("canli-auto");
+  });
+
+  test("PATCH /api/config modelleri ekler/siler; bağlantı testi anahtarı sızdırmaz", async () => {
+    process.env.TEST_SERVER_KEY = "server-gizli-anahtar";
+    try {
+      const addRes = await fetch(url + "/api/config", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          models: [
+            {
+              id: "test-model",
+              label: "Test Model",
+              base_url: mock.url,
+              model: "mock-a",
+            },
+            {
+              id: "yeni-model",
+              label: "Yeni Model",
+              base_url: mock.url,
+              model: "mock-c",
+              apiKeyEnv: "TEST_SERVER_KEY",
+            },
+          ],
+        }),
+      });
+      expect(addRes.status).toBe(200);
+      const added = await addRes.json();
+      expect(added.models.map((m: any) => m.id)).toEqual(["test-model", "yeni-model"]);
+      expect(added.models[1]).toMatchObject({
+        apiKeyEnv: "TEST_SERVER_KEY",
+        apiKeyConfigured: true,
+      });
+      expect(JSON.stringify(added)).not.toContain("server-gizli-anahtar");
+      expect(JSON.stringify(added)).not.toContain("api_key");
+      const file = readFileSync(join(home, "config.yaml"), "utf8");
+      expect(file).toContain("api_key: ${TEST_SERVER_KEY}");
+      expect(file).not.toContain("server-gizli-anahtar");
+
+      // kayıtlı model bağlantı testi
+      mock.setTurns([{ text: "cevap" }]);
+      const tested = await (await post("/api/config/models/test", { id: "yeni-model" })).json();
+      expect(tested).toMatchObject({ ok: true, model: "mock-c", baseUrl: mock.url });
+      expect(typeof tested.latencyMs).toBe("number");
+      expect(JSON.stringify(tested)).not.toContain("server-gizli-anahtar");
+
+      // kaydedilmemiş taslak model testi env adıyla çalışır
+      mock.setTurns([{ text: "cevap" }]);
+      const draft = await (
+        await post("/api/config/models/test", {
+          base_url: mock.url,
+          model: "mock-d",
+          apiKeyEnv: "TEST_SERVER_KEY",
+        })
+      ).json();
+      expect(draft).toMatchObject({ ok: true, model: "mock-d" });
+      expect(JSON.stringify(draft)).not.toContain("server-gizli-anahtar");
+
+      const badEnv = await post("/api/config/models/test", {
+        base_url: mock.url,
+        model: "mock-d",
+        apiKeyEnv: "kötü ad",
+      });
+      expect(badEnv.status).toBe(400);
+      expect((await badEnv.json()).error).toContain("ortam");
+
+      const badUrl = await post("/api/config/models/test", { base_url: "ftp://x", model: "m" });
+      expect(badUrl.status).toBe(400);
+
+      // /api/models de güncel model listesini döner
+      const models = await (await fetch(url + "/api/models")).json();
+      expect(models.models.map((m: any) => m.id)).toEqual(["test-model", "yeni-model"]);
+
+      // silme
+      const delRes = await fetch(url + "/api/config", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          models: [
+            {
+              id: "test-model",
+              label: "Test Model",
+              base_url: mock.url,
+              model: "mock-a",
+            },
+          ],
+        }),
+      });
+      expect(delRes.status).toBe(200);
+      const deleted = await delRes.json();
+      expect(deleted.models.map((m: any) => m.id)).toEqual(["test-model"]);
+      expect(readFileSync(join(home, "config.yaml"), "utf8")).not.toContain("${TEST_SERVER_KEY}");
+    } finally {
+      delete process.env.TEST_SERVER_KEY;
+    }
+  });
+
+  test("PATCH /api/config Telegram ve MCP ayarlarını günceller; token değeri dönmez", async () => {
+    process.env.TEST_SERVER_TG = "tg-canli-gizli";
+    try {
+      const res = await fetch(url + "/api/config", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          telegram: { tokenEnv: "TEST_SERVER_TG", allowedUsers: ["123", "456"] },
+          mcpServers: [],
+        }),
+      });
+      expect(res.status).toBe(200);
+      const updated = await res.json();
+      expect(updated.telegram).toMatchObject({
+        configured: true,
+        tokenConfigured: true,
+        tokenEnv: "TEST_SERVER_TG",
+        allowedUsers: ["123", "456"],
+        running: false,
+      });
+      expect(JSON.stringify(updated)).not.toContain("tg-canli-gizli");
+      const file = readFileSync(join(home, "config.yaml"), "utf8");
+      expect(file).toContain("token: ${TEST_SERVER_TG}");
+      expect(file).not.toContain("tg-canli-gizli");
+
+      const bad = await fetch(url + "/api/config", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ telegram: { allowedUsers: ["sayı değil"] } }),
+      });
+      expect(bad.status).toBe(400);
+    } finally {
+      delete process.env.TEST_SERVER_TG;
+    }
+  });
+
+  test("GET /api/config Telegram token değerini programatik config'te de sızdırmaz", async () => {
+    const a = tempDir("ulaq-home-tg-");
+    const b = tempDir("ulaq-cwd-tg-");
+    const cfg = testConfig(a.dir, b.dir, {
+      base_url: mock.url,
+      telegram: { token: "tg-cok-gizli", allowedUsers: ["42"] },
+      telegramTokenEnv: "ULAQ_TELEGRAM_TOKEN",
+    });
+    const s = startServer({
+      config: cfg,
+      port: 0,
+      uiDistDir: join(b.dir, "ui-dist"),
+      cron: false,
+      mcp: false,
+    });
+    try {
+      const body = await (await fetch(s.url + "/api/config")).json();
+      expect(body.telegram).toMatchObject({
+        configured: true,
+        tokenConfigured: true,
+        tokenEnv: "ULAQ_TELEGRAM_TOKEN",
+        allowedUsers: ["42"],
+        running: false,
+      });
+      expect(JSON.stringify(body)).not.toContain("tg-cok-gizli");
+      expect(JSON.stringify(body)).not.toContain("api_key");
+    } finally {
+      s.stop();
+      a.cleanup();
+      b.cleanup();
+    }
+  });
+
+  test("PUT /api/memory hafızayı günceller, sınır aşımını reddeder", async () => {
+    const res = await fetch(url + "/api/memory", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ memory: "yeni notlar", user: "yeni profil" }),
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.memory.trim()).toBe("yeni notlar");
+    expect(body.user.trim()).toBe("yeni profil");
+    expect(body.limits).toEqual({ memory: 2200, user: 1375 });
+    expect(readFileSync(join(home, "MEMORY.md"), "utf8")).toBe("yeni notlar\n");
+    expect(readFileSync(join(home, "USER.md"), "utf8")).toBe("yeni profil\n");
+
+    const tooLong = await fetch(url + "/api/memory", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ memory: "x".repeat(2201) }),
+    });
+    expect(tooLong.status).toBe(400);
+    expect((await tooLong.json()).error).toContain("sınır");
+
+    // bir alan geçersizse diğer alan da yazılmaz
+    const partial = await fetch(url + "/api/memory", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ memory: "yazılmamalı", user: "y".repeat(1376) }),
+    });
+    expect(partial.status).toBe(400);
+    expect(readFileSync(join(home, "MEMORY.md"), "utf8")).toBe("yeni notlar\n");
+
+    const empty = await fetch(url + "/api/memory", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(empty.status).toBe(400);
+  });
+
+  test("GET/PUT /api/skills skill listesini ve içeriğini yönetir", async () => {
+    mkdirSync(join(home, "skills"), { recursive: true });
+    const file = join(home, "skills", "ozet.md");
+    writeFileSync(
+      file,
+      "---\nname: ozet\ndescription: Özet çıkarır\n---\n# Özet\nil veri\n",
+    );
+
+    const list = await (await fetch(url + "/api/skills")).json();
+    expect(list.skills).toHaveLength(1);
+    expect(list.skills[0]).toMatchObject({
+      name: "ozet",
+      description: "Özet çıkarır",
+    });
+    expect(list.skills[0].content).toContain("il veri");
+
+    const saved = await fetch(url + "/api/skills/ozet", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        content: "---\nname: ozet\ndescription: Güncel\n---\n# Özet\nyeni veri\n",
+      }),
+    });
+    expect(saved.status).toBe(200);
+    const savedBody = await saved.json();
+    expect(savedBody.skill.content).toContain("yeni veri");
+    expect(readFileSync(file, "utf8")).toContain("yeni veri");
+
+    const single = await (await fetch(url + "/api/skills/ozet")).json();
+    expect(single.skill.description).toContain("Güncel");
+
+    const bad = await fetch(url + "/api/skills/ozet", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(bad.status).toBe(400);
+    const missing = await fetch(url + "/api/skills/yok");
+    expect(missing.status).toBe(404);
+  });
+
+  test("GET /api/cron listeler ve DELETE /api/cron/:id siler", async () => {
+    const cronStore = new CronStore(cronFilePath({ home }));
+    const job = cronStore.add({
+      schedule: "her gun 09:00",
+      prompt: "günlük özet çıkar",
+      name: "Günlük özet",
+    });
+
+    const list = await (await fetch(url + "/api/cron")).json();
+    expect(list.jobs).toHaveLength(1);
+    expect(list.jobs[0]).toMatchObject({
+      id: job.id,
+      name: "Günlük özet",
+      schedule: "her gun 09:00",
+      prompt: "günlük özet çıkar",
+    });
+
+    const del = await fetch(url + `/api/cron/${job.id}`, { method: "DELETE" });
+    expect(del.status).toBe(200);
+    expect((await del.json()).ok).toBe(true);
+    expect(new CronStore(cronFilePath({ home })).list()).toHaveLength(0);
+
+    const again = await fetch(url + `/api/cron/${job.id}`, { method: "DELETE" });
+    expect(again.status).toBe(404);
   });
 });

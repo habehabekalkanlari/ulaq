@@ -2,10 +2,15 @@ import type {
   ApprovalDecision,
   ChatMessagePart,
   ConfigUpdate,
+  CronJobInfo,
+  MemoryData,
+  ModelTestInput,
+  ModelTestResult,
   SearchResult,
   ServerConfig,
   SessionRow,
   SessionSummary,
+  SkillInfo,
   StoredMessage,
 } from "./types";
 
@@ -127,6 +132,48 @@ export const api = {
       headers: { "content-type": "application/json" },
       body: JSON.stringify(patch),
     });
+  },
+
+  testModel(input: ModelTestInput): Promise<ModelTestResult> {
+    return request<ModelTestResult>("/api/config/models/test", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
+    });
+  },
+
+  getMemory(): Promise<MemoryData> {
+    return request<MemoryData>("/api/memory");
+  },
+
+  saveMemory(patch: { memory?: string; user?: string }): Promise<MemoryData> {
+    return request<MemoryData>("/api/memory", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+  },
+
+  async listSkills(): Promise<SkillInfo[]> {
+    return (await request<{ skills: SkillInfo[] }>("/api/skills")).skills;
+  },
+
+  async saveSkill(name: string, content: string): Promise<SkillInfo> {
+    return (
+      await request<{ skill: SkillInfo }>(`/api/skills/${encodeURIComponent(name)}`, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ content }),
+      })
+    ).skill;
+  },
+
+  async listCron(): Promise<CronJobInfo[]> {
+    return (await request<{ jobs: CronJobInfo[] }>("/api/cron")).jobs;
+  },
+
+  async deleteCron(id: string): Promise<void> {
+    await request(`/api/cron/${encodeURIComponent(id)}`, { method: "DELETE" });
   },
 
   async listSessions(): Promise<SessionSummary[]> {
