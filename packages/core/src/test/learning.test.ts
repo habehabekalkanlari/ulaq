@@ -18,6 +18,7 @@ import {
 import { MEMORY_LIMIT, MemoryStore, USER_LIMIT } from "../memory";
 import { scanSkills } from "../skills";
 import { tempDir, testConfig } from "./helpers";
+import type { UlaqConfig } from "../config";
 import type { CompletionRequest } from "../provider";
 import type { ProviderEvent } from "../types";
 
@@ -406,5 +407,70 @@ describe("runLearningReview", () => {
     expect(outcome.ok).toBe(true);
     expect(existsSync(oldFile)).toBe(false);
     expect(existsSync(join(homeSkills, ".archive", "eski.md"))).toBe(true);
+  });
+});
+
+describe("learning review fallback zinciri", () => {
+  function twoModelLearningConfig(overrides: Partial<UlaqConfig> = {}): UlaqConfig {
+    return testConfig(home, work, {
+      base_url: "http://ana/v1",
+      model: "ana",
+      models: [
+        { id: "ana", label: "Ana", base_url: "http://ana/v1", model: "ana-wire" },
+        { id: "yedek", label: "Yedek", base_url: "http://yedek/v1", model: "yedek-wire" },
+      ],
+      fallback: ["yedek"],
+      ...overrides,
+    });
+  }
+
+  test("ana model 429 verince review fallback modelle tamamlanır ve action uygulanır", async () => {
+    const config = twoModelLearningConfig();
+    const calls: string[] = [];
+    const response = JSON.stringify({
+      actions: [{ type: "user_add", content: "Kullanıcı Türkçe konuşuyor" }],
+    });
+    const provider = async function* (req: CompletionRequest): AsyncGenerator<ProviderEvent> {
+      calls.push(String(req.model));
+      if (req.model === "ana-wire") throw new Error("429 rate limit");
+      for (const ch of response) yield { type: "text_delta", text: ch };
+      yield { type: "finish", finishReason: "stop" };
+    };
+
+    const outcome = await runLearningReview({
+      config,
+      sessionId: "s1",
+      cwd: work,
+      transcript: "User: selam\nAssistant: merhaba",
+      provider,
+    });
+
+    expect(outcome.ok).toBe(true);
+    expect(calls).toEqual(["ana-wire", "yedek-wire"]);
+    expect(outcome.applied).toContain("user_add:user");
+    expect(new MemoryStore(home).read("user")).toContain("Kullanıcı Türkçe konuşuyor");
+    expect(outcome.errors).toEqual([]);
+  });
+
+  test("tüm modeller düşerse review sessizce başarısız olur, hata sonuçta raporlanır", async () => {
+    const config = twoModelLearningConfig();
+    const calls: string[] = [];
+    const provider = async function* (req: CompletionRequest): AsyncGenerator<ProviderEvent> {
+      calls.push(String(req.model));
+      throw new Error("429 rate limit");
+    };
+
+    const outcome = await runLearningReview({
+      config,
+      sessionId: "s1",
+      cwd: work,
+      transcript: "User: selam",
+      provider,
+    });
+
+    expect(outcome.ok).toBe(false);
+    expect(calls).toEqual(["ana-wire", "yedek-wire"]);
+    expect(outcome.error).toContain("429");
+    expect(outcome.applied).toEqual([]);
   });
 });

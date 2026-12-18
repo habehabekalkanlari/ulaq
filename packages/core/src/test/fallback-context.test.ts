@@ -201,6 +201,35 @@ describe("model fallback (agent)", () => {
   });
 });
 
+describe("context sıkıştırma özeti fallback zinciri", () => {
+  test("özet çağrısı ana modelde 429 verirse fallback modelle özetlenir", async () => {
+    const config = twoModelConfig({ contextLimit: 100, compactionThreshold: 0.5 });
+    new MemoryStore(home).write("memory", "MEMORY_KILIT korunmalı.");
+    const session = store.createSession({ title: "Yeni sohbet" });
+    for (let i = 0; i < 8; i++) {
+      const content = i < 3 ? `ESKI_${i} ` + "x".repeat(140) : `YENI_${i} ` + "y".repeat(80);
+      store.appendMessage(session.id, { role: i % 2 === 0 ? "user" : "assistant", content });
+    }
+
+    // 1) ana modelde özet hatası, 2) yedek modelde özet, 3) ana tur cevabı
+    const { events, requests } = await collect(
+      config,
+      [{ error: "ana 429 limit" }, { text: "ÖZET: kilit bilgi korundu" }, { text: "Son cevap" }],
+      { sessionId: session.id },
+    );
+
+    const compacted = ofType(events, "context_compacted");
+    expect(compacted).toHaveLength(1);
+    expect(compacted[0]).toMatchObject({ removed: 3, summarized: true });
+    expect(compacted[0].summaryError).toBeUndefined();
+
+    expect(requests.map((r) => r.model)).toEqual(["ana-wire", "yedek-wire", "ana-wire"]);
+    expect(String(requests[1].messages[1].content)).toContain("ESKI_0");
+    expect(String(requests[2].messages[1].content)).toContain("ÖZET: kilit bilgi korundu");
+    expect(ofType(events, "done")[0].text).toBe("Son cevap");
+  });
+});
+
 describe("context sıkıştırma (agent)", () => {
   const MARKERS_OLD = ["ESKI_0", "ESKI_1", "ESKI_2"];
 

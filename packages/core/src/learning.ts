@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { resolveModel, type UlaqConfig } from "./config";
+import { buildFallbackChain, type UlaqConfig } from "./config";
 import { SkillUsageStore, runCurator } from "./curator";
 import { errorMessage, logError } from "./log";
 import {
@@ -9,7 +9,7 @@ import {
   USER_LIMIT,
   type MemoryKind,
 } from "./memory";
-import { streamCompletion, type CompletionRequest } from "./provider";
+import { streamCompletion, streamWithFallback, type CompletionRequest } from "./provider";
 import { scanSkills, type SkillEntry, type SkillIndexEntry } from "./skills";
 import type { ProviderEvent } from "./types";
 
@@ -331,7 +331,8 @@ export async function runLearningReview(input: RunLearningReviewInput): Promise<
   const provider: ReviewProvider = input.provider ?? streamCompletion;
 
   try {
-    const resolved = resolveModel(config, input.model);
+    // Ana model 429/5xx verirse agent.ts ile aynı fallback zinciri denenir.
+    const chain = buildFallbackChain(config, input.model);
     const prompt = buildReviewPrompt({
       transcript: input.transcript,
       memory: memory.read("memory"),
@@ -342,17 +343,23 @@ export async function runLearningReview(input: RunLearningReviewInput): Promise<
 
     let raw = "";
     const signal = AbortSignal.timeout(60_000);
-    for await (const ev of provider({
-      baseUrl: resolved.baseUrl,
-      apiKey: resolved.apiKey,
-      model: resolved.model,
-      messages: [
-        { role: "system", content: prompt.system },
-        { role: "user", content: prompt.user },
-      ],
-      tools: [],
-      signal,
-    })) {
+    for await (const ev of streamWithFallback(
+      chain,
+      {
+        messages: [
+          { role: "system", content: prompt.system },
+          { role: "user", content: prompt.user },
+        ],
+        tools: [],
+        signal,
+      },
+      provider,
+      {
+        signal,
+        onFallback: ({ from, to, reason }) =>
+          logError(config.home, "learning", `review fallback: ${from.id} -> ${to.id} (${reason})`),
+      },
+    )) {
       if (ev.type === "text_delta") raw += ev.text;
     }
 

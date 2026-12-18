@@ -1,5 +1,14 @@
 import type { ChatMessage, ProviderEvent } from "./types";
 
+/** buildFallbackChain'in ürettiği model kaydının yapısal tipi (config'e import bağımlılığı kurmamak için). */
+export type FallbackTarget = {
+  id: string;
+  label: string;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+};
+
 export interface ToolSpec {
   name: string;
   description: string;
@@ -18,6 +27,54 @@ export interface CompletionRequest {
 }
 
 export type ProviderFn = (req: CompletionRequest) => AsyncGenerator<ProviderEvent>;
+
+/**
+ * Bir model zincirini sırayla dener: ikinci turdan itibaren düşülen modelden devam edilir.
+ * Ana model 429/5xx gibi bir hatayla düşerse sıradaki fallback denenir; hepsi düşerse son hata fırlatılır.
+ * Abort sinyali geldiğinde zincir denenmeden hata fırlatılır.
+ */
+export async function* streamWithFallback(
+  chain: FallbackTarget[],
+  request: Omit<CompletionRequest, "baseUrl" | "apiKey" | "model">,
+  provider: ProviderFn,
+  options: {
+    signal?: AbortSignal;
+    startIndex?: number;
+    onFallback?: (info: { from: FallbackTarget; to: FallbackTarget; reason: string; index: number }) => void;
+  } = {},
+): AsyncGenerator<
+  ProviderEvent,
+  { modelIndex: number; model: FallbackTarget | undefined },
+  void
+> {
+  let lastFailure: unknown;
+  for (let ci = Math.max(0, options.startIndex ?? 0); ci < chain.length; ci++) {
+    const candidate = chain[ci];
+    try {
+      for await (const ev of provider({
+        ...request,
+        baseUrl: candidate.baseUrl,
+        apiKey: candidate.apiKey,
+        model: candidate.model,
+      })) {
+        yield ev;
+      }
+      return { modelIndex: ci, model: candidate };
+    } catch (err) {
+      lastFailure = err;
+      if (options.signal?.aborted) throw err;
+      const next = chain[ci + 1];
+      if (!next) break;
+      options.onFallback?.({
+        from: candidate,
+        to: next,
+        reason: err instanceof Error ? err.message : String(err),
+        index: ci,
+      });
+    }
+  }
+  throw lastFailure instanceof Error ? lastFailure : new Error(String(lastFailure ?? "Model çağrısı başarısız"));
+}
 
 export class ProviderError extends Error {
   status: number;

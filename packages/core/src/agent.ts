@@ -8,8 +8,8 @@ import { errorMessage, logError } from "./log";
 import { MemoryStore } from "./memory";
 import { buildSystemPrompt } from "./prompt";
 import {
-  ProviderError,
   streamCompletion,
+  streamWithFallback,
   type CompletionRequest,
   type ProviderFn,
   type ToolSpec,
@@ -199,35 +199,27 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
       }
     }
     const transcript = lines.join("\n").slice(-12000);
-    let lastFailure: unknown;
-    for (const candidate of chain) {
-      try {
-        let out = "";
-        for await (const ev of provider({
-          baseUrl: candidate.baseUrl,
-          apiKey: candidate.apiKey,
-          model: candidate.model,
-          messages: [
-            {
-              role: "system",
-              content:
-                "You compress earlier conversation turns for an AI agent. Preserve durable facts, user preferences, decisions, file paths, important tool results and open tasks. Reply with only the summary text.",
-            },
-            { role: "user", content: transcript },
-          ],
-          tools: [],
-          signal: opts.signal,
-        })) {
-          if (ev.type === "text_delta") out += ev.text;
-        }
-        if (out.trim()) return out.trim();
-        throw new Error("Özet boş döndü");
-      } catch (err) {
-        lastFailure = err;
-        if (opts.signal?.aborted) throw err;
-      }
+    let out = "";
+    for await (const ev of streamWithFallback(
+      chain,
+      {
+        messages: [
+          {
+            role: "system",
+            content:
+              "You compress earlier conversation turns for an AI agent. Preserve durable facts, user preferences, decisions, file paths, important tool results and open tasks. Reply with only the summary text.",
+          },
+          { role: "user", content: transcript },
+        ],
+        tools: [],
+      },
+      provider,
+      { signal: opts.signal },
+    )) {
+      if (ev.type === "text_delta") out += ev.text;
     }
-    throw lastFailure instanceof Error ? lastFailure : new Error(String(lastFailure ?? "Özet üretilemedi"));
+    if (!out.trim()) throw new Error("Özet boş döndü");
+    return out.trim();
   };
 
   const toolSchemas: ToolSpec[] = tools.map((t) => ({
@@ -295,73 +287,71 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
     let finishReason = "stop";
     let partialCalls: Array<ToolCall | undefined> = [];
 
-    attempts: for (let ci = activeModelIndex; ci < chain.length; ci++) {
-      const candidate = chain[ci];
-      text = "";
-      reasoning = "";
-      finishReason = "stop";
-      partialCalls = [];
-      try {
-        const req: CompletionRequest = {
-          baseUrl: candidate.baseUrl,
-          apiKey: candidate.apiKey,
-          model: candidate.model,
-          messages,
-          tools: toolSchemas,
-          signal: opts.signal,
-        };
-        for await (const ev of provider(req)) {
-          if (ev.type === "text_delta") {
-            text += ev.text;
-            yield { type: "text_delta", text: ev.text };
-          } else if (ev.type === "reasoning_delta") {
-            reasoning += ev.text;
-            yield { type: "reasoning_delta", text: ev.text };
-          } else if (ev.type === "tool_call") {
-            const idx = ev.index ?? 0;
-            let call = partialCalls[idx];
-            if (!call) {
-              call = {
-                id: ev.id || `call_${turns}_${idx}`,
-                type: "function",
-                function: { name: "", arguments: "" },
-              };
-              partialCalls[idx] = call;
-            }
-            if (ev.id) call.id = ev.id;
-            if (ev.name) call.function.name = ev.name;
-            if (ev.argumentsDelta) call.function.arguments += ev.argumentsDelta;
-          } else if (ev.type === "finish") {
-            finishReason = ev.finishReason;
+    const pendingEvents: AgentEvent[] = [];
+    const stream = streamWithFallback(
+      chain,
+      { messages, tools: toolSchemas, signal: opts.signal },
+      provider,
+      {
+        signal: opts.signal,
+        startIndex: activeModelIndex,
+        onFallback: ({ from, to, reason }) => {
+          // Yeni deneme sıfırdan başlar: yarım kalan tur çıktısı taşınmaz.
+          text = "";
+          reasoning = "";
+          finishReason = "stop";
+          partialCalls = [];
+          pendingEvents.push({ type: "model_fallback", from: from.id, to: to.id, reason, turn: turns });
+        },
+      },
+    );
+    try {
+      while (true) {
+        const next = await stream.next();
+        while (pendingEvents.length > 0) yield pendingEvents.shift()!;
+        if (next.done) {
+          // Başarılı model, çalıştırmanın kalanında sabit kalır; sonraki turlar ölü modele dönmez.
+          activeModelIndex = next.value.modelIndex;
+          break;
+        }
+        const ev = next.value;
+        if (ev.type === "text_delta") {
+          text += ev.text;
+          yield { type: "text_delta", text: ev.text };
+        } else if (ev.type === "reasoning_delta") {
+          reasoning += ev.text;
+          yield { type: "reasoning_delta", text: ev.text };
+        } else if (ev.type === "tool_call") {
+          const idx = ev.index ?? 0;
+          let call = partialCalls[idx];
+          if (!call) {
+            call = {
+              id: ev.id || `call_${turns}_${idx}`,
+              type: "function",
+              function: { name: "", arguments: "" },
+            };
+            partialCalls[idx] = call;
           }
+          if (ev.id) call.id = ev.id;
+          if (ev.name) call.function.name = ev.name;
+          if (ev.argumentsDelta) call.function.arguments += ev.argumentsDelta;
+        } else if (ev.type === "finish") {
+          finishReason = ev.finishReason;
         }
-      } catch (err) {
-        if (opts.signal?.aborted) {
-          stopReason = "aborted";
-          break attempts;
-        }
-        const message =
-          err instanceof ProviderError || err instanceof Error
-            ? err.message
-            : String(err);
-        if (ci < chain.length - 1) {
-          yield {
-            type: "model_fallback",
-            from: candidate.id,
-            to: chain[ci + 1].id,
-            reason: message,
-            turn: turns,
-          };
-          continue attempts;
-        }
-        yield { type: "error", message };
-        return;
       }
-      // Başarılı model, çalıştırmanın kalanında sabit kalır; sonraki turlar ölü modele dönmez.
-      activeModelIndex = ci;
-      break;
+    } catch (err) {
+      while (pendingEvents.length > 0) yield pendingEvents.shift()!;
+      if (opts.signal?.aborted) {
+        stopReason = "aborted";
+        break;
+      }
+      const message =
+        err instanceof Error ? err.message : String(err);
+      yield { type: "error", message };
+      return;
     }
-    if (stopReason === "aborted") break;
+    // Abort, akış sırasında catch bloğunda yakalanır; burada yalnızca güvenlik kontrolü kalır.
+    if ((stopReason as StopReason) === "aborted") break;
 
     const toolCalls = partialCalls.filter((c): c is ToolCall => Boolean(c && c.function.name));
     lastText = text;
