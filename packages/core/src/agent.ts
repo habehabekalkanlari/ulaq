@@ -240,6 +240,17 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
   let turns = 0;
   let lastText = "";
   let stopReason: StopReason = "complete";
+  // Fallback bir kez tetiklendikten sonra çalıştırma boyunca o modelden devam edilir.
+  let activeModelIndex = 0;
+
+  /** Abort edilen çağrılar için transcript'te eksik tool cevabı bırakmayan sentetik mesaj. */
+  const cancelToolCall = (call: ToolCall, name: string): string => {
+    const content = "Çağrı iptal edildi (kullanıcı durdurdu); tool çalıştırılmadı.";
+    store.appendMessage(sessionId, { role: "tool", tool_call_id: call.id, name, content });
+    messages.push({ role: "tool", tool_call_id: call.id, name, content });
+    transcriptParts.push(`Tool ${name} [iptal]: ${content}`);
+    return content;
+  };
 
   while (true) {
     if (opts.signal?.aborted) {
@@ -284,7 +295,7 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
     let finishReason = "stop";
     let partialCalls: Array<ToolCall | undefined> = [];
 
-    attempts: for (let ci = 0; ci < chain.length; ci++) {
+    attempts: for (let ci = activeModelIndex; ci < chain.length; ci++) {
       const candidate = chain[ci];
       text = "";
       reasoning = "";
@@ -346,6 +357,8 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
         yield { type: "error", message };
         return;
       }
+      // Başarılı model, çalıştırmanın kalanında sabit kalır; sonraki turlar ölü modele dönmez.
+      activeModelIndex = ci;
       break;
     }
     if (stopReason === "aborted") break;
@@ -376,10 +389,22 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
       break;
     }
 
+    let cancelled = false;
     for (const call of toolCalls) {
-      if (opts.signal?.aborted) {
+      if (cancelled || opts.signal?.aborted) {
+        cancelled = true;
         stopReason = "aborted";
-        break;
+        const cancelName = call.function.name;
+        const cancelOutput = cancelToolCall(call, cancelName);
+        yield {
+          type: "tool_result",
+          id: call.id,
+          name: cancelName,
+          output: cancelOutput,
+          isError: true,
+          summary: "iptal edildi",
+        };
+        continue;
       }
       const name = call.function.name;
       const tool = toolMap.get(name);
@@ -424,12 +449,29 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
           yield { type: "approval_request", id: req.id, callId: call.id, tool: req.tool, args: req.args, description: req.description };
 
           let decision: ApprovalDecision = { approved: false };
+          let abortedDuringApproval = false;
           if (opts.onApproval) {
             const timeoutMs = opts.approvalTimeoutMs ?? 120_000;
+            const signal = opts.signal;
             let timer: ReturnType<typeof setTimeout> | undefined;
+            let onAbort: (() => void) | undefined;
             try {
+              const abortDecision = new Promise<ApprovalDecision>((resolve) => {
+                if (!signal) return;
+                if (signal.aborted) {
+                  abortedDuringApproval = true;
+                  resolve({ approved: false });
+                  return;
+                }
+                onAbort = () => {
+                  abortedDuringApproval = true;
+                  resolve({ approved: false });
+                };
+                signal.addEventListener("abort", onAbort, { once: true });
+              });
               decision = await Promise.race([
                 opts.onApproval(req),
+                abortDecision,
                 new Promise<ApprovalDecision>((resolve) => {
                   timer = setTimeout(() => resolve({ approved: false }), timeoutMs);
                 }),
@@ -438,14 +480,27 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
               decision = { approved: false };
             } finally {
               if (timer) clearTimeout(timer);
+              if (onAbort) signal?.removeEventListener("abort", onAbort);
             }
+          }
+          if (abortedDuringApproval) {
+            // Abort onay beklerken geldiyse 120 sn beklemeyiz: çağrı iptal edilmiş sayılır.
+            cancelled = true;
+            stopReason = "aborted";
+            decision = { approved: false };
           }
           yield { type: "approval_resolved", id: req.id, callId: call.id, approved: decision.approved, remember: decision.remember };
           if (!decision.approved) {
             denied = true;
-            output = "Kullanıcı bu tool çağrısını reddetti. Komutu çalıştırma; gerekirse alternatif öner veya kullanıcıya sor.";
-            isError = true;
-            summary = "kullanıcı reddetti";
+            if (abortedDuringApproval) {
+              output = "Çağrı iptal edildi (kullanıcı durdurdu); tool çalıştırılmadı.";
+              isError = true;
+              summary = "iptal edildi";
+            } else {
+              output = "Kullanıcı bu tool çağrısını reddetti. Komutu çalıştırma; gerekirse alternatif öner veya kullanıcıya sor.";
+              isError = true;
+              summary = "kullanıcı reddetti";
+            }
           } else if (decision.remember) {
             opts.approvedTools?.add(name);
           }

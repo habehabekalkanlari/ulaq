@@ -487,3 +487,140 @@ describe("öğrenme döngüsü (arka plan)", () => {
     expect(calls[0].stopReason).toBe("max_turns");
   });
 });
+
+const results0Text = (events: AgentEvent[]) => ofType(events, "tool_result")[0]?.output;
+
+describe("abort davranışı ve fallback sabitleme", () => {
+  test("abort, bekleyen onay promise'ini hemen approved:false ile çözer (120sn beklemez) ve listener temizlenir", async () => {
+    const controller = new AbortController();
+    let added = 0;
+    let removed = 0;
+    const originalAdd = controller.signal.addEventListener.bind(controller.signal);
+    const originalRemove = controller.signal.removeEventListener.bind(controller.signal);
+    controller.signal.addEventListener = ((type: string, fn: any, o?: any) => {
+      if (type === "abort") added += 1;
+      return originalAdd(type, fn, o);
+    }) as any;
+    controller.signal.removeEventListener = ((type: string, fn: any, o?: any) => {
+      if (type === "abort") removed += 1;
+      return originalRemove(type, fn, o);
+    }) as any;
+
+    let approvalCalls = 0;
+    const started = Date.now();
+    const timed = Promise.race([
+      collect(
+        [{ toolCalls: [{ id: "c_term", name: "terminal", arguments: { command: "echo asla" } }] }],
+        {
+          userText: "çalıştır",
+          signal: controller.signal,
+          approvalTimeoutMs: 120_000,
+          onApproval: () => {
+            approvalCalls += 1;
+            // Kullanıcı ESC'ye bastı: onay hiç verilmez
+            setTimeout(() => controller.abort(), 30);
+            return new Promise<never>(() => {});
+          },
+        },
+      ).then((r) => r.events),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("abort onayı beklemedi")), 3_000)),
+    ]);
+    const events = await timed;
+    const elapsed = Date.now() - started;
+
+    expect(approvalCalls).toBe(1);
+    expect(elapsed).toBeLessThan(3_000);
+    expect(ofType(events, "approval_resolved")[0]).toMatchObject({ approved: false });
+    const done = ofType(events, "done")[0];
+    expect(done.stopReason).toBe("aborted");
+    // listener eklendi ve finally'de kaldırıldı (sızıntı yok)
+    expect(added).toBe(1);
+    expect(removed).toBe(1);
+    expect(controller.signal.aborted).toBe(true);
+  });
+
+  test("abort sonrası çalışmamış tool çağrıları için sentetik tool mesajı yazılır, eksik cevap kalmaz", async () => {
+    const controller = new AbortController();
+    const { events, sessionId, requests } = await collect(
+      [
+        {
+          toolCalls: [
+            { id: "c1", name: "write_file", arguments: { path: "bir.txt", content: "1" } },
+            { id: "c2", name: "write_file", arguments: { path: "iki.txt", content: "2" } },
+            { id: "c3", name: "write_file", arguments: { path: "uc.txt", content: "3" } },
+          ],
+        },
+      ],
+      {
+        userText: "üç dosya",
+        signal: controller.signal,
+        extraTools: [
+          {
+            name: "write_file",
+            description: "testte ilk çağrıdan sonra abort",
+            parameters: {},
+            requiresApproval: false,
+            execute: async () => {
+              controller.abort();
+              return { output: "yazıldı" };
+            },
+          },
+        ],
+      },
+    );
+
+    expect(results0Text(events)).toBe("yazıldı");
+    expect(existsSync(join(work, "iki.txt"))).toBe(false);
+    expect(existsSync(join(work, "uc.txt"))).toBe(false);
+
+    const results = ofType(events, "tool_result");
+    expect(results.map((r) => r.id)).toEqual(["c1", "c2", "c3"]);
+    expect(results[1]).toMatchObject({ id: "c2", summary: "iptal edildi", isError: true });
+    expect(results[1].output).toContain("iptal edildi");
+    const done = ofType(events, "done")[0];
+    expect(done.stopReason).toBe("aborted");
+    expect(requests).toHaveLength(1);
+
+    // transcript: her tool_call için tam bir tool cevabı var
+    const msgs = store.getMessages(sessionId);
+    const assistant = msgs.find((m) => m.role === "assistant" && m.tool_calls?.length)!;
+    const callIds = assistant.tool_calls!.map((c) => c.id);
+    expect(callIds).toEqual(["c1", "c2", "c3"]);
+    const toolMsgs = msgs.filter((m) => m.role === "tool");
+    expect(toolMsgs.map((m) => m.tool_call_id)).toEqual(["c1", "c2", "c3"]);
+    expect(toolMsgs[1].content).toContain("iptal edildi");
+    expect(toolMsgs[2].content).toContain("iptal edildi");
+  });
+
+  test("fallback bir kez tetiklenince sonraki turlar doğrudan düşülen modelden devam eder", async () => {
+    const config2 = testConfig(home, work, {
+      base_url: "http://ana/v1",
+      model: "ana",
+      models: [
+        { id: "ana", label: "Ana", base_url: "http://ana/v1", model: "ana-wire" },
+        { id: "yedek", label: "Yedek", base_url: "http://yedek/v1", model: "yedek-wire" },
+      ],
+      fallback: ["yedek"],
+    });
+    const scripted = scriptedProvider([
+      { error: "ana 429 düştü" },
+      { toolCalls: [{ id: "t1", name: "list_files", arguments: {} }] },
+      { text: "yedekten devam" },
+    ]);
+    const sessionId = store.createSession({ title: "Yeni sohbet" }).id;
+    const events: AgentEvent[] = [];
+    for await (const ev of runAgent({
+      config: config2,
+      store,
+      sessionId,
+      userMessage: { role: "user", content: "fallback sabit" },
+      provider: scripted.provider,
+    })) {
+      events.push(ev);
+    }
+
+    expect(ofType(events, "model_fallback")).toHaveLength(1);
+    expect(ofType(events, "done")[0]).toMatchObject({ stopReason: "complete", text: "yedekten devam" });
+    expect(scripted.requests.map((r) => r.model)).toEqual(["ana-wire", "yedek-wire", "yedek-wire"]);
+  });
+});
