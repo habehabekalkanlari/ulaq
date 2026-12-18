@@ -92,6 +92,8 @@ export interface RunAgentOptions {
   skillUsage?: SkillUsageStore;
   /** Sistem promptunu tamamen değiştirir (alt agent rolleri için). */
   systemPrompt?: string;
+  /** Ek tool tanımları (ör. MCP sunucularından gelen tool'lar). */
+  extraTools?: ToolDef[];
 }
 
 function parseArgs(raw: string): Record<string, unknown> | null {
@@ -134,6 +136,7 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
         onSkillUse: (skill) => skillUsage.recordUse(skill),
       }),
       createDelegateTool(),
+      ...(opts.extraTools ?? []),
     ];
   const toolMap = new Map(tools.map((t) => [t.name, t]));
   const chain = buildFallbackChain(config, opts.model);

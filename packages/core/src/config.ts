@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
 
 export interface ModelEntry {
@@ -30,6 +30,8 @@ export interface UlaqConfig {
   compactionThreshold: number;
   /** Ana model hata/limit verirse sırayla denenecek model id'leri. */
   fallback: string[];
+  /** Başlangıçta bağlanılacak MCP sunucuları (stdio). */
+  mcpServers: import("./mcp").McpServerConfig[];
 }
 
 export interface ResolvedModel {
@@ -116,6 +118,11 @@ learning: true
 # fallback:
 #   - ollama
 #   - gpt-4o-mini
+# MCP sunucuları (stdio): başlangıçta bağlanır, tool'ları agent'a eklenir
+# mcp_servers:
+#   - name: dosyalar
+#     command: npx
+#     args: ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"]
 # search_url: http://localhost:8888   # isteğe bağlı SearXNG adresi
 `;
 }
@@ -201,6 +208,7 @@ export function loadConfig(opts: { cwd?: string; writeDefault?: boolean } = {}):
   const fallback: string[] = Array.isArray(raw.fallback)
     ? raw.fallback.map((x: any) => String(x ?? "").trim()).filter(Boolean)
     : [];
+  const mcpServers = parseMcpServers(raw.mcp_servers);
 
   return {
     home,
@@ -217,7 +225,55 @@ export function loadConfig(opts: { cwd?: string; writeDefault?: boolean } = {}):
     contextLimit,
     compactionThreshold,
     fallback,
+    mcpServers,
   };
+}
+
+/** config'deki mcp_servers listesini (veya ad→tanım eşlemesini) doğrular. */
+export function parseMcpServers(raw: unknown): import("./mcp").McpServerConfig[] {
+  const out: import("./mcp").McpServerConfig[] = [];
+  if (!raw) return out;
+  let entries: any[] = [];
+  if (Array.isArray(raw)) {
+    entries = raw;
+  } else if (typeof raw === "object") {
+    entries = Object.entries(raw as Record<string, unknown>).flatMap(([name, value]) => {
+      if (typeof value === "string") return [{ name, command: value }];
+      if (value && typeof value === "object") return [{ name, ...(value as Record<string, unknown>) }];
+      return [];
+    });
+  }
+  let index = 0;
+  const usedNames = new Map<string, number>();
+  for (const item of entries) {
+    index += 1;
+    if (!item || typeof item !== "object") continue;
+    const command = typeof item.command === "string" ? item.command.trim() : "";
+    if (!command) continue;
+    let name =
+      typeof item.name === "string" && item.name.trim()
+        ? item.name.trim()
+        : basename(command) || `mcp-${index}`;
+    const seenCount = usedNames.get(name) ?? 0;
+    usedNames.set(name, seenCount + 1);
+    if (seenCount > 0) name = `${name}-${seenCount + 1}`;
+    const args = Array.isArray(item.args) ? item.args.map((a: unknown) => String(a)) : [];
+    let env: Record<string, string> | undefined;
+    if (item.env && typeof item.env === "object" && !Array.isArray(item.env)) {
+      env = {};
+      for (const [k, v] of Object.entries(item.env as Record<string, unknown>)) {
+        env[k] = String(v);
+      }
+    }
+    out.push({
+      name,
+      command,
+      args,
+      env,
+      cwd: typeof item.cwd === "string" ? item.cwd : undefined,
+    });
+  }
+  return out;
 }
 
 /** İstenen model + config fallback listesini sıraya koyar; bilinmeyen/tekrar edenleri eler. */

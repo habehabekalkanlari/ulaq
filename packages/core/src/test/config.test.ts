@@ -199,4 +199,82 @@ models:
     expect(config2.contextLimit).toBe(8192);
     expect(config2.compactionThreshold).toBe(0.75);
   });
+
+  test("mcp_servers varsayılan olarak boştur; config.yaml örneği mcp_servers içerir", () => {
+    const config = loadConfig({ cwd: work });
+    expect(config.mcpServers).toEqual([]);
+    expect(readFileSync(join(home, "config.yaml"), "utf8")).toContain("mcp_servers:");
+  });
+
+  test("mcp_servers listesi name/command/args/env/cwd ile ayrıştırılır", () => {
+    writeFileSync(
+      join(home, "config.yaml"),
+      [
+        "base_url: http://x/v1",
+        "model: m",
+        "mcp_servers:",
+        "  - name: dosyalar",
+        '    command: npx',
+        '    args: ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"]',
+        "    env:",
+        "      DEBUG: '1'",
+        "    cwd: /tmp",
+        "  - command: /usr/bin/fs-mcp",
+        '    args: ["--root", "/ev"]',
+        "  - name: eksik-komut",
+        "    args: [x]",
+        "  - name: bayrak-arg",
+        "    command: node",
+        "    args: [server.js, 42]",
+        "",
+      ].join("\n"),
+    );
+    const config = loadConfig({ cwd: work });
+    expect(config.mcpServers).toHaveLength(3);
+    expect(config.mcpServers[0]).toEqual({
+      name: "dosyalar",
+      command: "npx",
+      args: ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"],
+      env: { DEBUG: "1" },
+      cwd: "/tmp",
+    });
+    expect(config.mcpServers[1]).toMatchObject({
+      name: "fs-mcp",
+      command: "/usr/bin/fs-mcp",
+      args: ["--root", "/ev"],
+    });
+    expect(config.mcpServers[2]).toMatchObject({
+      name: "bayrak-arg",
+      command: "node",
+      args: ["server.js", "42"],
+    });
+  });
+
+  test("mcp_servers ad→tanım eşlemesi ve ad çakışması ele alınır", () => {
+    writeFileSync(
+      join(home, "config.yaml"),
+      [
+        "base_url: http://x/v1",
+        "model: m",
+        "mcp_servers:",
+        "  bir: /bin/bir",
+        "  iki:",
+        "    command: /bin/iki",
+        "    args: [--a]",
+        "",
+      ].join("\n"),
+    );
+    const config = loadConfig({ cwd: work });
+    expect(config.mcpServers).toEqual([
+      { name: "bir", command: "/bin/bir", args: [], env: undefined, cwd: undefined },
+      { name: "iki", command: "/bin/iki", args: ["--a"], env: undefined, cwd: undefined },
+    ]);
+
+    const { parseMcpServers } = require("../config");
+    const dup = parseMcpServers([
+      { name: "ayni", command: "a" },
+      { name: "ayni", command: "b" },
+    ]);
+    expect(dup.map((s: any) => s.name)).toEqual(["ayni", "ayni-2"]);
+  });
 });

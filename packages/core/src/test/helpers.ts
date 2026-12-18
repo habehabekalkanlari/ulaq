@@ -31,6 +31,7 @@ export function testConfig(home: string, cwd: string, overrides: Partial<UlaqCon
     contextLimit: 100000,
     compactionThreshold: 0.75,
     fallback: [],
+    mcpServers: [],
     ...overrides,
   };
 }

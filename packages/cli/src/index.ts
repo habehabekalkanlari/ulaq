@@ -44,6 +44,15 @@ function printConfig(config: UlaqConfig): void {
     ),
   ];
   if (config.searchUrl) lines.push(`  search_url: ${config.searchUrl}`);
+  lines.push(`  learning:   ${config.learning}`);
+  lines.push(`  context:    limit=${config.contextLimit} eşik=${config.compactionThreshold}`);
+  if (config.fallback.length > 0) lines.push(`  fallback:   ${config.fallback.join(" → ")}`);
+  if (config.mcpServers.length > 0) {
+    lines.push("  mcp_servers:");
+    for (const s of config.mcpServers) {
+      lines.push(`    - ${s.name}: ${s.command} ${s.args.join(" ")}`.trimEnd());
+    }
+  }
   console.log(lines.join("\n"));
 }
 

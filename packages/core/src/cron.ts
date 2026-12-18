@@ -438,6 +438,8 @@ export interface CronSchedulerOptions {
   now?: () => number;
   /** Testler için: görev çalıştıktan sonra çağrılır. */
   onJobDone?: (job: CronJob, result: CronRunResult) => void;
+  /** Prompt görevlerine eklenecek ek tool'lar (ör. MCP); her çalıştırmada yeniden çağrılır. */
+  extraTools?: () => ToolDef[];
 }
 
 async function runScriptJob(
@@ -570,6 +572,7 @@ export class CronScheduler {
           provider: this.opts.provider,
           autoApprove: false,
           onApproval: async () => ({ approved: false }),
+          extraTools: this.opts.extraTools?.() ?? [],
         })) {
           if (ev.type === "text_delta") text += ev.text;
           else if (ev.type === "error") {

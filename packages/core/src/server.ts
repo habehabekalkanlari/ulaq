@@ -5,6 +5,7 @@ import { loadConfig, publicModels, ulaqHome, type UlaqConfig } from "./config";
 import { CronScheduler } from "./cron";
 import { SkillUsageStore, runCurator } from "./curator";
 import { errorMessage, logError } from "./log";
+import { McpManager, type McpServerStatus } from "./mcp";
 import { MEMORY_LIMIT, MemoryStore, USER_LIMIT } from "./memory";
 import { SessionStore, contentToText, titleFromText } from "./sessions";
 import { scanSkills } from "./skills";
@@ -19,6 +20,8 @@ export interface ServerOptions {
   /** false ise cron zamanlayıcısı başlatılmaz (varsayılan: açık). */
   cron?: boolean;
   cronTickMs?: number;
+  /** false ise MCP sunucularına bağlanılmaz (varsayılan: açık). */
+  mcp?: boolean;
 }
 
 export interface UlaqServer {
@@ -27,6 +30,9 @@ export interface UlaqServer {
   port: number;
   store: SessionStore;
   scheduler: CronScheduler;
+  mcp: McpManager;
+  /** MCP bağlantılarının tamamlanması (başarısız sunucular hata olarak durur). */
+  mcpReady: Promise<McpServerStatus[]>;
   stop(): void;
 }
 
@@ -75,6 +81,13 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
   const uiDistDir = opts.uiDistDir ?? resolve(import.meta.dir, "../../ui/dist");
   const pendingApprovals = new Map<string, PendingApproval>();
   const sessionAllowlists = new Map<string, Set<string>>();
+
+  // MCP sunucularına bağlan (uyumsuz/başlamayan sunucular loglanır ve atlanır)
+  const mcp = new McpManager(opts.mcp === false ? [] : config.mcpServers, { home: config.home });
+  const mcpReady = mcp.connectAll().catch((err) => {
+    logError(config.home, "mcp", `connectAll failed: ${errorMessage(err)}`);
+    return mcp.statuses;
+  });
 
   // Başlangıçta eski skill'leri arşivle (30 gündür kullanılmayanlar).
   try {
@@ -158,6 +171,7 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
           }
         };
         try {
+          await mcpReady;
           for await (const ev of runAgent({
             config,
             store,
@@ -167,6 +181,7 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
             signal: abortController.signal,
             autoApprove: body.autoApprove === true,
             approvedTools: allowedForSession(sessionId),
+            extraTools: mcp.toolDefs(),
             approvalTimeoutMs: opts.approvalTimeoutMs,
             onApproval: (approval) =>
               new Promise<ApprovalDecision>((resolveDecision) => {
@@ -258,6 +273,7 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
         fallback: config.fallback,
         contextLimit: config.contextLimit,
         compactionThreshold: config.compactionThreshold,
+        mcp: mcp.statuses,
       });
     }
 
@@ -363,7 +379,12 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
     fetch: fetchHandler,
   });
 
-  const scheduler = new CronScheduler({ config, store, intervalMs: opts.cronTickMs });
+  const scheduler = new CronScheduler({
+    config,
+    store,
+    intervalMs: opts.cronTickMs,
+    extraTools: () => mcp.toolDefs(),
+  });
   if (opts.cron !== false) scheduler.start();
 
   return {
@@ -372,8 +393,11 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
     port: server.port ?? opts.port ?? config.port,
     store,
     scheduler,
+    mcp,
+    mcpReady,
     stop() {
       scheduler.stop();
+      mcp.close();
       for (const p of pendingApprovals.values()) p.resolve({ approved: false });
       pendingApprovals.clear();
       server.stop(true);
