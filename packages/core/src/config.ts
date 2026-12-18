@@ -24,6 +24,12 @@ export interface UlaqConfig {
   searchUrl?: string;
   /** Tur sonrası arka plan öğrenme incelemesi (hafıza/skill). */
   learning: boolean;
+  /** Yaklaşık bağlam penceresi (token tahmini); aşılmaya yaklaşınca eski turlar özetlenir. */
+  contextLimit: number;
+  /** Sıkıştırma eşiği (0-1): tahmini token > contextLimit * eşik olduğunda tetiklenir. */
+  compactionThreshold: number;
+  /** Ana model hata/limit verirse sırayla denenecek model id'leri. */
+  fallback: string[];
 }
 
 export interface ResolvedModel {
@@ -38,6 +44,8 @@ const DEFAULT_BASE_URL = "http://localhost:8080/v1";
 const DEFAULT_MODEL = "local";
 const DEFAULT_PORT = 4317;
 export const MAX_TURNS = 25;
+export const DEFAULT_CONTEXT_LIMIT = 8192;
+export const DEFAULT_COMPACTION_THRESHOLD = 0.75;
 
 /** Proje kökündeki .env dosyasını (varsa) mevcut ortam değişkenlerini ezmeden yükler. */
 export function loadDotEnv(file: string): void {
@@ -101,6 +109,13 @@ api_key: \${ULAQ_API_KEY}
 port: ${DEFAULT_PORT}
 # Tur sonrası arka plan öğrenme incelemesi (hafıza/skill güncelleme)
 learning: true
+# Bağlam penceresi (yaklaşık token) ve sıkıştırma eşiği
+# context_limit: 8192
+# compaction_threshold: 0.75
+# Ana model hata/limit verirse sırayla denenecek model id'leri:
+# fallback:
+#   - ollama
+#   - gpt-4o-mini
 # search_url: http://localhost:8888   # isteğe bağlı SearXNG adresi
 `;
 }
@@ -173,6 +188,20 @@ export function loadConfig(opts: { cwd?: string; writeDefault?: boolean } = {}):
           rawLearning === "hayir"
         );
 
+  const contextLimitNum = Number(raw.context_limit ?? DEFAULT_CONTEXT_LIMIT);
+  const contextLimit =
+    Number.isFinite(contextLimitNum) && contextLimitNum > 0
+      ? Math.floor(contextLimitNum)
+      : DEFAULT_CONTEXT_LIMIT;
+  const thresholdNum = Number(raw.compaction_threshold ?? DEFAULT_COMPACTION_THRESHOLD);
+  const compactionThreshold =
+    Number.isFinite(thresholdNum) && thresholdNum > 0 && thresholdNum < 1
+      ? thresholdNum
+      : DEFAULT_COMPACTION_THRESHOLD;
+  const fallback: string[] = Array.isArray(raw.fallback)
+    ? raw.fallback.map((x: any) => String(x ?? "").trim()).filter(Boolean)
+    : [];
+
   return {
     home,
     cwd,
@@ -185,7 +214,32 @@ export function loadConfig(opts: { cwd?: string; writeDefault?: boolean } = {}):
     skillsDirs,
     searchUrl: raw.search_url ? expandEnv(String(raw.search_url)) : undefined,
     learning,
+    contextLimit,
+    compactionThreshold,
+    fallback,
   };
+}
+
+/** İstenen model + config fallback listesini sıraya koyar; bilinmeyen/tekrar edenleri eler. */
+export function buildFallbackChain(config: UlaqConfig, modelId?: string): ResolvedModel[] {
+  const primary = resolveModel(config, modelId);
+  const chain: ResolvedModel[] = [primary];
+  for (const id of config.fallback) {
+    if (!id) continue;
+    if (id === primary.id) continue;
+    try {
+      const candidate = resolveModel(config, id);
+      const duplicate = chain.some(
+        (c) =>
+          c.id === candidate.id ||
+          (c.baseUrl === candidate.baseUrl && c.model === candidate.model),
+      );
+      if (!duplicate) chain.push(candidate);
+    } catch {
+      /* bilinmeyen fallback id'si yok sayılır */
+    }
+  }
+  return chain;
 }
 
 export function resolveModel(config: UlaqConfig, id?: string): ResolvedModel {

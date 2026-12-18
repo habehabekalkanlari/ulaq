@@ -381,6 +381,21 @@ describe("MessageList", () => {
     expect(screen.queryByText("iç düşünce metni")).toBeNull();
   });
 
+  test("yedek modele geçiş notu (fallbackNote) gösterilir", () => {
+    const assistant: AssistantItem = {
+      id: "a4",
+      kind: "assistant",
+      text: "Yedekten cevap.",
+      reasoning: "",
+      tools: [],
+      fallbackNote: "Yedek modele geçildi: ana → yedek",
+    };
+    render(<MessageList items={[assistant]} onApproval={() => {}} onOpenArtifact={() => {}} />);
+    const status = screen.getByRole("status");
+    expect(status.textContent).toContain("Yedek modele geçildi: ana → yedek");
+    expect(screen.getByText("Yedekten cevap.")).toBeTruthy();
+  });
+
   test("streaming imleci ve not gösterilir", () => {
     const assistant: AssistantItem = {
       id: "a2",

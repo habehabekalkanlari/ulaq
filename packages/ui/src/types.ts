@@ -44,6 +44,8 @@ export interface AssistantItem {
   subagents?: UiSubagent[];
   note?: string;
   streaming?: boolean;
+  /** Ana model hata/limit verince yedek modele geçildiğine dair not. */
+  fallbackNote?: string;
   /** Aynı kullanıcı isteğine ait devam turu: avatar tekrar çizilmez. */
   continuation?: boolean;
 }
@@ -64,6 +66,10 @@ export interface ServerConfig {
   models: ModelInfo[];
   cwd: string;
   memoryLimits: { memory: number; user: number };
+  learning?: boolean;
+  fallback?: string[];
+  contextLimit?: number;
+  compactionThreshold?: number;
 }
 
 export interface SessionSummary {

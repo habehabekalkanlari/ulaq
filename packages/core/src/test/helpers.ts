@@ -28,6 +28,9 @@ export function testConfig(home: string, cwd: string, overrides: Partial<UlaqCon
     maxTurns: 25,
     skillsDirs: [join(home, "skills")],
     learning: false,
+    contextLimit: 100000,
+    compactionThreshold: 0.75,
+    fallback: [],
     ...overrides,
   };
 }
@@ -55,13 +58,18 @@ export function chunks(s: string, size = 3): string[] {
 /** Testler için senaryolu sahte provider. */
 export function scriptedProvider(turns: ScriptTurn[]): {
   provider: ProviderFn;
-  requests: { messages: ChatMessage[]; tools: unknown[] }[];
+  requests: { messages: ChatMessage[]; tools: unknown[]; model: string; baseUrl: string }[];
 } {
-  const requests: { messages: ChatMessage[]; tools: unknown[] }[] = [];
+  const requests: { messages: ChatMessage[]; tools: unknown[]; model: string; baseUrl: string }[] = [];
   let i = 0;
   const partials: ProviderEvent[] = [];
   const provider: ProviderFn = async function* (req) {
-    requests.push({ messages: req.messages.map((m) => ({ ...m })), tools: req.tools });
+    requests.push({
+      messages: req.messages.map((m) => ({ ...m })),
+      tools: req.tools,
+      model: req.model,
+      baseUrl: req.baseUrl,
+    });
     const turn = turns[Math.min(i, turns.length - 1)];
     i++;
     if (!turn) {

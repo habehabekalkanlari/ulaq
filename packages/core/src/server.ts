@@ -255,6 +255,9 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
         cwd: config.cwd,
         memoryLimits: { memory: MEMORY_LIMIT, user: USER_LIMIT },
         learning: config.learning,
+        fallback: config.fallback,
+        contextLimit: config.contextLimit,
+        compactionThreshold: config.compactionThreshold,
       });
     }
 

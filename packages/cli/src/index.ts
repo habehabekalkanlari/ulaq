@@ -196,6 +196,22 @@ async function runChat(
               process.stdout.write(dim(`  ${mark} ${detail}`) + "\n");
               break;
             }
+            case "model_fallback":
+              endLine();
+              process.stdout.write(
+                dim(`[model] ${ev.from} → ${ev.to} (${firstLine(ev.reason, 100)})`) + "\n",
+              );
+              break;
+            case "context_compacted":
+              endLine();
+              process.stdout.write(
+                dim(
+                  `[context] ${ev.removed} eski mesaj ${
+                    ev.summarized ? "özetlendi" : "çıkarıldı"
+                  } (${ev.tokensBefore}→${ev.tokensAfter} token)`,
+                ) + "\n",
+              );
+              break;
             case "subagent_start":
               endLine();
               process.stdout.write(

@@ -262,6 +262,24 @@ export default function App() {
                 );
                 if (ev.artifact) setArtifact(ev.artifact);
                 break;
+              case "model_fallback":
+                setItems((prev) =>
+                  updateLastAssistant(prev, (it) => ({
+                    ...it,
+                    fallbackNote: `Yedek modele geçildi: ${ev.from} → ${ev.to}`,
+                  })),
+                );
+                break;
+              case "context_compacted":
+                setItems((prev) =>
+                  updateLastAssistant(prev, (it) => ({
+                    ...it,
+                    note: ev.summarized
+                      ? `Bağlam sıkıştırıldı: ${ev.removed} eski mesaj özetlendi.`
+                      : `Bağlam sıkıştırıldı: ${ev.removed} eski mesaj çıkarıldı.`,
+                  })),
+                );
+                break;
               case "subagent_start":
                 setItems((prev) =>
                   updateLastAssistant(prev, (it) => ({

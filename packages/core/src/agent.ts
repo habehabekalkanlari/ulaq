@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { resolveModel, type UlaqConfig } from "./config";
+import { buildFallbackChain, type UlaqConfig } from "./config";
+import { compactMessages } from "./context";
 import { SkillUsageStore } from "./curator";
 import { defaultLearningRunner, type LearningInput } from "./learning";
 import { errorMessage, logError } from "./log";
@@ -47,6 +48,16 @@ export type AgentEvent =
   | { type: "approval_resolved"; id: string; callId?: string; approved: boolean; remember?: boolean }
   | { type: "tool_result"; id: string; name: string; output: string; isError: boolean; summary?: string; artifact?: Artifact }
   | { type: "turn_end"; turn: number; finishReason: string }
+  | { type: "model_fallback"; from: string; to: string; reason: string; turn?: number }
+  | {
+      type: "context_compacted";
+      removed: number;
+      kept: number;
+      tokensBefore: number;
+      tokensAfter: number;
+      summarized: boolean;
+      summaryError?: string;
+    }
   | { type: "done"; sessionId: string; text: string; turns: number; stopReason: StopReason }
   | { type: "error"; message: string }
   | SubagentUiEvent;
@@ -125,7 +136,7 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
       createDelegateTool(),
     ];
   const toolMap = new Map(tools.map((t) => [t.name, t]));
-  const resolved = resolveModel(config, opts.model);
+  const chain = buildFallbackChain(config, opts.model);
 
   const session = store.getSession(sessionId);
   if (!session) {
@@ -163,10 +174,58 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
       maxTurns,
     });
 
-  const messages: ChatMessage[] = [
+  let messages: ChatMessage[] = [
     { role: "system", content: systemPrompt },
     ...store.getHistory(sessionId),
   ];
+
+  /** Eski turları özetlemek için kısa, toolsuz bir model çağrısı; zincirdeki modelleri sırayla dener. */
+  const summarizeOld = async (old: ChatMessage[]): Promise<string> => {
+    const lines: string[] = [];
+    for (const m of old) {
+      const body = contentToText(m.content).trim();
+      const calls = m.tool_calls
+        ?.map((c) => `${c.function.name}(${(c.function.arguments ?? "").slice(0, 200)})`)
+        .join(", ");
+      if (m.role === "tool") {
+        lines.push(`Tool result (${m.name ?? "tool"}): ${body.slice(0, 600)}`);
+      } else if (calls) {
+        lines.push(`${m.role}: ${body} [tool_calls: ${calls}]`.trim());
+      } else if (body) {
+        lines.push(`${m.role}: ${body.slice(0, 800)}`);
+      }
+    }
+    const transcript = lines.join("\n").slice(-12000);
+    let lastFailure: unknown;
+    for (const candidate of chain) {
+      try {
+        let out = "";
+        for await (const ev of provider({
+          baseUrl: candidate.baseUrl,
+          apiKey: candidate.apiKey,
+          model: candidate.model,
+          messages: [
+            {
+              role: "system",
+              content:
+                "You compress earlier conversation turns for an AI agent. Preserve durable facts, user preferences, decisions, file paths, important tool results and open tasks. Reply with only the summary text.",
+            },
+            { role: "user", content: transcript },
+          ],
+          tools: [],
+          signal: opts.signal,
+        })) {
+          if (ev.type === "text_delta") out += ev.text;
+        }
+        if (out.trim()) return out.trim();
+        throw new Error("Özet boş döndü");
+      } catch (err) {
+        lastFailure = err;
+        if (opts.signal?.aborted) throw err;
+      }
+    }
+    throw lastFailure instanceof Error ? lastFailure : new Error(String(lastFailure ?? "Özet üretilemedi"));
+  };
 
   const toolSchemas: ToolSpec[] = tools.map((t) => ({
     name: t.name,
@@ -191,57 +250,102 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
     turns += 1;
     yield { type: "turn_start", turn: turns };
 
+    // Bağlam sınırına yaklaşıldıysa eski turları özetleyip yer aç (sistem promptu/hafıza sabit kalır)
+    try {
+      const compaction = await compactMessages({
+        messages,
+        summarize: summarizeOld,
+        options: {
+          contextLimit: config.contextLimit,
+          threshold: config.compactionThreshold,
+        },
+      });
+      if (compaction.compacted) {
+        messages = compaction.messages;
+        yield {
+          type: "context_compacted",
+          removed: compaction.removedCount,
+          kept: compaction.keptCount,
+          tokensBefore: compaction.tokensBefore,
+          tokensAfter: compaction.tokensAfter,
+          summarized: compaction.summarized,
+          summaryError: compaction.summaryError,
+        };
+      }
+    } catch (err) {
+      logError(config.home, "context", `sıkıştırma başarısız: ${errorMessage(err)}`);
+    }
+
     let text = "";
     let reasoning = "";
     let finishReason = "stop";
-    const partialCalls: Array<ToolCall | undefined> = [];
+    let partialCalls: Array<ToolCall | undefined> = [];
 
-    try {
-      const req: CompletionRequest = {
-        baseUrl: resolved.baseUrl,
-        apiKey: resolved.apiKey,
-        model: resolved.model,
-        messages,
-        tools: toolSchemas,
-        signal: opts.signal,
-      };
-      for await (const ev of provider(req)) {
-        if (ev.type === "text_delta") {
-          text += ev.text;
-          yield { type: "text_delta", text: ev.text };
-        } else if (ev.type === "reasoning_delta") {
-          reasoning += ev.text;
-          yield { type: "reasoning_delta", text: ev.text };
-        } else if (ev.type === "tool_call") {
-          const idx = ev.index ?? 0;
-          let call = partialCalls[idx];
-          if (!call) {
-            call = {
-              id: ev.id || `call_${turns}_${idx}`,
-              type: "function",
-              function: { name: "", arguments: "" },
-            };
-            partialCalls[idx] = call;
+    attempts: for (let ci = 0; ci < chain.length; ci++) {
+      const candidate = chain[ci];
+      text = "";
+      reasoning = "";
+      finishReason = "stop";
+      partialCalls = [];
+      try {
+        const req: CompletionRequest = {
+          baseUrl: candidate.baseUrl,
+          apiKey: candidate.apiKey,
+          model: candidate.model,
+          messages,
+          tools: toolSchemas,
+          signal: opts.signal,
+        };
+        for await (const ev of provider(req)) {
+          if (ev.type === "text_delta") {
+            text += ev.text;
+            yield { type: "text_delta", text: ev.text };
+          } else if (ev.type === "reasoning_delta") {
+            reasoning += ev.text;
+            yield { type: "reasoning_delta", text: ev.text };
+          } else if (ev.type === "tool_call") {
+            const idx = ev.index ?? 0;
+            let call = partialCalls[idx];
+            if (!call) {
+              call = {
+                id: ev.id || `call_${turns}_${idx}`,
+                type: "function",
+                function: { name: "", arguments: "" },
+              };
+              partialCalls[idx] = call;
+            }
+            if (ev.id) call.id = ev.id;
+            if (ev.name) call.function.name = ev.name;
+            if (ev.argumentsDelta) call.function.arguments += ev.argumentsDelta;
+          } else if (ev.type === "finish") {
+            finishReason = ev.finishReason;
           }
-          if (ev.id) call.id = ev.id;
-          if (ev.name) call.function.name = ev.name;
-          if (ev.argumentsDelta) call.function.arguments += ev.argumentsDelta;
-        } else if (ev.type === "finish") {
-          finishReason = ev.finishReason;
         }
+      } catch (err) {
+        if (opts.signal?.aborted) {
+          stopReason = "aborted";
+          break attempts;
+        }
+        const message =
+          err instanceof ProviderError || err instanceof Error
+            ? err.message
+            : String(err);
+        if (ci < chain.length - 1) {
+          yield {
+            type: "model_fallback",
+            from: candidate.id,
+            to: chain[ci + 1].id,
+            reason: message,
+            turn: turns,
+          };
+          continue attempts;
+        }
+        yield { type: "error", message };
+        return;
       }
-    } catch (err) {
-      if (opts.signal?.aborted) {
-        stopReason = "aborted";
-        break;
-      }
-      const message =
-        err instanceof ProviderError || err instanceof Error
-          ? err.message
-          : String(err);
-      yield { type: "error", message };
-      return;
+      break;
     }
+    if (stopReason === "aborted") break;
 
     const toolCalls = partialCalls.filter((c): c is ToolCall => Boolean(c && c.function.name));
     lastText = text;

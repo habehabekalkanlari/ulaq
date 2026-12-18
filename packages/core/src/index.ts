@@ -9,6 +9,7 @@ export * from "./log";
 export * from "./roles";
 export * from "./subagent";
 export * from "./cron";
+export * from "./context";
 export * from "./prompt";
 export * from "./sessions";
 export * from "./agent";

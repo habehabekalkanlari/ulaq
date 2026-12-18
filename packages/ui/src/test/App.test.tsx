@@ -370,6 +370,24 @@ describe("App", () => {
     );
   });
 
+  test("model_fallback olayı hangi modele geçildiğini gösterir ve done sonrası kalır", async () => {
+    state.scripts.push([
+      { type: "session", sessionId: "s-fb" },
+      { type: "turn_start", turn: 1 },
+      { type: "model_fallback", from: "ana", to: "yedek", reason: "ana 429", turn: 1 },
+      { type: "text_delta", text: "Yedekten cevap." },
+      { type: "turn_end", turn: 1, finishReason: "stop" },
+      { type: "done", sessionId: "s-fb", text: "Yedekten cevap.", turns: 1, stopReason: "complete" },
+    ]);
+    render(<App />);
+    await screen.findByText("Merhaba. Bugün ne kuralım?");
+    await sendMessage("selam");
+
+    await screen.findByText("Yedekten cevap.");
+    const status = screen.getByRole("status");
+    expect(status.textContent).toContain("Yedek modele geçildi: ana → yedek");
+  });
+
   test("subagent olayları UI kartını günceller (çalışıyor → bitti + özet)", async () => {
     state.scripts.push([
       { type: "session", sessionId: "s-sub" },

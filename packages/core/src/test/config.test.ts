@@ -153,4 +153,50 @@ models:
     writeFileSync(join(home, "config.yaml"), "base_url: http://x/v1\nmodel: m\nlearning: true\n");
     expect(loadConfig({ cwd: work }).learning).toBe(true);
   });
+
+  test("context_limit, compaction_threshold ve fallback varsayılanları", () => {
+    const config = loadConfig({ cwd: work });
+    expect(config.contextLimit).toBe(8192);
+    expect(config.compactionThreshold).toBe(0.75);
+    expect(config.fallback).toEqual([]);
+  });
+
+  test("context_limit, compaction_threshold ve fallback config'den okunur", () => {
+    writeFileSync(
+      join(home, "config.yaml"),
+      [
+        "base_url: http://x/v1",
+        "model: ana",
+        "context_limit: 2048",
+        "compaction_threshold: 0.6",
+        "fallback:",
+        "  - ollama",
+        "  - yedek",
+        "",
+      ].join("\n"),
+    );
+    const config = loadConfig({ cwd: work });
+    expect(config.contextLimit).toBe(2048);
+    expect(config.compactionThreshold).toBe(0.6);
+    expect(config.fallback).toEqual(["ollama", "yedek"]);
+  });
+
+  test("geçersiz context_limit / compaction_threshold / fallback varsayılana düşer", () => {
+    writeFileSync(
+      join(home, "config.yaml"),
+      "base_url: http://x/v1\nmodel: m\ncontext_limit: -5\ncompaction_threshold: 2\nfallback: oops\n",
+    );
+    const config = loadConfig({ cwd: work });
+    expect(config.contextLimit).toBe(8192);
+    expect(config.compactionThreshold).toBe(0.75);
+    expect(config.fallback).toEqual([]);
+
+    writeFileSync(
+      join(home, "config.yaml"),
+      "base_url: http://x/v1\nmodel: m\ncontext_limit: abc\ncompaction_threshold: 0\n",
+    );
+    const config2 = loadConfig({ cwd: work });
+    expect(config2.contextLimit).toBe(8192);
+    expect(config2.compactionThreshold).toBe(0.75);
+  });
 });

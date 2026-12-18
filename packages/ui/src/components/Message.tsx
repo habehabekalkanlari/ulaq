@@ -210,6 +210,11 @@ export function AssistantBlock({
         </span>
       )}
       <div className="assistant-body">
+        {item.fallbackNote && (
+          <div className="fallback-note" role="status">
+            {item.fallbackNote}
+          </div>
+        )}
         {item.reasoning && <ReasoningBlock text={item.reasoning} />}
         {(item.text || item.streaming) && (
           <div className="msg-text">
