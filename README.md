@@ -9,20 +9,23 @@ Vercel chatbot şablonunun tasarım dilinden esinlenir (solda sohbet geçmişi, 
 karşılama + öneri kartları, altta multimodal giriş, model seçici, reasoning/tool
 bileşenleri, artifact paneli); kodu sıfırdan yazılmıştır.
 
-> Bu depo **Faz 1** kapsamını içerir. Faz 2 (ör. çoklu agent, eklenti sistemi,
-> gelişmiş artifact düzenleme) dahil değildir.
+> Bu depo **Faz 1 + Faz 2** kapsamını içerir. Faz 2 ile gelenler: arka plan öğrenme
+> döngüsü ve skill curator'ı, subagent'lar (`delegate_task` + roller), zamanlanmış
+> görevler (`cron` + `ulaq cron`), bağlam sıkıştırma + model fallback zinciri,
+> stdio MCP istemcisi ve Telegram gateway'i (`ulaq gateway`).
 
 ## Gereksinimler
 
 - [Bun](https://bun.sh) ≥ 1.4 (SQLite/FTS5 `bun:sqlite` üzerinden gelir)
 - OpenAI uyumlu bir model uç noktası: yerel llama-server, Ollama, LM Studio veya BYOK
+- Opsiyonel: MCP sunucusu komutu (stdio), Telegram bot token'ı
 
 ## Kurulum
 
 ```bash
 cd ~/Desktop/ulaq
 bun install
-cp .env.example .env          # ULAQ_API_KEY'i buraya yazın (yerel sunucuda boş kalabilir)
+cp .env.example .env          # ULAQ_API_KEY (ve gerekirse ULAQ_TELEGRAM_TOKEN) buraya
 bun run build                 # React arayüzünü packages/ui/dist'e derler
 cd packages/cli && bun link   # `ulaq` komutunu PATH'e ekler (opsiyonel; alternatif: bun run ulaq)
 ```
@@ -33,6 +36,7 @@ cd packages/cli && bun link   # `ulaq` komutunu PATH'e ekler (opsiyonel; alterna
 base_url: http://localhost:8080/v1
 model: local
 api_key: ${ULAQ_API_KEY}     # .env dosyasından genişletilir
+learning: true               # tur sonrası arka plan öğrenme incelemesi (false kapatır)
 
 # Opsiyonel: birden fazla model (UI/CLI model seçicide görünür)
 # models:
@@ -50,6 +54,18 @@ api_key: ${ULAQ_API_KEY}     # .env dosyasından genişletilir
 #     api_key: ${OPENAI_API_KEY}
 #     model: gpt-4o-mini
 # port: 4317
+# context_limit: 8192            # yaklaşık token sınırı; sıkıştırma eşiği altında tetiklenir
+# compaction_threshold: 0.75
+# fallback:                      # ana model hata/limit verirse sırayla denenecek model id'leri
+#   - ollama
+#   - gpt-4o-mini
+# mcp_servers:                   # başlangıçta bağlanılır; bağlanamayan loglanır, atlanır
+#   - name: dosyalar
+#     command: npx
+#     args: ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"]
+# telegram:
+#   token: ${ULAQ_TELEGRAM_TOKEN}
+#   allowed_users: [123456789]
 # search_url: http://localhost:8888   # opsiyonel SearXNG (yoksa DuckDuckGo HTML)
 ```
 
@@ -77,6 +93,13 @@ ulaq search bun sqlite      # oturumlarda FTS5 araması
 ulaq config                 # çözümlenmiş yapılandırma (anahtar maskeli)
 ulaq chat -m ollama -s <id> # model/oturum seçimi
 ulaq chat --yes             # terminal onayını otomatikleştir (dikkat)
+
+ulaq cron list                           # zamanlanmış görevleri listele
+ulaq cron add "her gun 09:00" "Günlük özet çıkar" --name sabah
+ulaq cron add 30dk --script "echo durum" --name ping
+ulaq cron remove <id>
+
+ulaq gateway                # Telegram gateway'ini başlat (config: telegram.token + allowed_users)
 ```
 
 Arayüz: `bun run build` sonrası `ulaq serve` çalışırken `http://127.0.0.1:4317`
@@ -90,28 +113,124 @@ bun run dev     # vite, 5173 ( /api → 4317 proxy )
 Sohbet içi komutlar: `/help`, `/new`, `/sessions`, `/session <id>`, `/search <sorgu>`,
 `/model [id]`, `/auto`, `/exit`.
 
+## Faz 2 özellikleri
+
+### 1. Öğrenme döngüsü + curator (`learning.ts`, `curator.ts`)
+
+- Her tur bittikten sonra, yanıtı geciktirmeden arka planda kısa ve toolsuz bir review
+  çağrısı yapılır: "bu turda hatırlanacak gerçek var mı, yeni skill yazılmalı mı, var olan
+  skill düzeltilmeli mi?". Modelden JSON action listesi istenir (`user_add`,
+  `user_rewrite`, `skill_create`, `skill_update`); sonuçlar `~/.ulaq/MEMORY.md`,
+  `~/.ulaq/USER.md` veya `skills/` altındaki `SKILL.md` dosyalarına uygulanır.
+- Review hataları sessizce `~/.ulaq/logs/ulaq.log` dosyasına yazılır; ana cevabı etkilemez.
+- `learning: false` (veya `"false"`, `0`) ile tamamen kapatılabilir.
+- Curator: 30 gündür kullanılmayan skill'leri `skills/.archive/` altına taşır;
+  `skill_view` çağrıları `~/.ulaq/skill-usage.json` sayacına yazılır. Yeni düzenlenen
+  dosyalar (mtime güncel) arşivlenmez.
+
+### 2. Subagent (`subagent.ts`, `roles.ts`, `skills/roles/`)
+
+- `delegate_task` tool'u ana agent'ın alt agent doğurmasını sağlar. Alt agent'ın kendi
+  izole context'i ve **15 turluk** bütçesi vardır; sonucu özet olarak ana agent'a döner.
+  Ana oturumun mesaj geçmişi alt agent'ın context'ine karışmaz.
+- `tasks: [{role, task, label?}]` ile en fazla **4** görev paralel çalışır (tek
+  `role`+`task` da kabul edilir; 4'ten fazlası reddedilir).
+- Hazır roller `skills/roles/` altında Markdown dosyalarıdır: frontmatter
+  `name`, `description`, `tools` (virgülle izinli tool adları) + gövde sistem promptu.
+  - `kodcu`: dosya okuma/yazma + terminal
+  - `testci`: test yazma/çalıştırma (dosya + terminal)
+  - `hata-avcisi`: dosya okuma + web arama (yazamaz)
+  - `arastirmaci`: web arama + dosya okuma
+  - `elestirmen`: yalnızca okur (dosya yazamaz, terminal çalıştıramaz)
+- Roller `~/.ulaq/skills/roles/` veya proje `skills/roles/` altına konan dosyalarla
+  ezilebilir/genişletilebilir (aynı ad → kullanıcı tanımı kazanır).
+- UI'da alt agent kartı gösterilir: rol, görev, durum (çalışıyor / bitti / hata), son adım
+  ve açılır özet. CLI olayları `[alt-agent:rol]` satırlarıyla yazar.
+- Alt agent'lar terminal onayını ana oturumdan miras alır: oturum izni yoksa terminal
+  isteği reddedilir.
+
+### 3. Cron (`cron.ts`)
+
+- Zamanlanmış görevler `~/.ulaq/cron.json` dosyasında tutulur; `cron` tool'u
+  (`list`/`add`/`remove`) ve CLI (`ulaq cron ...`) aynı depoyu kullanır.
+- Zamanlama biçimleri: `"30dk"`, `"45 dk"`, `"2s"`, `"1sa"`, `"1g"`,
+  `"her gun 09:00"`, `"her gün 09:30"` veya 5 alanlı cron ifadesi (`"*/15 * * * *"`,
+  `"0 9 * * 1-5"`).
+- **Prompt modu**: görev, normal agent döngüsünden geçer (25 tur, aynı tool'lar, onay
+  gerektiren tool'lar otomatik reddedilir); sonuç `Cron: <ad>` başlıklı oturum olarak
+  kaydedilir.
+- **Script modu**: tokensızdır; komut `bash -lc` ile çalıştırılır (60 sn zaman aşımı),
+  çıktı (`exit_code`, stdout, stderr) oturum olarak kaydedilir.
+- Sunucu (`ulaq serve` / CLI gömülü sunucu) açılışta zamanlayıcıyı başlatır (30 sn'de bir
+  kontrol). `next_run`, `last_run`, `last_status`, `last_error`, `session_id` alanları
+  güncellenir.
+
+### 4. Bağlam sıkıştırma + model fallback (`context.ts`, `config.ts`, `agent.ts`)
+
+- Tahmini token (~4 karakter = 1 token + mesaj yükü) `context_limit * compaction_threshold`
+  eşiğini geçince eski turlar kısa ve toolsuz bir özet çağrısıyla özetlenir. Sistem
+  promptu ve hafıza (MEMORY/USER) sabit kalır; en yeni 6 mesaj korunur; kesim noktası
+  assistant tool_calls + tool sonucu ikilisini ortadan bölmez.
+- Özet çağrısı başarısız olursa eski turlar özetsiz çıkarılır, sohbet devam eder; olay
+  akışına `context_compacted` olayı düşer.
+- `fallback` listesi: ana model (ör. 429/500/ağ hatası) hata verirse sıradaki model
+  denenir; aynı uç nokta/tekrar eden kayıtlar zincirden elenir. Başarısız denemeden kalan
+  metin/tool çağrıları atılır.
+- `model_fallback` olayı yayılır; UI'da "Yedek modele geçildi: ana → yedek" notu, CLI'da
+  `[model] ana → yedek` satırı gösterilir.
+
+### 5. MCP istemcisi (`mcp.ts`)
+
+- `mcp_servers` listesi (veya ad→tanım eşlemesi) her sunucu için `command`, `args`,
+  opsiyonel `env`, `cwd` alır. Başlangıçta stdio üzerinden newline-delimited JSON-RPC 2.0
+  ile bağlanılır: `initialize` → `notifications/initialized` → `tools/list`.
+- Tool'lar agent'a `mcp__<sunucu>__<tool>` adıyla eklenir; `tools/call` sonuçlarındaki
+  `content` metinleri (görsel/kaynak yer tutucularıyla) ve `isError` aktarılır.
+- Bağlanamayan, zaman aşımına uğrayan veya çöken sunucu agent'ı düşürmez: `[mcp]`
+  bileşeniyle loglanır, `/api/config` yanıtındaki `mcp` durumlarında `ok: false` olarak
+  görünür ve atlanır. MCP tool'ları chat ve cron prompt görevlerinde kullanılabilir.
+
+### 6. Telegram gateway (`telegram.ts`)
+
+- `config.yaml` içinde `telegram.token` (`${ULAQ_TELEGRAM_TOKEN}`) ve
+  `telegram.allowed_users` (kullanıcı id listesi) gerekir. `ulaq gateway` ile başlar.
+- Uzun polling (`getUpdates`) ile çalışır. **İzinsiz kullanıcıların mesajları ve callback
+  sorguları tamamen yok sayılır** (cevap gönderilmez).
+- Gelen metin mesajı aynı core agent döngüsüne verilir (MCP tool'ları dahil); cevap
+  Telegram'a döner. Sohbet başına oturum `~/.ulaq/telegram-sessions.json` eşlemesiyle
+  korunur; uzun cevaplar 4000 karakterlik parçalara bölünür.
+- Onay gerektiren tool çağrıları Telegram'da inline butonlarla sorulur:
+  `✅ Onayla` / `❌ Reddet` (`approve:<onay-id>` / `deny:<onay-id>` callback verisi).
+  Butona basılınca onay mesajı düzenlenir ("✅ Onaylandı: ..." / "❌ Reddedildi: ...")
+  ve agent akışı devam eder.
+
 ## Mimari
 
 ```
-packages/core   Agent döngüsü, provider, tool'lar, skill'ler, hafıza, SQLite+FTS5, HTTP/SSE sunucusu
+packages/core   Agent döngüsü, provider, tool'lar, skill'ler, hafıza, SQLite+FTS5,
+                öğrenme/curator, subagent+roller, cron, bağlam sıkıştırma, MCP, Telegram,
+                HTTP/SSE sunucusu
 packages/ui     React + Vite arayüzü (core'a localhost HTTP/SSE ile bağlanır)
-packages/cli    `ulaq` komutu (aynı core'a bağlanır; gerekirse süreci içinde başlatır)
+packages/cli    `ulaq` komutu (chat/serve/sessions/search/config/cron/gateway)
 ```
 
-- **Agent döngüsü** (`core/src/agent.ts`): sistem promptu kur → modele sor (streaming) →
-  tool çağrılarını çalıştır (onay gerekiyorsa kullanıcıya sor, `remember` ile oturum
-  izni ver) → sonuçları modele geri ver → bitene kadar tekrarla. Tur bütçesi **25**.
+- **Agent döngüsü** (`core/src/agent.ts`): sistem promptu kur → bağlam sıkıştır (gerekirse)
+  → modele sor (streaming, fallback zinciriyle) → tool çağrılarını çalıştır (onay
+  gerekiyorsa kullanıcıya sor, `remember` ile oturum izni ver) → sonuçları modele geri
+  ver → bitene kadar tekrarla. Tur bütçesi **25**; subagent'lar için **15**.
 - **Provider** (`core/src/provider.ts`): tek arayüz, OpenAI uyumlu
   `POST {base_url}/chat/completions`, `stream: true`. SSE'den metin, `reasoning_content`
   (llama-server/DeepSeek/vb.) ve parçalı `tool_calls` toplanır. `stream` isteğine JSON
   dönen sunucular için non-stream geri dönüş vardır.
-- **Tool'lar** (`core/src/tools/`): `terminal` (her çağrıda onay ister), `read_file`,
-  `write_file`, `list_files`, `web_search`. Onaylar UI/CLI'da kart olarak çıkar;
-  `POST /api/approvals/:id` ile yanıtlanır. "Bu oturumda hep onayla" yalnız o oturumun
-  tool adını serbest bırakır.
-- **Skill'ler** (`core/src/skills.ts`): `~/.ulaq/skills/` ve çalışma klasöründeki
-  `skills/` altındaki `.md` dosyaları. Frontmatter: `name`, `description`. Sistem
-  promptunda yalnızca ad + açıklama gider; tam metin `skill_view(name)` tool'u ile açılır.
+- **Tool'lar** (`core/src/tools/`, `subagent.ts`, `cron.ts`, `mcp.ts`): `terminal` (her
+  çağrıda onay ister), `read_file`, `write_file`, `list_files`, `web_search`, `memory`,
+  `skill_view`, `delegate_task`, `cron` ve MCP tool'ları (`mcp__...`). Onaylar UI/CLI'da
+  kart, Telegram'da inline buton olarak çıkar; "Bu oturumda hep onayla" yalnız o
+  oturumun tool adını serbest bırakır.
+- **Skill'ler** (`core/src/skills.ts`, `roles.ts`): `~/.ulaq/skills/` ve çalışma
+  klasöründeki `skills/` altındaki `.md` dosyaları. Frontmatter: `name`, `description`.
+  Sistem promptunda yalnızca ad + açıklama gider; tam metin `skill_view(name)` ile açılır.
+  Alt agent rolleri `skills/roles/` altındadır.
 - **Hafıza** (`core/src/memory.ts`): `~/.ulaq/MEMORY.md` (2200 karakter) ve
   `~/.ulaq/USER.md` (1375 karakter). Her çalıştırmada sistem promptuna gömülür.
   `memory` tool'u `read/add/replace/remove/rewrite` destekler; sınır aşılırsa yazma
@@ -120,17 +239,20 @@ packages/cli    `ulaq` komutu (aynı core'a bağlanır; gerekirse süreci içind
   Mesajlar (reasoning, tool çağrıları, multimodal içerik dahil) saklanır; arama önek
   eşleşmeli FTS5 (`kedi` → `kediler`).
 - **Sunucu API'si** (`core/src/server.ts`, `127.0.0.1:4317`):
-  - `GET /api/health`, `GET /api/config`, `GET /api/models`, `GET /api/memory`
+  - `GET /api/health`, `GET /api/config` (fallback, bağlam ayarları, `mcp` durumları),
+    `GET /api/models`, `GET /api/memory`
   - `GET/POST /api/sessions`, `GET/PATCH/DELETE /api/sessions/:id`
   - `GET /api/search?q=`
   - `POST /api/chat` → SSE olayları (`session`, `turn_start`, `text_delta`,
     `reasoning_delta`, `tool_call_start`, `approval_request`, `approval_resolved`,
-    `tool_result`, `turn_end`, `done`, `error`)
+    `tool_result`, `turn_end`, `subagent_start`, `subagent_progress`, `subagent_done`,
+    `model_fallback`, `context_compacted`, `done`, `error`)
   - `POST /api/approvals/:id` (`{ approved, remember? }`)
 - **Arayüz** (`packages/ui`): sidebar (yeni sohbet, FTS arama, oturum geçmişi),
   karşılama + 4 öneri kartı, streaming cevap, açılır reasoning, tool kartları
-  (durum, çıktı, onay butonları), model seçici, görsel ekleme (data URL ile multimodal),
-  `write_file` için artifact paneli. Tasarım tokenları `DESIGN.md` içinde.
+  (durum, çıktı, onay butonları), subagent kartları (rol/görev/durum/özet), model
+  fallback notu, model seçici, görsel ekleme (data URL ile multimodal), `write_file`
+  için artifact paneli. Tasarım tokenları `DESIGN.md` içinde.
 
 ## Test
 
@@ -140,17 +262,27 @@ bun run typecheck   # tsc --noEmit (tüm paketler)
 bun run build       # UI üretim derlemesi
 ```
 
-Testler gerçek `bun:sqlite` veritabanı, gerçek HTTP/SSE sunucusu ve SSE taklidi yapan
-yerel bir mock sağlayıcı kullanır; dış ağ veya API anahtarı gerekmez (`web_search`
-fetch'i testte mock'lanır).
+Faz 2 sonu itibarıyla: **263 test** (core 185, cli 32, ui 46) — `bun run typecheck` temiz.
+
+Testler gerçek `bun:sqlite` veritabanı, gerçek HTTP/SSE sunucusu, SSE taklidi yapan
+yerel bir mock sağlayıcı, stdio konuşan yerel bir mock MCP sunucusu, sahte Telegram API
+ve yerel HTTP Bot API taklidi kullanır; dış ağ veya API anahtarı gerekmez.
+
+Faz 2 commit'leri: `b1128ab` (öğrenme), `2def92d` (subagent), `d31c796` (cron),
+`7a4fd7b` (context+fallback), `87044cf` (MCP), `baeee13` (Telegram gateway).
 
 ## Dosya düzeni
 
 ```
 ~/.ulaq/
-├── config.yaml      # base_url, api_key, model, models[], port, search_url
-├── MEMORY.md        # agent'ın kalıcı notları (2200 karakter)
-├── USER.md          # kullanıcı profili (1375 karakter)
-├── ulaq.db          # SQLite oturumlar + FTS5 indeksi
-└── skills/*.md      # global skill'ler
+├── config.yaml             # base_url, api_key, model, models[], port, fallback, mcp_servers, telegram...
+├── MEMORY.md               # agent'ın kalıcı notları (2200 karakter)
+├── USER.md                 # kullanıcı profili (1375 karakter)
+├── ulaq.db                 # SQLite oturumlar + FTS5 indeksi
+├── cron.json               # zamanlanmış görevler
+├── skill-usage.json        # skill kullanım sayaçları (curator için)
+├── telegram-sessions.json  # Telegram sohbeti → Ulaq oturumu eşlemesi
+├── logs/ulaq.log           # arka plan öğrenme, curator, MCP, Telegram hata kayıtları
+├── skills/*.md             # global skill'ler
+└── skills/roles/*.md       # kullanıcı tanımlı alt agent rolleri (varsayılanlar repo/skills/roles)
 ```
