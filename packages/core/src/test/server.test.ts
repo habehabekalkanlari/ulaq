@@ -170,6 +170,49 @@ describe("HTTP API", () => {
     expect(history.some((m: any) => m.content === "Komut çalıştı: sunucu-testi")).toBe(true);
   });
 
+  test("GET /api/activity: çalışan, onay bekleyen ve biten işleri canlı listeler", async () => {
+    mock.setTurns([
+      { toolCalls: [{ name: "terminal", arguments: { command: "echo aktivite-testi" } }] },
+      { text: "bitti" },
+    ]);
+
+    const res = await post("/api/chat", { message: "aktivite testi" });
+    let midTitle = "";
+    let midSession = "";
+    let midStatus = "";
+    let midDuration = -1;
+    const events = await readSse(res, async (ev) => {
+      if (ev.type === "approval_request") {
+        const listing = await (await fetch(url + "/api/activity")).json();
+        expect(listing.activities).toHaveLength(1);
+        const item = listing.activities[0];
+        expect(item.status).toBe("waiting_approval");
+        expect(item.title).toBe("aktivite testi");
+        midTitle = item.title;
+        midSession = item.sessionId;
+        midStatus = item.status;
+        midDuration = item.durationMs;
+        await post(`/api/approvals/${ev.id}`, { approved: true });
+      }
+    });
+    expect(midTitle).toBe("aktivite testi");
+    expect(midStatus).toBe("waiting_approval");
+    expect(midDuration).toBeGreaterThanOrEqual(0);
+
+    const sessionId = events.find((e) => e.type === "session")?.sessionId;
+    expect(midSession).toBe(sessionId);
+
+    const after = await (await fetch(url + "/api/activity")).json();
+    expect(after.activities).toHaveLength(1);
+    expect(after.activities[0]).toMatchObject({
+      sessionId,
+      title: "aktivite testi",
+      status: "done",
+    });
+    expect(after.activities[0].finishedAt).toBeGreaterThanOrEqual(after.activities[0].startedAt);
+    expect(after.activities[0].durationMs).toBeGreaterThanOrEqual(0);
+  });
+
   test("onay reddedilirse komut çalışmaz; onaysız istek 404 döner", async () => {
     const marker = join(work, "olmamali.txt");
     mock.setTurns([
@@ -222,6 +265,182 @@ describe("HTTP API", () => {
     expect(approvalCount).toBe(1); // remember=true ilk onaydan sonra ikinci terminal çağrısını otomatik onaylar
     expect(events2.filter((e) => e.type === "tool_result").every((e) => !e.isError)).toBe(true);
     expect(events2.find((e) => e.type === "done").stopReason).toBe("complete");
+  });
+
+  test("onay beklerken aynı oturumda yeni mesaj yeni tur olarak çalışır ve eski onay kartı işini bitirir", async () => {
+    mock.setTurns([
+      { toolCalls: [{ id: "c_bekleyen", name: "terminal", arguments: { command: "echo birinci-cikti" } }] },
+      { text: "ikinci mesaj cevabı" },
+      { text: "birinci istek devam etti" },
+    ]);
+
+    const res1 = await post("/api/chat", { message: "birinci istek" });
+    let sessionId = "";
+    let resolveApproval!: (ev: any) => void;
+    const approvalSeen = new Promise<any>((resolve) => {
+      resolveApproval = resolve;
+    });
+    const events1Promise = readSse(res1, (ev) => {
+      if (ev.type === "session") sessionId = ev.sessionId;
+      if (ev.type === "approval_request") resolveApproval(ev);
+    });
+    const approval = await approvalSeen;
+    expect(sessionId).toBeTruthy();
+
+    // İlk istek onay beklerken aynı oturuma yeni mesaj gönder
+    const res2 = await post("/api/chat", { sessionId, message: "ikinci istek" });
+    const events2 = await readSse(res2);
+    expect(events2.some((e) => e.type === "approval_request")).toBe(false);
+    expect(events2.filter((e) => e.type === "text_delta").map((e) => e.text).join("")).toBe(
+      "ikinci mesaj cevabı",
+    );
+    expect(events2.find((e) => e.type === "done")).toMatchObject({
+      sessionId,
+      stopReason: "complete",
+    });
+    expect(mock.requests).toHaveLength(2);
+    expect(
+      mock.requests[1].messages.some(
+        (m: any) => m.role === "user" && m.content === "ikinci istek",
+      ),
+    ).toBe(true);
+
+    // İlk isteğin onayı hâlâ bekliyor ve kendi yanıtını tamamlıyor
+    const approved = await post(`/api/approvals/${approval.id}`, { approved: true });
+    expect(approved.status).toBe(200);
+    const events1 = await events1Promise;
+    const result1 = events1.find((e) => e.type === "tool_result");
+    expect(result1.isError).toBe(false);
+    expect(result1.output).toContain("birinci-cikti");
+    expect(events1.filter((e) => e.type === "text_delta").map((e) => e.text).join("")).toBe(
+      "birinci istek devam etti",
+    );
+    expect(events1.find((e) => e.type === "done").stopReason).toBe("complete");
+  });
+
+  test("aynı oturumda birden fazla bekleyen onay ayrı ayrı çözülür ve doğru işe yönlenir", async () => {
+    const markerA = join(work, "onay-a.txt");
+    const markerB = join(work, "onay-b.txt");
+    mock.setTurns([
+      { toolCalls: [{ id: "call_a", name: "terminal", arguments: { command: `touch ${markerA}` } }] },
+      { toolCalls: [{ id: "call_b", name: "terminal", arguments: { command: `touch ${markerB}` } }] },
+      { text: "devam bir" },
+      { text: "devam iki" },
+    ]);
+
+    const resA = await post("/api/chat", { message: "A işi" });
+    let sessionId = "";
+    let resolveA!: (ev: any) => void;
+    const approvalA = new Promise<any>((resolve) => {
+      resolveA = resolve;
+    });
+    const eventsAPromise = readSse(resA, (ev) => {
+      if (ev.type === "session") sessionId = ev.sessionId;
+      if (ev.type === "approval_request") resolveA(ev);
+    });
+    const aprA = await approvalA;
+
+    const resB = await post("/api/chat", { sessionId, message: "B işi" });
+    let resolveB!: (ev: any) => void;
+    const approvalB = new Promise<any>((resolve) => {
+      resolveB = resolve;
+    });
+    const eventsBPromise = readSse(resB, (ev) => {
+      if (ev.type === "approval_request") resolveB(ev);
+    });
+    const aprB = await approvalB;
+    expect(aprA.id).not.toBe(aprB.id);
+    expect(aprA.args.command).toContain("onay-a.txt");
+    expect(aprB.args.command).toContain("onay-b.txt");
+
+    // Önce ikinci işin onayını ver: yalnızca B komutu çalışmalı
+    const approveB = await post(`/api/approvals/${aprB.id}`, { approved: true });
+    expect(approveB.status).toBe(200);
+    const eventsB = await eventsBPromise;
+    expect(eventsB.find((e) => e.type === "approval_resolved")).toMatchObject({
+      id: aprB.id,
+      approved: true,
+    });
+    expect(eventsB.find((e) => e.type === "tool_result").isError).toBe(false);
+    expect(existsSync(markerB)).toBe(true);
+    expect(existsSync(markerA)).toBe(false);
+
+    // A hâlâ kendi onayını bekliyor; şimdi onu çöz
+    const approveA = await post(`/api/approvals/${aprA.id}`, { approved: true });
+    expect(approveA.status).toBe(200);
+    const eventsA = await eventsAPromise;
+    expect(eventsA.find((e) => e.type === "approval_resolved")).toMatchObject({
+      id: aprA.id,
+      approved: true,
+    });
+    expect(eventsA.find((e) => e.type === "tool_result").isError).toBe(false);
+    expect(existsSync(markerA)).toBe(true);
+    expect(eventsA.find((e) => e.type === "done").stopReason).toBe("complete");
+    expect(eventsB.find((e) => e.type === "done").stopReason).toBe("complete");
+  });
+
+  test("istek abort edilince bekleyen onay approved:false çözülür ve sentetik tool mesajı yazılır", async () => {
+    const marker = join(work, "abort-calismamali.txt");
+    mock.setTurns([
+      { toolCalls: [{ id: "call_abort", name: "terminal", arguments: { command: `touch ${marker}` } }] },
+    ]);
+    const controller = new AbortController();
+    const res = await fetch(url + "/api/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "text/event-stream" },
+      body: JSON.stringify({ message: "abort testi" }),
+      signal: controller.signal,
+    });
+    const reader = res.body!.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let sessionId = "";
+    let callId = "";
+    let approval: any = null;
+    while (!approval) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let idx: number;
+      while ((idx = buffer.indexOf("\n\n")) >= 0 && !approval) {
+        const block = buffer.slice(0, idx);
+        buffer = buffer.slice(idx + 2);
+        for (const line of block.split("\n")) {
+          if (!line.startsWith("data:")) continue;
+          const ev = JSON.parse(line.slice(5).trim());
+          if (ev.type === "session") sessionId = ev.sessionId;
+          if (ev.type === "tool_call_start") callId = ev.id;
+          if (ev.type === "approval_request") approval = ev;
+        }
+      }
+    }
+    expect(approval).toBeTruthy();
+    expect(sessionId).toBeTruthy();
+    expect(callId).toBe("call_abort");
+
+    controller.abort();
+    try {
+      await reader.cancel();
+    } catch {
+      /* akış zaten kapanmış olabilir */
+    }
+
+    // Abort, bekleyen onayı false ile çözmeli ve sentetik tool mesajını kalıcı yazmalı.
+    const deadline = Date.now() + 2_500;
+    let toolMsg: any = null;
+    while (Date.now() < deadline && !toolMsg) {
+      toolMsg = app.store
+        .getMessages(sessionId)
+        .find((m) => m.role === "tool" && m.tool_call_id === callId);
+      if (!toolMsg) await new Promise((r) => setTimeout(r, 15));
+    }
+    expect(toolMsg).toBeTruthy();
+    expect(String(toolMsg.content)).toContain("iptal edildi");
+    expect(existsSync(marker)).toBe(false);
+
+    // Onay haritasından temizlenmiş olmalı: geç gelen cevap 404 döner.
+    const late = await post(`/api/approvals/${approval.id}`, { approved: true });
+    expect(late.status).toBe(404);
   });
 
   test("model seçimi istekte kullanılır; bilinmeyen model error olayı üretir", async () => {

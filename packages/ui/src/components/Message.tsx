@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { artifactForTool, statusLabel, summarizeArgs } from "../history";
 import type {
   ApprovalDecision,
@@ -39,14 +39,42 @@ export interface ToolCardProps {
   onOpenArtifact(artifact: Artifact): void;
 }
 
+const TOOL_STATUS_ICON: Record<UiToolCall["status"], string> = {
+  pending: "…",
+  awaiting_approval: "!",
+  running: "…",
+  done: "✓",
+  error: "✗",
+  denied: "✗",
+};
+
+function formatArgs(args: Record<string, unknown>): string {
+  try {
+    return JSON.stringify(args, null, 2);
+  } catch {
+    return String(args);
+  }
+}
+
 export function ToolCard({ tool, onApproval, onOpenArtifact }: ToolCardProps) {
-  const [expanded, setExpanded] = useState(false);
+  const isError = tool.status === "error";
+  const [expanded, setExpanded] = useState(isError);
   const artifact = artifactForTool(tool);
   const argSummary = summarizeArgs(tool.args);
-  const canExpand = Boolean(tool.output) || Boolean(tool.description);
+  const hasArgs = Boolean(tool.args && Object.keys(tool.args).length > 0);
+  const canExpand =
+    Boolean(tool.output) || Boolean(tool.description) || Boolean(tool.summary) || hasArgs;
+
+  // Hata durumuna geçen çağrı otomatik açılır; kullanıcı yine de kapatabilir.
+  useEffect(() => {
+    if (tool.status === "error") setExpanded(true);
+  }, [tool.status]);
 
   return (
-    <div className={`tool-card tool-${tool.status}`} data-status={tool.status}>
+    <div
+      className={`tool-card tool-${tool.status}${isError ? " tool-is-error" : ""}`}
+      data-status={tool.status}
+    >
       <button
         type="button"
         className="tool-head"
@@ -56,12 +84,20 @@ export function ToolCard({ tool, onApproval, onOpenArtifact }: ToolCardProps) {
         <span className={`tool-dot ${tool.status}`} aria-hidden="true" />
         <span className="tool-name">{tool.name}</span>
         {argSummary && <span className="tool-args">{argSummary}</span>}
-        <span className="tool-status">{statusLabel(tool.status)}</span>
+        <span className={`tool-status-icon ${tool.status}`} aria-hidden="true">
+          {TOOL_STATUS_ICON[tool.status]}
+        </span>
+        <span className="tool-status sr-only">{statusLabel(tool.status)}</span>
       </button>
 
       {canExpand && expanded && (
         <div className="tool-detail">
           {tool.summary && <div className="tool-summary">{tool.summary}</div>}
+          {hasArgs && (
+            <pre className="tool-args-full" aria-label={`${tool.name} argümanları`}>
+              {formatArgs(tool.args)}
+            </pre>
+          )}
           {tool.output && (
             <pre className="tool-output" aria-label={`${tool.name} çıktısı`}>
               {tool.output}
@@ -115,9 +151,22 @@ export function ToolCard({ tool, onApproval, onOpenArtifact }: ToolCardProps) {
 }
 
 export function SubagentCard({ subagent }: { subagent: UiSubagent }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(subagent.status === "error");
   const statusText =
     subagent.status === "running" ? "çalışıyor" : subagent.status === "done" ? "bitti" : "hata";
+  const summaryFirstLine =
+    subagent.summary?.split("\n").find((line) => line.trim())?.trim() ??
+    subagent.error?.split("\n").find((line) => line.trim())?.trim() ??
+    "";
+  const done = subagent.status !== "running";
+  const hasDetails = Boolean(
+    subagent.summary || subagent.error || subagent.note || subagent.turns !== undefined,
+  );
+
+  useEffect(() => {
+    if (subagent.status === "error") setOpen(true);
+  }, [subagent.status]);
+
   return (
     <div
       className={`subagent-card subagent-${subagent.status}`}
@@ -135,7 +184,13 @@ export function SubagentCard({ subagent }: { subagent: UiSubagent }) {
       {subagent.status === "running" && subagent.note && (
         <div className="subagent-note">{subagent.note}</div>
       )}
-      {subagent.status !== "running" && subagent.summary && (
+      {done && summaryFirstLine && (
+        <div className="subagent-summary-line" title={summaryFirstLine}>
+          {subagent.status === "error" && !subagent.summary ? "hata: " : "özet: "}
+          {summaryFirstLine}
+        </div>
+      )}
+      {done && hasDetails && (
         <div className="subagent-result">
           <div className="subagent-result-head">
             {subagent.turns !== undefined && (
@@ -151,14 +206,28 @@ export function SubagentCard({ subagent }: { subagent: UiSubagent }) {
             </button>
           </div>
           {open && (
-            <pre className="subagent-summary" aria-label={`${subagent.role} özeti`}>
-              {subagent.summary}
-            </pre>
+            <div className="subagent-detail" aria-label={`${subagent.role} ayrıntıları`}>
+              <div className="subagent-detail-row">
+                <span className="subagent-detail-label">görev</span>
+                <span className="subagent-detail-value">{subagent.task}</span>
+              </div>
+              {subagent.note && (
+                <div className="subagent-detail-row">
+                  <span className="subagent-detail-label">son adım</span>
+                  <span className="subagent-detail-value">{subagent.note}</span>
+                </div>
+              )}
+              {subagent.error && (
+                <div className="subagent-note subagent-error">{subagent.error}</div>
+              )}
+              {subagent.summary && (
+                <pre className="subagent-summary" aria-label={`${subagent.role} özeti`}>
+                  {subagent.summary}
+                </pre>
+              )}
+            </div>
           )}
         </div>
-      )}
-      {subagent.status === "error" && subagent.error && !subagent.summary && (
-        <div className="subagent-note subagent-error">{subagent.error}</div>
       )}
     </div>
   );

@@ -10,7 +10,7 @@ interface TestState {
   chatBodies: any[];
   approvals: Array<{ id: string; body: any }>;
   scripts: any[][];
-  pendingApproval: ((decision: any) => void) | null;
+  pendingApprovals: Record<string, (decision: any) => void>;
   deleted: string[];
   renamed: Array<{ id: string; title: string }>;
   configUpdates: any[];
@@ -77,8 +77,8 @@ function installFetch() {
       const id = url.split("/").pop() ?? "";
       const body = JSON.parse(init.body);
       state.approvals.push({ id, body });
-      const resolve = state.pendingApproval;
-      state.pendingApproval = null;
+      const resolve = state.pendingApprovals[id];
+      delete state.pendingApprovals[id];
       resolve?.(body);
       return jsonResponse({ ok: true });
     }
@@ -86,23 +86,42 @@ function installFetch() {
       const body = JSON.parse(init.body);
       state.chatBodies.push(body);
       const script = state.scripts.shift() ?? [];
+      const signal = init?.signal as AbortSignal | undefined;
       const enc = new TextEncoder();
       const stream = new ReadableStream<Uint8Array>({
         async start(controller) {
+          let closed = false;
           const send = (ev: any) => {
+            if (closed) return;
             try {
               controller.enqueue(enc.encode(`data: ${JSON.stringify(ev)}\n\n`));
+            } catch {
+              closed = true;
+            }
+          };
+          const abort = () => {
+            if (closed) return;
+            closed = true;
+            try {
+              controller.error(new DOMException("Aborted", "AbortError"));
             } catch {
               /* kapanmış */
             }
           };
+          if (signal?.aborted) {
+            abort();
+            return;
+          }
+          signal?.addEventListener("abort", abort, { once: true });
           try {
             for (const step of script) {
+              if (closed) return;
               send(step);
               if (step.type === "approval_request") {
                 const decision = await new Promise<any>((resolve) => {
-                  state.pendingApproval = resolve;
+                  state.pendingApprovals[step.id] = resolve;
                 });
+                if (closed) return;
                 send({
                   type: "approval_resolved",
                   id: step.id,
@@ -112,9 +131,15 @@ function installFetch() {
                 });
               }
             }
-            controller.close();
+            if (!closed) {
+              closed = true;
+              controller.close();
+            }
           } catch (err) {
-            controller.error(err);
+            if (!closed) {
+              closed = true;
+              controller.error(err);
+            }
           }
         },
       });
@@ -166,7 +191,7 @@ beforeEach(() => {
     chatBodies: [],
     approvals: [],
     scripts: [],
-    pendingApproval: null,
+    pendingApprovals: {},
     deleted: [],
     renamed: [],
     configUpdates: [],
@@ -360,6 +385,204 @@ describe("App", () => {
     expect(state.approvals[0]).toEqual({ id: "apr2", body: { approved: false } });
     await screen.findByText("reddedildi");
     expect(screen.queryByRole("button", { name: "Onayla" })).toBeNull();
+  });
+
+  test("onay beklerken yeni mesaj gönderilebilir; eski onay kartı görünür kalır ve doğru işe cevap verir", async () => {
+    state.scripts.push(
+      [
+        { type: "session", sessionId: "s-akis" },
+        { type: "turn_start", turn: 1 },
+        {
+          type: "tool_call_start",
+          id: "c1",
+          name: "terminal",
+          args: { command: "echo bir" },
+          requiresApproval: true,
+        },
+        {
+          type: "approval_request",
+          id: "apr-akis",
+          callId: "c1",
+          tool: "terminal",
+          args: { command: "echo bir" },
+          description: "Run command: echo bir",
+        },
+        {
+          type: "approval_resolved",
+          id: "apr-akis",
+          callId: "c1",
+          approved: true,
+        },
+        {
+          type: "tool_result",
+          id: "c1",
+          name: "terminal",
+          output: "exit_code: 0\nstdout:\nbir",
+          isError: false,
+          summary: "$ echo bir → çıkış 0",
+        },
+        { type: "turn_end", turn: 1, finishReason: "tool_calls" },
+        { type: "turn_start", turn: 2 },
+        { type: "text_delta", text: "Birinci tamam." },
+        { type: "turn_end", turn: 2, finishReason: "stop" },
+        {
+          type: "done",
+          sessionId: "s-akis",
+          text: "Birinci tamam.",
+          turns: 2,
+          stopReason: "complete",
+        },
+      ],
+      [
+        { type: "session", sessionId: "s-akis" },
+        { type: "turn_start", turn: 1 },
+        { type: "text_delta", text: "İkinci cevap." },
+        { type: "turn_end", turn: 1, finishReason: "stop" },
+        {
+          type: "done",
+          sessionId: "s-akis",
+          text: "İkinci cevap.",
+          turns: 1,
+          stopReason: "complete",
+        },
+      ],
+    );
+    render(<App />);
+    await screen.findByText("Merhaba. Bugün ne kuralım?");
+    await sendMessage("birinci istek");
+
+    await screen.findByText("Run command: echo bir");
+    expect(screen.getByRole("button", { name: "Onayla" })).toBeTruthy();
+    // Onay beklerken composer gönderime açık (Durdur da mevcut)
+    expect(screen.getByRole("button", { name: "Gönder" })).toBeTruthy();
+
+    await sendMessage("ikinci istek");
+    await screen.findByText("İkinci cevap.");
+    await waitFor(() => expect(state.chatBodies).toHaveLength(2));
+    expect(state.chatBodies[1]).toMatchObject({
+      sessionId: "s-akis",
+      message: "ikinci istek",
+    });
+    // İkinci mesaj yeni tur olarak çalışırken eski onay kartı hâlâ görünür
+    expect(screen.getByText("Run command: echo bir")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Onayla" })).toBeTruthy();
+    expect(screen.getByText("birinci istek")).toBeTruthy();
+    expect(screen.getByText("ikinci istek")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Onayla" }));
+    await waitFor(() => expect(state.approvals).toHaveLength(1));
+    expect(state.approvals[0]).toEqual({ id: "apr-akis", body: { approved: true } });
+    await screen.findByText("Birinci tamam.");
+    expect(screen.queryByText("Run command: echo bir")).toBeNull();
+  });
+
+  test("aynı oturumda birden fazla bekleyen onay ayrı kartlarda görünür ve cevaplar doğru karta gider", async () => {
+    const makeScript = (command: string, approvalId: string, reply: string) => [
+      { type: "session", sessionId: "s-coklu" },
+      { type: "turn_start", turn: 1 },
+      {
+        type: "tool_call_start",
+        id: "c1", // aynı call id farklı akışlarda çakışabilir
+        name: "terminal",
+        args: { command },
+        requiresApproval: true,
+      },
+      {
+        type: "approval_request",
+        id: approvalId,
+        callId: "c1",
+        tool: "terminal",
+        args: { command },
+        description: `Run command: ${command}`,
+      },
+      {
+        type: "approval_resolved",
+        id: approvalId,
+        callId: "c1",
+        approved: true,
+      },
+      {
+        type: "tool_result",
+        id: "c1",
+        name: "terminal",
+        output: `exit_code: 0\nstdout:\n${reply}`,
+        isError: false,
+        summary: `$ ${command} → çıkış 0`,
+      },
+      { type: "turn_end", turn: 1, finishReason: "tool_calls" },
+      { type: "text_delta", text: reply },
+      {
+        type: "done",
+        sessionId: "s-coklu",
+        text: reply,
+        turns: 1,
+        stopReason: "complete",
+      },
+    ];
+    state.scripts.push(
+      makeScript("echo bir", "apr-m1", "Bir bitti."),
+      makeScript("echo iki", "apr-m2", "İki bitti."),
+    );
+    render(<App />);
+    await screen.findByText("Merhaba. Bugün ne kuralım?");
+    await sendMessage("birinci iş");
+    await screen.findByText("Run command: echo bir");
+    await sendMessage("ikinci iş");
+
+    await screen.findByText("Run command: echo iki");
+    const groups = screen.getAllByRole("group", { name: "Onay isteği" });
+    expect(groups).toHaveLength(2);
+    expect(groups[0].textContent).toContain("Run command: echo bir");
+    expect(groups[1].textContent).toContain("Run command: echo iki");
+
+    // Önce ikinci kartı onayla: yalnızca ikinci akışın onayı POST edilmeli
+    fireEvent.click(within(groups[1]).getByRole("button", { name: "Onayla" }));
+    await waitFor(() => expect(state.approvals).toHaveLength(1));
+    expect(state.approvals[0]).toEqual({ id: "apr-m2", body: { approved: true } });
+    await screen.findByText("İki bitti.");
+    // İkinci kart kapandı, birinci kart hâlâ onay bekliyor
+    expect(screen.getAllByRole("group", { name: "Onay isteği" })).toHaveLength(1);
+    expect(screen.getByText("Run command: echo bir")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Onayla" }));
+    await waitFor(() => expect(state.approvals).toHaveLength(2));
+    expect(state.approvals[1]).toEqual({ id: "apr-m1", body: { approved: true } });
+    await screen.findByText("Bir bitti.");
+    expect(screen.queryByRole("group", { name: "Onay isteği" })).toBeNull();
+  });
+
+  test("onay beklerken Durdur: bekleyen kart reddedilir, akış kapanır ve yeni mesaj yazılabilir", async () => {
+    state.scripts.push([
+      { type: "session", sessionId: "s-durdur" },
+      { type: "turn_start", turn: 1 },
+      {
+        type: "tool_call_start",
+        id: "c1",
+        name: "terminal",
+        args: { command: "echo dur" },
+        requiresApproval: true,
+      },
+      {
+        type: "approval_request",
+        id: "apr-durdur",
+        callId: "c1",
+        tool: "terminal",
+        args: { command: "echo dur" },
+        description: "Run command: echo dur",
+      },
+    ]);
+    render(<App />);
+    await screen.findByText("Merhaba. Bugün ne kuralım?");
+    await sendMessage("durdur testi");
+    await screen.findByText("Run command: echo dur");
+
+    fireEvent.click(screen.getByRole("button", { name: "Durdur" }));
+    await screen.findByText("Durduruldu.");
+    expect(screen.queryByRole("button", { name: "Onayla" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Durdur" })).toBeNull();
+    expect(screen.getByText("reddedildi")).toBeTruthy();
+    expect(state.approvals).toHaveLength(0);
+    expect(screen.getByRole("button", { name: "Gönder" })).toBeTruthy();
   });
 
   test("write_file artifact panelini açar; kapatınca panel kalkar", async () => {

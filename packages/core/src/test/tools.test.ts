@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { fileTools, writeFileTool } from "../tools/files";
 import { terminalTool } from "../tools/terminal";
 import { parseDuckDuckGoHtml, webSearch, webSearchTool } from "../tools/web-search";
-import { createToolRegistry } from "../tools";
+import { createSettingsTool, createToolRegistry } from "../tools";
+import { loadConfig } from "../config";
 import { MemoryStore } from "../memory";
 import { tempDir, testConfig } from "./helpers";
 
@@ -228,6 +229,181 @@ describe("web_search", () => {
   });
 });
 
+describe("settings tool", () => {
+  const ctxWith = (config: any) => ({
+    cwd: work,
+    sessionId: "s1",
+    config,
+    requestApproval: async () => ({ approved: false }),
+  });
+
+  test("model, öğrenme, bağlam sınırı ve onay modunu doğrular/yazar; yorumları ve ${ENV} korur, sırları göstermez", async () => {
+    const savedHome = process.env.ULAQ_HOME;
+    const savedKey = process.env.TEST_KEY;
+    const savedTg = process.env.ULAQ_TG_SECRET;
+    process.env.ULAQ_HOME = home;
+    process.env.TEST_KEY = "cok-gizli-api-anahtari";
+    process.env.ULAQ_TG_SECRET = "cok-gizli-telegram-token";
+    try {
+      writeFileSync(
+        join(home, "config.yaml"),
+        [
+          "# korunacak kullanıcı yorumu",
+          "base_url: http://x/v1",
+          "model: ana",
+          "api_key: ${TEST_KEY}",
+          "learning: true",
+          "context_limit: 8192",
+          "approval_mode: auto",
+          "models:",
+          "  - id: ana",
+          "    base_url: http://x/v1",
+          "    model: ana-1",
+          "  - id: freepi",
+          "    label: FreePi",
+          "    base_url: http://x/v1",
+          "    model: freepi-1",
+          "telegram:",
+          "  token: ${ULAQ_TG_SECRET}",
+          "  allowed_users: [123]",
+          "mcp_servers:",
+          "  - name: gizli-mcp",
+          "    command: node",
+          "    args: [server.js]",
+          "    env:",
+          "      SECRET_TOKEN: gizli-env-degeri",
+          "",
+        ].join("\n"),
+      );
+      const config = loadConfig({ cwd: work });
+      const tool = createSettingsTool();
+      expect(tool.name).toBe("settings");
+      const ctx = ctxWith(config);
+
+      const res = await tool.execute(
+        {
+          action: "update",
+          model: "freepi",
+          learning: false,
+          contextLimit: 100000,
+          approvalMode: "ask",
+        },
+        ctx,
+      );
+      expect(res.isError).toBeFalsy();
+      expect(res.output).toContain("model");
+      expect(res.output).toContain("ana → freepi");
+      expect(res.output).toContain("learning");
+      expect(res.output).toContain("true → false");
+      expect(res.output).toContain("context_limit");
+      expect(res.output).toContain("8192 → 100000");
+      expect(res.output).toContain("approval_mode");
+      expect(res.output).toContain("auto → ask");
+
+      expect(config.model).toBe("freepi");
+      expect(config.learning).toBe(false);
+      expect(config.contextLimit).toBe(100000);
+      expect(config.approvalMode).toBe("ask");
+
+      const written = readFileSync(join(home, "config.yaml"), "utf8");
+      expect(written).toContain("# korunacak kullanıcı yorumu");
+      expect(written).toContain("api_key: ${TEST_KEY}");
+      expect(written).toContain("token: ${ULAQ_TG_SECRET}");
+      expect(written).not.toContain("cok-gizli-api-anahtari");
+      expect(written).not.toContain("cok-gizli-telegram-token");
+      // Mevcut MCP env değeri dosyada korunur ama araç çıktısına sızmaz.
+      expect(written).toContain("gizli-env-degeri");
+      expect(written).toContain("model: freepi");
+      expect(written).toContain("learning: false");
+      expect(written).toContain("context_limit: 100000");
+      expect(written).toContain("approval_mode: ask");
+
+      // snake_case takma adları da aynı yola gider
+      const snake = await tool.execute(
+        { action: "update", context_limit: 120000, compaction_threshold: 0.5 },
+        ctx,
+      );
+      expect(snake.isError).toBeFalsy();
+      expect(config.contextLimit).toBe(120000);
+      expect(config.compactionThreshold).toBe(0.5);
+      expect(readFileSync(join(home, "config.yaml"), "utf8")).toContain("# korunacak kullanıcı yorumu");
+
+      const got = await tool.execute({ action: "get" }, ctx);
+      expect(got.isError).toBeFalsy();
+      expect(got.output).toContain("freepi");
+      expect(got.output).toContain("120000");
+      expect(got.output).toContain("modeller:");
+      expect(got.output).not.toContain("cok-gizli-api-anahtari");
+      expect(got.output).not.toContain("cok-gizli-telegram-token");
+      expect(got.output).not.toContain("gizli-env-degeri");
+      expect(got.output).not.toContain("api_key");
+      expect(got.output).not.toContain("token");
+    } finally {
+      if (savedHome === undefined) delete process.env.ULAQ_HOME;
+      else process.env.ULAQ_HOME = savedHome;
+      if (savedKey === undefined) delete process.env.TEST_KEY;
+      else process.env.TEST_KEY = savedKey;
+      if (savedTg === undefined) delete process.env.ULAQ_TG_SECRET;
+      else process.env.ULAQ_TG_SECRET = savedTg;
+    }
+  });
+
+  test("geçersiz değerleri ve gizli alanları reddeder; dosyayı değiştirmez", async () => {
+    const savedHome = process.env.ULAQ_HOME;
+    process.env.ULAQ_HOME = home;
+    try {
+      writeFileSync(
+        join(home, "config.yaml"),
+        [
+          "# yorum",
+          "base_url: http://x/v1",
+          "model: ana",
+          "api_key: ${TEST_KEY}",
+          "context_limit: 8192",
+          "learning: true",
+          "models:",
+          "  - id: ana",
+          "    base_url: http://x/v1",
+          "  - id: freepi",
+          "    base_url: http://x/v1",
+          "",
+        ].join("\n"),
+      );
+      const config = loadConfig({ cwd: work });
+      const before = readFileSync(join(home, "config.yaml"), "utf8");
+      const tool = createSettingsTool();
+      const ctx = ctxWith(config);
+
+      const attempts: Array<{ args: Record<string, unknown>; contains?: string; notContains?: string }> = [
+        { args: { action: "update", api_key: "yeni-sir" }, contains: "okunamaz veya değiştirilemez", notContains: "yeni-sir" },
+        { args: { action: "update", apiKeyEnv: "YENI_KEY" }, contains: "okunamaz veya değiştirilemez" },
+        { args: { action: "update", token: "token-sir" }, contains: "okunamaz veya değiştirilemez", notContains: "token-sir" },
+        { args: { action: "update", telegram: { tokenEnv: "X" } }, contains: "okunamaz veya değiştirilemez" },
+        { args: { action: "update", models: [{ id: "x", base_url: "http://x" }] }, contains: "okunamaz veya değiştirilemez" },
+        { args: { action: "update", contextLimit: 0 }, contains: "pozitif" },
+        { args: { action: "update", compactionThreshold: 2 }, contains: "0 ile 1" },
+        { args: { action: "update", approvalMode: "belki" }, contains: "ask, auto veya deny" },
+        { args: { action: "update", model: "yok" }, contains: "Bilinmeyen model" },
+        { args: { action: "update", baseUrl: "ftp://x" }, contains: "http(s)" },
+        { args: { action: "update" }, contains: "alan" },
+        { args: { action: "sil" }, contains: "Bilinmeyen" },
+      ];
+      for (const attempt of attempts) {
+        const res = await tool.execute(attempt.args, ctx);
+        expect(res.isError).toBe(true);
+        if (attempt.contains) expect(res.output).toContain(attempt.contains);
+        if (attempt.notContains) expect(res.output).not.toContain(attempt.notContains);
+      }
+      expect(readFileSync(join(home, "config.yaml"), "utf8")).toBe(before);
+      expect(config.model).toBe("ana");
+      expect(config.contextLimit).toBe(8192);
+    } finally {
+      if (savedHome === undefined) delete process.env.ULAQ_HOME;
+      else process.env.ULAQ_HOME = savedHome;
+    }
+  });
+});
+
 describe("createToolRegistry", () => {
   test("tüm beklenen tool'lar kayıtlı", () => {
     const registry = createToolRegistry({
@@ -236,7 +412,7 @@ describe("createToolRegistry", () => {
     });
     const names = registry.map((t) => t.name).sort();
     expect(names).toEqual(
-      ["list_files", "memory", "read_file", "skill_view", "terminal", "web_search", "write_file", "cron"].sort(),
+      ["list_files", "memory", "read_file", "skill_view", "terminal", "web_search", "write_file", "cron", "settings"].sort(),
     );
     const terminal = registry.find((t) => t.name === "terminal")!;
     expect(terminal.requiresApproval).toBe(true);

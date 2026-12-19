@@ -93,7 +93,10 @@ export async function runSubagent(opts: RunSubagentOptions): Promise<RunSubagent
     onSkillUse: (skill) => new SkillUsageStore(`${config.home}/skill-usage.json`).recordUse(skill),
   });
   const tools = baseTools.filter(
-    (t) => t.name !== "memory" && (allowed.has("*") || allowed.has(t.name)),
+    (t) =>
+      t.name !== "memory" &&
+      t.name !== "settings" &&
+      (allowed.has("*") || allowed.has(t.name)),
   );
 
   const store = new SessionStore(":memory:");

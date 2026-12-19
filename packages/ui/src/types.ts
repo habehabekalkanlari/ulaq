@@ -168,6 +168,22 @@ export interface SkillInfo {
   content: string;
 }
 
+export interface CronHistoryEntryInfo {
+  at: number;
+  status: "ok" | "error";
+  summary: string;
+  error?: string;
+  sessionId?: string;
+}
+
+export interface CronRunResultInfo {
+  jobId: string;
+  ok: boolean;
+  sessionId?: string;
+  output?: string;
+  error?: string;
+}
+
 export interface CronJobInfo {
   id: string;
   name?: string;
@@ -183,6 +199,7 @@ export interface CronJobInfo {
   last_error?: string;
   session_id?: string;
   next_run?: number;
+  history?: CronHistoryEntryInfo[];
 }
 
 export interface ModelTestInput {
@@ -197,6 +214,19 @@ export interface ModelTestResult {
   latencyMs?: number;
   model?: string;
   baseUrl?: string;
+  error?: string;
+}
+
+export type ActivityStatus = "running" | "done" | "error" | "waiting_approval";
+
+export interface ActivityInfo {
+  id: string;
+  sessionId: string;
+  title: string;
+  status: ActivityStatus;
+  startedAt: number;
+  finishedAt?: number;
+  durationMs?: number;
   error?: string;
 }
 

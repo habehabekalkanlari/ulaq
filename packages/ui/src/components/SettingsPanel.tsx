@@ -4,6 +4,7 @@ import type {
   ApprovalMode,
   ConfigUpdate,
   CronJobInfo,
+  CronRunResultInfo,
   McpServerUpdate,
   MemoryData,
   ModelTestInput,
@@ -25,6 +26,7 @@ export interface SettingsPanelProps {
   saveSkill?: (name: string, content: string) => Promise<SkillInfo>;
   listCron?: () => Promise<CronJobInfo[]>;
   deleteCron?: (id: string) => Promise<void>;
+  runCron?: (id: string) => Promise<{ job: CronJobInfo; result: CronRunResultInfo }>;
 }
 
 const TABS = [
@@ -150,6 +152,7 @@ export default function SettingsPanel({
   saveSkill = api.saveSkill,
   listCron = api.listCron,
   deleteCron = api.deleteCron,
+  runCron = api.runCron,
 }: SettingsPanelProps) {
   const [tab, setTab] = useState<TabId>("general");
 
@@ -208,6 +211,7 @@ export default function SettingsPanel({
   const [cronLoading, setCronLoading] = useState(false);
   const [cronStatus, setCronStatus] = useState<string | null>(null);
   const [cronError, setCronError] = useState<string | null>(null);
+  const [cronRunning, setCronRunning] = useState<Record<string, boolean>>({});
 
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -572,6 +576,29 @@ export default function SettingsPanel({
       setCronStatus("Zamanlanmış görev silindi.");
     } catch (err) {
       setCronError((err as Error).message || "Görev silinemedi.");
+    }
+  };
+
+  const handleRunCron = async (job: CronJobInfo) => {
+    setCronStatus(null);
+    setCronError(null);
+    setCronRunning((prev) => ({ ...prev, [job.id]: true }));
+    try {
+      const { job: updated, result } = await runCron(job.id);
+      setCronJobs((prev) => prev.map((j) => (j.id === job.id ? updated : j)));
+      setCronStatus(
+        result.ok
+          ? `Görev çalıştırıldı: ${job.name || job.id}`
+          : `Görev hata verdi: ${job.name || job.id}${result.error ? ` — ${result.error}` : ""}`,
+      );
+    } catch (err) {
+      setCronError((err as Error).message || "Görev çalıştırılamadı.");
+    } finally {
+      setCronRunning((prev) => {
+        const next = { ...prev };
+        delete next[job.id];
+        return next;
+      });
     }
   };
 
@@ -1556,6 +1583,7 @@ export default function SettingsPanel({
                         <div className="model-meta">
                           <span>zamanlama: {job.schedule}</span>
                           <span>sonraki: {formatTime(job.next_run)}</span>
+                          <span>son çalışma: {formatTime(job.last_run)}</span>
                           <span>
                             durum: {job.last_status ?? "—"}
                             {job.enabled ? "" : " · kapalı"}
@@ -1567,6 +1595,41 @@ export default function SettingsPanel({
                             </span>
                           )}
                         </div>
+                        <div className="model-actions">
+                          <button
+                            type="button"
+                            className="btn-secondary btn-small"
+                            aria-label={`Şimdi çalıştır: ${job.name || job.id}`}
+                            title="Şimdi çalıştır"
+                            disabled={Boolean(cronRunning[job.id])}
+                            onClick={() => void handleRunCron(job)}
+                          >
+                            {cronRunning[job.id] ? "Çalışıyor…" : "Şimdi çalıştır"}
+                          </button>
+                        </div>
+                        {job.history && job.history.length > 0 && (
+                          <div
+                            className="cron-history"
+                            aria-label={`Çalıştırma geçmişi: ${job.name || job.id}`}
+                          >
+                            <div className="cron-history-title">çalıştırma geçmişi</div>
+                            {job.history.map((entry, index) => (
+                              <div
+                                key={`${entry.at}-${index}`}
+                                className={`cron-history-row ${entry.status}`}
+                              >
+                                <span className="cron-history-time">{formatTime(entry.at)}</span>
+                                <span className={`cron-history-status ${entry.status}`}>
+                                  {entry.status === "ok" ? "başarılı" : "hata"}
+                                </span>
+                                <span className="cron-history-summary">{entry.summary}</span>
+                                {entry.error && (
+                                  <span className="cron-history-error">{entry.error}</span>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>

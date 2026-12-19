@@ -1,5 +1,6 @@
 import { createMemoryTool, type MemoryStore } from "../memory";
 import { createCronTool } from "../cron";
+import { createSettingsTool } from "./settings";
 import { createSkillViewTool, type SkillEntry } from "../skills";
 import type { ToolDef } from "../types";
 import { fileTools } from "./files";
@@ -22,9 +23,11 @@ export function createToolRegistry(opts: ToolRegistryOptions): ToolDef[] {
     createMemoryTool(opts.memory),
     createSkillViewTool(opts.skills, opts.onSkillUse),
     createCronTool(),
+    createSettingsTool(),
   ];
 }
 
 export { fileTools, writeFileTool } from "./files";
 export { terminalTool } from "./terminal";
 export { webSearchTool, parseDuckDuckGoHtml } from "./web-search";
+export { createSettingsTool } from "./settings";

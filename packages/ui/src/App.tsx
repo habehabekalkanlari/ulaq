@@ -21,19 +21,18 @@ import type {
 let seq = 0;
 const nextId = (prefix: string) => `${prefix}-${Date.now()}-${++seq}`;
 
-function updateLastAssistant(
+function updateAssistantById(
   items: ChatItem[],
+  id: string,
   fn: (item: AssistantItem) => AssistantItem,
 ): ChatItem[] {
-  for (let i = items.length - 1; i >= 0; i--) {
-    const it = items[i];
-    if (it.kind === "assistant") {
-      const next = [...items];
-      next[i] = fn(it);
-      return next;
-    }
-  }
-  return items;
+  let changed = false;
+  const next = items.map((it) => {
+    if (it.kind !== "assistant" || it.id !== id) return it;
+    changed = true;
+    return fn(it);
+  });
+  return changed ? next : items;
 }
 
 export default function App() {
@@ -47,8 +46,14 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const abortRef = useRef<AbortController | null>(null);
+  const controllersRef = useRef<Set<AbortController>>(new Set());
   const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  const abortAllStreams = useCallback(() => {
+    for (const controller of controllersRef.current) controller.abort();
+    controllersRef.current.clear();
+    setStreaming(false);
+  }, []);
 
   const refreshSessions = useCallback(async () => {
     try {
@@ -86,29 +91,27 @@ export default function App() {
   }, [items]);
 
   const handleNew = useCallback(() => {
-    if (abortRef.current) abortRef.current.abort();
+    abortAllStreams();
     setCurrentId(null);
     setItems([]);
     setArtifact(null);
     setError(null);
-    setStreaming(false);
     setSidebarOpen(false);
-  }, []);
+  }, [abortAllStreams]);
 
   const handleSelect = useCallback(async (id: string) => {
-    if (abortRef.current) abortRef.current.abort();
+    abortAllStreams();
     try {
       const detail = await api.getSession(id);
       setCurrentId(id);
       setItems(historyToItems(detail.messages));
       setArtifact(null);
       setError(null);
-      setStreaming(false);
       setSidebarOpen(false);
     } catch (err) {
       setError(`Oturum yüklenemedi: ${(err as Error).message}`);
     }
-  }, []);
+  }, [abortAllStreams]);
 
   const handleDelete = useCallback(
     async (id: string) => {
@@ -148,9 +151,16 @@ export default function App() {
     return updated;
   }, []);
 
+  const hasPendingApproval = items.some(
+    (it) =>
+      it.kind === "assistant" &&
+      it.tools.some((tool) => tool.status === "awaiting_approval"),
+  );
+
   const handleSend = useCallback(
     async (text: string, images: string[]) => {
-      if (streaming) return;
+      // Onay bekleyen bir iş varken yeni mesaj yeni bir tur olarak çalışır.
+      if (streaming && !hasPendingApproval) return;
       const parts: Array<
         { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } }
       > = [];
@@ -158,9 +168,10 @@ export default function App() {
       for (const url of images) parts.push({ type: "image_url", image_url: { url } });
       const message = images.length > 0 ? parts : text;
 
+      const placeholderId = nextId("a");
       const userItem: ChatItem = { id: nextId("u"), kind: "user", text, images };
       const placeholder: AssistantItem = {
-        id: nextId("a"),
+        id: placeholderId,
         kind: "assistant",
         text: "",
         reasoning: "",
@@ -174,7 +185,14 @@ export default function App() {
       setArtifact(null);
 
       const controller = new AbortController();
-      abortRef.current = controller;
+      controllersRef.current.add(controller);
+      let currentAssistantId = placeholderId;
+      const localAssistantIds = new Set<string>([placeholderId]);
+
+      const updateCurrent = (fn: (item: AssistantItem) => AssistantItem) => {
+        const targetId = currentAssistantId;
+        setItems((prev) => updateAssistantById(prev, targetId, fn));
+      };
 
       try {
         await streamChat(
@@ -186,10 +204,13 @@ export default function App() {
                 break;
               case "turn_start":
                 if (ev.turn > 1) {
+                  const continuationId = nextId("a");
+                  localAssistantIds.add(continuationId);
+                  currentAssistantId = continuationId;
                   setItems((prev) => [
                     ...prev,
                     {
-                      id: nextId("a"),
+                      id: continuationId,
                       kind: "assistant",
                       text: "",
                       reasoning: "",
@@ -202,180 +223,152 @@ export default function App() {
                 }
                 break;
               case "text_delta":
-                setItems((prev) =>
-                  updateLastAssistant(prev, (it) => ({ ...it, text: it.text + ev.text })),
-                );
+                updateCurrent((it) => ({ ...it, text: it.text + ev.text }));
                 break;
               case "reasoning_delta":
-                setItems((prev) =>
-                  updateLastAssistant(prev, (it) => ({
-                    ...it,
-                    reasoning: it.reasoning + ev.text,
-                  })),
-                );
+                updateCurrent((it) => ({
+                  ...it,
+                  reasoning: it.reasoning + ev.text,
+                }));
                 break;
               case "tool_call_start":
-                setItems((prev) =>
-                  updateLastAssistant(prev, (it) => ({
-                    ...it,
-                    tools: [
-                      ...it.tools,
-                      {
-                        id: ev.id,
-                        name: ev.name,
-                        args: ev.args ?? {},
-                        status: ev.requiresApproval ? "pending" : "running",
-                      },
-                    ],
-                  })),
-                );
+                updateCurrent((it) => ({
+                  ...it,
+                  tools: [
+                    ...it.tools,
+                    {
+                      id: ev.id,
+                      name: ev.name,
+                      args: ev.args ?? {},
+                      status: ev.requiresApproval ? "pending" : "running",
+                    },
+                  ],
+                }));
                 break;
               case "approval_request":
-                setItems((prev) =>
-                  updateLastAssistant(prev, (it) => {
-                    const tools = [...it.tools];
-                    let idx = tools.findIndex((t) => t.id === ev.callId);
-                    if (idx < 0) {
-                      idx = tools.map((t) => t.name).lastIndexOf(ev.tool);
-                    }
-                    if (idx >= 0) {
-                      tools[idx] = {
-                        ...tools[idx],
-                        status: "awaiting_approval",
-                        approvalId: ev.id,
-                        description: ev.description,
-                      };
-                    }
-                    return { ...it, tools };
-                  }),
-                );
+                updateCurrent((it) => {
+                  const tools = [...it.tools];
+                  let idx = tools.findIndex((t) => t.id === ev.callId);
+                  if (idx < 0) {
+                    idx = tools.map((t) => t.name).lastIndexOf(ev.tool);
+                  }
+                  if (idx >= 0) {
+                    tools[idx] = {
+                      ...tools[idx],
+                      status: "awaiting_approval",
+                      approvalId: ev.id,
+                      description: ev.description,
+                    };
+                  }
+                  return { ...it, tools };
+                });
                 break;
               case "approval_resolved":
-                setItems((prev) =>
-                  updateLastAssistant(prev, (it) => ({
-                    ...it,
-                    tools: it.tools.map((t) =>
-                      t.id === ev.callId || (t.approvalId && t.approvalId === ev.id)
-                        ? { ...t, status: ev.approved ? "running" : "denied" }
-                        : t,
-                    ),
-                  })),
-                );
+                updateCurrent((it) => ({
+                  ...it,
+                  tools: it.tools.map((t) =>
+                    t.approvalId === ev.id || (ev.callId !== undefined && t.id === ev.callId)
+                      ? { ...t, status: ev.approved ? "running" : "denied" }
+                      : t,
+                  ),
+                }));
                 break;
               case "tool_result":
-                setItems((prev) =>
-                  updateLastAssistant(prev, (it) => ({
-                    ...it,
-                    tools: it.tools.map((t) => {
-                      if (t.id !== ev.id) return t;
-                      const status = ev.isError
-                        ? t.status === "denied"
-                          ? "denied"
-                          : "error"
-                        : "done";
-                      return {
-                        ...t,
-                        status,
-                        output: ev.output,
-                        summary: ev.summary,
-                        isError: ev.isError,
-                        artifact: ev.artifact ?? t.artifact,
-                      };
-                    }),
-                  })),
-                );
+                updateCurrent((it) => ({
+                  ...it,
+                  tools: it.tools.map((t) => {
+                    if (t.id !== ev.id) return t;
+                    const status = ev.isError
+                      ? t.status === "denied"
+                        ? "denied"
+                        : "error"
+                      : "done";
+                    return {
+                      ...t,
+                      status,
+                      output: ev.output,
+                      summary: ev.summary,
+                      isError: ev.isError,
+                      artifact: ev.artifact ?? t.artifact,
+                    };
+                  }),
+                }));
                 if (ev.artifact) setArtifact(ev.artifact);
                 break;
               case "model_fallback":
-                setItems((prev) =>
-                  updateLastAssistant(prev, (it) => ({
-                    ...it,
-                    fallbackNote: `Yedek modele geçildi: ${ev.from} → ${ev.to}`,
-                  })),
-                );
+                updateCurrent((it) => ({
+                  ...it,
+                  fallbackNote: `Yedek modele geçildi: ${ev.from} → ${ev.to}`,
+                }));
                 break;
               case "context_compacted":
-                setItems((prev) =>
-                  updateLastAssistant(prev, (it) => ({
-                    ...it,
-                    compactionNote: ev.summarized
-                      ? `Bağlam sıkıştırıldı: ${ev.removed} eski mesaj özetlendi.`
-                      : `Bağlam sıkıştırıldı: ${ev.removed} eski mesaj çıkarıldı.`,
-                  })),
-                );
+                updateCurrent((it) => ({
+                  ...it,
+                  compactionNote: ev.summarized
+                    ? `Bağlam sıkıştırıldı: ${ev.removed} eski mesaj özetlendi.`
+                    : `Bağlam sıkıştırıldı: ${ev.removed} eski mesaj çıkarıldı.`,
+                }));
                 break;
               case "subagent_start":
-                setItems((prev) =>
-                  updateLastAssistant(prev, (it) => ({
-                    ...it,
-                    subagents: [
-                      ...(it.subagents ?? []),
-                      {
-                        id: ev.id,
-                        role: ev.role,
-                        task: ev.task,
-                        status: "running",
-                        note: "başladı",
-                      },
-                    ],
-                  })),
-                );
+                updateCurrent((it) => ({
+                  ...it,
+                  subagents: [
+                    ...(it.subagents ?? []),
+                    {
+                      id: ev.id,
+                      role: ev.role,
+                      task: ev.task,
+                      status: "running",
+                      note: "başladı",
+                    },
+                  ],
+                }));
                 break;
               case "subagent_progress":
-                setItems((prev) =>
-                  updateLastAssistant(prev, (it) => ({
-                    ...it,
-                    subagents: (it.subagents ?? []).map((s) =>
-                      s.id === ev.id ? { ...s, note: ev.note } : s,
-                    ),
-                  })),
-                );
+                updateCurrent((it) => ({
+                  ...it,
+                  subagents: (it.subagents ?? []).map((s) =>
+                    s.id === ev.id ? { ...s, note: ev.note } : s,
+                  ),
+                }));
                 break;
               case "subagent_done":
-                setItems((prev) =>
-                  updateLastAssistant(prev, (it) => ({
-                    ...it,
-                    subagents: (it.subagents ?? []).map((s) =>
-                      s.id === ev.id
-                        ? {
-                            ...s,
-                            status: ev.ok ? "done" : "error",
-                            summary: ev.summary,
-                            turns: ev.turns,
-                            error: ev.error,
-                            note: ev.ok ? "tamamlandı" : ev.error ?? "hata",
-                          }
-                        : s,
-                    ),
-                  })),
-                );
+                updateCurrent((it) => ({
+                  ...it,
+                  subagents: (it.subagents ?? []).map((s) =>
+                    s.id === ev.id
+                      ? {
+                          ...s,
+                          status: ev.ok ? "done" : "error",
+                          summary: ev.summary,
+                          turns: ev.turns,
+                          error: ev.error,
+                          note: ev.ok ? "tamamlandı" : ev.error ?? "hata",
+                        }
+                      : s,
+                  ),
+                }));
                 break;
               case "done":
-                setItems((prev) =>
-                  updateLastAssistant(prev, (it) => ({
-                    ...it,
-                    streaming: false,
-                    note:
-                      ev.stopReason === "max_turns"
-                        ? `Tur bütçesi doldu (${ev.turns} tur).`
-                        : ev.stopReason === "aborted"
-                          ? "Durduruldu."
-                          : undefined,
-                  })),
-                );
-                setStreaming(false);
+                updateCurrent((it) => ({
+                  ...it,
+                  streaming: false,
+                  note:
+                    ev.stopReason === "max_turns"
+                      ? `Tur bütçesi doldu (${ev.turns} tur).`
+                      : ev.stopReason === "aborted"
+                        ? "Durduruldu."
+                        : undefined,
+                }));
                 void refreshSessions();
                 break;
               case "error":
-                setItems((prev) =>
-                  updateLastAssistant(prev, (it) => ({
-                    ...it,
-                    streaming: false,
-                    note: `Hata: ${ev.message}`,
-                  })),
-                );
+                updateCurrent((it) => ({
+                  ...it,
+                  streaming: false,
+                  note: `Hata: ${ev.message}`,
+                }));
                 setError(ev.message);
-                setStreaming(false);
                 break;
               default:
                 break;
@@ -387,35 +380,42 @@ export default function App() {
         const message = (err as Error).message;
         if ((err as Error).name !== "AbortError") {
           setError(message);
-          setItems((prev) =>
-            updateLastAssistant(prev, (it) => ({
-              ...it,
-              streaming: false,
-              note: `Hata: ${message}`,
-            })),
-          );
+          updateCurrent((it) => ({
+            ...it,
+            streaming: false,
+            note: `Hata: ${message}`,
+          }));
         }
       } finally {
-        abortRef.current = null;
-        setStreaming(false);
+        controllersRef.current.delete(controller);
+        setStreaming(controllersRef.current.size > 0);
         setItems((prev) =>
           prev.map((it) =>
-            it.kind === "assistant" && it.streaming ? { ...it, streaming: false } : it,
+            it.kind === "assistant" && localAssistantIds.has(it.id) && it.streaming
+              ? { ...it, streaming: false }
+              : it,
           ),
         );
       }
     },
-    [streaming, currentId, model, refreshSessions],
+    [streaming, hasPendingApproval, currentId, model, refreshSessions],
   );
 
   const handleStop = useCallback(() => {
-    abortRef.current?.abort();
-    abortRef.current = null;
+    for (const controller of controllersRef.current) controller.abort();
+    controllersRef.current.clear();
     setStreaming(false);
     setItems((prev) =>
       prev.map((it) =>
-        it.kind === "assistant" && it.streaming
-          ? { ...it, streaming: false, note: "Durduruldu." }
+        it.kind === "assistant"
+          ? {
+              ...it,
+              streaming: false,
+              note: it.streaming ? "Durduruldu." : it.note,
+              tools: it.tools.map((t) =>
+                t.status === "awaiting_approval" ? { ...t, status: "denied" as const } : t,
+              ),
+            }
           : it,
       ),
     );
@@ -424,18 +424,23 @@ export default function App() {
   const handleApproval = useCallback(
     async (tool: UiToolCall, decision: ApprovalDecision) => {
       if (!tool.approvalId) return;
+      const approvalId = tool.approvalId;
       setItems((prev) =>
-        updateLastAssistant(prev, (it) => ({
-          ...it,
-          tools: it.tools.map((t) =>
-            t.id === tool.id
-              ? { ...t, status: decision.approved ? "running" : "denied" }
-              : t,
-          ),
-        })),
+        prev.map((it) =>
+          it.kind === "assistant"
+            ? {
+                ...it,
+                tools: it.tools.map((t) =>
+                  t.approvalId === approvalId
+                    ? { ...t, status: decision.approved ? "running" : "denied" }
+                    : t,
+                ),
+              }
+            : it,
+        ),
       );
       try {
-        await api.approve(tool.approvalId, decision);
+        await api.approve(approvalId, decision);
       } catch (err) {
         setError(`Onay gönderilemedi: ${(err as Error).message}`);
       }
@@ -448,6 +453,7 @@ export default function App() {
   }, []);
 
   const handleSearch = useCallback((q: string) => api.search(q), []);
+  const loadActivity = useCallback(() => api.listActivity(), []);
 
   const connected = Boolean(config);
 
@@ -463,6 +469,7 @@ export default function App() {
         onDelete={(id) => void handleDelete(id)}
         onRename={handleRename}
         onSearch={handleSearch}
+        loadActivity={loadActivity}
         onClose={() => setSidebarOpen(false)}
       />
 
@@ -532,6 +539,7 @@ export default function App() {
           onSend={(text, images) => void handleSend(text, images)}
           onStop={handleStop}
           streaming={streaming}
+          approvalPending={hasPendingApproval}
           disabled={!config}
         />
       </main>

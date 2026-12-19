@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 import { runAgent, type AgentEvent } from "./agent";
@@ -74,6 +75,21 @@ interface PendingApproval {
   resolve: (d: ApprovalDecision) => void;
 }
 
+export type ActivityStatus = "running" | "done" | "error" | "waiting_approval";
+
+export interface ActivityRecord {
+  id: string;
+  sessionId: string;
+  title: string;
+  status: ActivityStatus;
+  startedAt: number;
+  finishedAt?: number;
+  durationMs?: number;
+  error?: string;
+}
+
+const MAX_ACTIVITY_RECORDS = 40;
+
 export function startServer(opts: ServerOptions = {}): UlaqServer {
   const config = opts.config ?? loadConfig();
   const store = opts.store ?? new SessionStore(join(config.home, "ulaq.db"));
@@ -81,6 +97,72 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
   const uiDistDir = opts.uiDistDir ?? resolve(import.meta.dir, "../../ui/dist");
   const pendingApprovals = new Map<string, PendingApproval>();
   const sessionAllowlists = new Map<string, Set<string>>();
+  const activities = new Map<string, ActivityRecord>();
+
+  const startActivity = (id: string, sessionId: string, title: string): void => {
+    const startedAt = Date.now();
+    activities.set(id, {
+      id,
+      sessionId,
+      title,
+      status: "running",
+      startedAt,
+      durationMs: 0,
+    });
+    // Yalnızca bitmiş eski kayıtları buda; çalışanlar her zaman kalır.
+    if (activities.size > MAX_ACTIVITY_RECORDS * 2) {
+      const finished = [...activities.values()]
+        .filter((a) => a.finishedAt !== undefined)
+        .sort((a, b) => (a.finishedAt ?? 0) - (b.finishedAt ?? 0));
+      for (const old of finished.slice(0, Math.max(0, activities.size - MAX_ACTIVITY_RECORDS))) {
+        activities.delete(old.id);
+      }
+    }
+  };
+
+  const setActivityStatus = (id: string, status: ActivityStatus, title?: string): void => {
+    const rec = activities.get(id);
+    if (!rec || rec.finishedAt !== undefined) return;
+    rec.status = status;
+    if (title) rec.title = title;
+  };
+
+  const finishActivity = (
+    id: string,
+    status: "done" | "error",
+    error?: string,
+    title?: string,
+  ): void => {
+    const rec = activities.get(id);
+    if (!rec) return;
+    if (rec.finishedAt !== undefined) return;
+    const now = Date.now();
+    rec.status = status;
+    rec.finishedAt = now;
+    rec.durationMs = Math.max(0, now - rec.startedAt);
+    if (error) rec.error = error;
+    if (title) rec.title = title;
+  };
+
+  const listActivities = (): ActivityRecord[] => {
+    const list = [...activities.values()].map((rec) => {
+      const liveTitle = store.getSession(rec.sessionId)?.title;
+      return {
+        ...rec,
+        title: liveTitle ?? rec.title,
+        durationMs: rec.finishedAt !== undefined ? rec.durationMs ?? 0 : Math.max(0, Date.now() - rec.startedAt),
+      };
+    });
+    const rank = (s: ActivityStatus) => (s === "waiting_approval" ? 0 : s === "running" ? 1 : 2);
+    return list.sort((a, b) => {
+      const r = rank(a.status) - rank(b.status);
+      if (r !== 0) return r;
+      if (a.finishedAt !== undefined && b.finishedAt !== undefined) {
+        return b.finishedAt - a.finishedAt;
+      }
+      return b.startedAt - a.startedAt;
+    });
+  };
 
   // MCP sunucularına bağlan (uyumsuz/başlamayan sunucular loglanır ve atlanır)
   const mcpEnabled = opts.mcp !== false;
@@ -301,6 +383,8 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
     }
     const sessionId = session.id;
     const model = typeof body.model === "string" && body.model ? body.model : undefined;
+    const activityId = `act_${randomUUID().slice(0, 8)}`;
+    startActivity(activityId, sessionId, session.title);
 
     const abortController = new AbortController();
     const localPending = new Map<string, (d: ApprovalDecision) => void>();
@@ -320,6 +404,24 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
         const send = (ev: AgentEvent | Record<string, unknown>) => {
+          const anyEv = ev as any;
+          if (anyEv.type === "session") {
+            setActivityStatus(activityId, "running", store.getSession(sessionId)?.title);
+          } else if (anyEv.type === "approval_request") {
+            setActivityStatus(activityId, "waiting_approval");
+          } else if (anyEv.type === "approval_resolved") {
+            setActivityStatus(activityId, "running");
+          } else if (anyEv.type === "error") {
+            finishActivity(activityId, "error", String(anyEv.message ?? "hata"));
+          } else if (anyEv.type === "done") {
+            const aborted = anyEv.stopReason === "aborted";
+            finishActivity(
+              activityId,
+              aborted ? "error" : "done",
+              aborted ? "durduruldu" : undefined,
+              store.getSession(sessionId)?.title,
+            );
+          }
           try {
             controller.enqueue(encoder.encode(`data: ${JSON.stringify(ev)}\n\n`));
           } catch {
@@ -359,9 +461,15 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
             send(ev);
           }
         } catch (err) {
-          send({ type: "error", message: (err as Error).message ?? String(err) });
+          const message = (err as Error).message ?? String(err);
+          finishActivity(activityId, "error", message);
+          send({ type: "error", message });
         } finally {
           denyAllLocal();
+          const rec = activities.get(activityId);
+          if (rec && rec.finishedAt === undefined) {
+            finishActivity(activityId, "error", "bağlantı kapandı veya iş durduruldu");
+          }
           try {
             controller.close();
           } catch {
@@ -372,6 +480,10 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
       cancel() {
         abortController.abort();
         denyAllLocal();
+        const rec = activities.get(activityId);
+        if (rec && rec.finishedAt === undefined) {
+          finishActivity(activityId, "error", "bağlantı kapandı veya iş durduruldu");
+        }
       },
     });
 
@@ -439,6 +551,10 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
 
     if (path === "/api/models" && req.method === "GET") {
       return json({ defaultModel: config.model, models: publicModels(config) });
+    }
+
+    if (path === "/api/activity" && req.method === "GET") {
+      return json({ activities: listActivities() });
     }
 
     if (path === "/api/sessions" && req.method === "GET") {
@@ -613,12 +729,25 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
       return json({ jobs: cronStore.list() });
     }
 
-    const cronMatch = /^\/api\/cron\/([^/]+)$/.exec(path);
-    if (cronMatch && req.method === "DELETE") {
+    const cronMatch = /^\/api\/cron\/([^/]+)(\/run)?$/.exec(path);
+    if (cronMatch && req.method === "DELETE" && !cronMatch[2]) {
       const id = decodeURIComponent(cronMatch[1]);
       const removed = new CronStore(cronFilePath(config)).remove(id);
       if (!removed) return errorJson("Zamanlanmış görev bulunamadı", 404);
       return json({ ok: true, id: removed.id });
+    }
+    if (cronMatch && cronMatch[2] === "/run" && req.method === "POST") {
+      const id = decodeURIComponent(cronMatch[1]);
+      const cronStore = new CronStore(cronFilePath(config));
+      const job = cronStore.find(id);
+      if (!job) return errorJson("Zamanlanmış görev bulunamadı", 404);
+      if (scheduler.isRunning(job.id)) {
+        return errorJson("Zamanlanmış görev zaten çalışıyor", 409);
+      }
+      const result = await scheduler.runJobById(job.id);
+      if (!result) return errorJson("Zamanlanmış görev bulunamadı", 404);
+      const updated = new CronStore(cronFilePath(config)).find(result.jobId) ?? job;
+      return json({ job: updated, result });
     }
 
     if (path.startsWith("/api/")) {

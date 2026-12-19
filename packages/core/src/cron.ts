@@ -8,6 +8,19 @@ import type { ToolDef, ToolResult } from "./types";
 
 export type CronLastStatus = "ok" | "error";
 
+export interface CronHistoryEntry {
+  /** Çalışma zamanı (ms). */
+  at: number;
+  status: CronLastStatus;
+  /** Çıktı/hatanın ilk satırından kısa özet. */
+  summary: string;
+  error?: string;
+  sessionId?: string;
+}
+
+/** Görev başına saklanan en fazla çalıştırma geçmişi sayısı. */
+export const CRON_HISTORY_LIMIT = 20;
+
 export interface CronJob {
   id: string;
   name?: string;
@@ -26,6 +39,8 @@ export interface CronJob {
   last_error?: string;
   session_id?: string;
   next_run?: number;
+  /** En yeni kayıt başta olacak şekilde kalıcı çalıştırma geçmişi. */
+  history?: CronHistoryEntry[];
 }
 
 export interface CronRunResult {
@@ -358,6 +373,17 @@ function firstLine(s: string, max = 160): string {
   return line.length > max ? line.slice(0, max - 1) + "…" : line;
 }
 
+function summarizeRun(output: string, error: string | undefined, ok: boolean): string {
+  const skip = /^(exit_code:|stdout:|stderr:|\(zaman aşımı:)/i;
+  const line = output
+    .split("\n")
+    .map((l) => l.trim())
+    .find((l) => l && !skip.test(l));
+  const chosen = (line ?? firstLine(error ?? "", 200)).trim();
+  if (!chosen) return ok ? "tamamlandı" : "hata";
+  return chosen.length > 200 ? chosen.slice(0, 199) + "…" : chosen;
+}
+
 /** cron tool: agent'ın zamanlanmış prompt/script görevlerini yönetmesini sağlar. */
 export function createCronTool(): ToolDef {
   return {
@@ -527,6 +553,13 @@ export class CronScheduler {
     const cronStore = new CronStore(cronFilePath(this.opts.config));
     const job = cronStore.find(id);
     if (!job) return null;
+    if (this.runningJobs.has(job.id)) {
+      return {
+        jobId: job.id,
+        ok: false,
+        error: "Görev zaten çalışıyor.",
+      };
+    }
     return this.executeJob(job, now);
   }
 
@@ -598,11 +631,21 @@ export class CronScheduler {
     const result: CronRunResult = { jobId: job.id, ok, sessionId, output, error };
     try {
       const fresh = new CronStore(cronFilePath(config));
+      const current = fresh.find(job.id);
+      const summary = summarizeRun(output, error, ok);
+      const entry: CronHistoryEntry = {
+        at: now,
+        status: ok ? "ok" : "error",
+        summary,
+        ...(error ? { error } : {}),
+        ...(sessionId ? { sessionId } : {}),
+      };
       const patch: Partial<CronJob> = {
         last_run: now,
         last_status: ok ? "ok" : "error",
         last_error: error,
         session_id: sessionId,
+        history: [entry, ...(current?.history ?? [])].slice(0, CRON_HISTORY_LIMIT),
       };
       try {
         patch.next_run = nextRunForJob({ ...job, last_run: now });

@@ -264,6 +264,49 @@ describe("runAgent döngüsü", () => {
     expect(sys).not.toContain("GİZLİ_GÖVDE");
   });
 
+  test("settings tool çağrısıyla sohbetten ayarlar güncellenir ve yanıt değişikliği açıklar", async () => {
+    const cfg = testConfig(home, work, {
+      model: "test-model",
+      learning: true,
+      contextLimit: 8192,
+      approvalMode: "auto",
+      models: [
+        { id: "test-model", label: "Test Model", base_url: "http://127.0.0.1:1/v1", model: "test-model" },
+        { id: "freepi", label: "FreePi", base_url: "http://127.0.0.1:1/v1", model: "freepi-1" },
+      ],
+    });
+    const { events, requests } = await collect(
+      [
+        {
+          toolCalls: [
+            {
+              id: "cfg1",
+              name: "settings",
+              arguments: {
+                action: "update",
+                model: "freepi",
+                learning: false,
+                contextLimit: 100000,
+                approvalMode: "ask",
+              },
+            },
+          ],
+        },
+        { text: "Ayarları güncelledim." },
+      ],
+      { userText: "modeli freepi yap, öğrenmeyi kapat, context limitini 100000 yap", config: cfg },
+    );
+    expect((requests[0].tools as any[]).map((t) => t.name)).toContain("settings");
+    expect(String(requests[0].messages[0].content)).toContain("settings");
+    const result = ofType(events, "tool_result")[0];
+    expect(result.isError).toBe(false);
+    expect(result.output).toContain("test-model → freepi");
+    expect(cfg.model).toBe("freepi");
+    expect(cfg.learning).toBe(false);
+    expect(cfg.contextLimit).toBe(100000);
+    expect(cfg.approvalMode).toBe("ask");
+  });
+
   test("skill_view tool çağrısı skill gövdesini döner", async () => {
     const skills: SkillEntry[] = [
       { name: "rehber", description: "Rehber skill", path: "/r.md", body: "ADIM_1: şunu yap" },
@@ -522,10 +565,10 @@ describe("abort davranışı ve fallback sabitleme", () => {
             return new Promise<never>(() => {});
           },
         },
-      ).then((r) => r.events),
+      ).then((r) => ({ events: r.events, sessionId: r.sessionId })),
       new Promise<never>((_, reject) => setTimeout(() => reject(new Error("abort onayı beklemedi")), 3_000)),
     ]);
-    const events = await timed;
+    const { events, sessionId } = await timed;
     const elapsed = Date.now() - started;
 
     expect(approvalCalls).toBe(1);
@@ -533,6 +576,12 @@ describe("abort davranışı ve fallback sabitleme", () => {
     expect(ofType(events, "approval_resolved")[0]).toMatchObject({ approved: false });
     const done = ofType(events, "done")[0];
     expect(done.stopReason).toBe("aborted");
+    // Bekleyen onay false ile çözülünce çağrı için sentetik tool mesajı yazılır.
+    const synthetic = store
+      .getMessages(sessionId)
+      .find((m) => m.role === "tool" && m.tool_call_id === "c_term");
+    expect(synthetic).toBeTruthy();
+    expect(String(synthetic!.content)).toContain("iptal edildi");
     // listener eklendi ve finally'de kaldırıldı (sızıntı yok)
     expect(added).toBe(1);
     expect(removed).toBe(1);

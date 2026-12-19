@@ -27,6 +27,7 @@ export function buildSystemPrompt(input: SystemPromptInput): string {
     "skill_view",
     "delegate_task",
     "cron",
+    "settings",
   ];
 
   const parts: string[] = [];
@@ -59,6 +60,7 @@ export function buildSystemPrompt(input: SystemPromptInput): string {
       `- delegate_task spawns subagents with isolated context and a ${config.subagentMaxTurns ?? 15}-turn budget for independent or parallel work (roles: kodcu, testci, hata-avcisi, arastirmaci, elestirmen; up to 4 concurrently). Each returns a concise summary that you must relay or integrate.`,
       "- Additional `mcp__<server>__<tool>` tools may be available from configured MCP servers; use them when relevant.",
       "- cron manages scheduled tasks (~/.ulaq/cron.json): prompt jobs run through this same loop; script jobs run a shell command without model tokens. Schedules: \"30dk\", \"her gun 09:00\", or a 5-field cron expression.",
+      "- settings reads or updates safe config.yaml settings (model, fallback, learning, context_limit, compaction_threshold, approval_mode, max_turns, subagent_max_turns, terminal_timeout_ms, base_url, port, search_url) using the same validation as the settings API. When the user asks to change one of these (e.g. \"modeli freepi yap\", \"öğrenmeyi kapat\", \"context limitini 100000 yap\", \"onay modunu sor yap\"), call settings with action=\"update\" instead of editing files; only use model ids that exist in the configured models list. API key/token values cannot be read or changed with this tool; never claim to have changed them.",
     ].join("\n"),
   );
 

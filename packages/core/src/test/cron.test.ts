@@ -478,9 +478,80 @@ describe("CronScheduler", () => {
     expect(scripted.requests).toHaveLength(0);
     expect(String(store.getMessages(result!.sessionId!)[1].content)).toContain("elle");
   });
+
+  test("çalıştırma geçmişi zaman, durum, özet ve hatayla kalıcı olarak birikir", async () => {
+    const now = Date.now();
+    const cronStore = new CronStore(cronFilePath(config));
+    const job = cronStore.add(
+      { schedule: "her gun 09:00", script: "echo ilk-cikti", name: "gecmis" },
+      now - HOUR,
+    );
+    const { scheduler } = schedulerWith([{ text: "x" }]);
+    const first = await scheduler.runJobById(job.id, now);
+    expect(first?.ok).toBe(true);
+    let updated = new CronStore(cronFilePath(config)).find(job.id)!;
+    expect(updated.history).toHaveLength(1);
+    expect(updated.history![0]).toMatchObject({
+      at: now,
+      status: "ok",
+      summary: "ilk-cikti",
+      sessionId: first!.sessionId,
+    });
+    expect(updated.history![0].error).toBeUndefined();
+
+    // aynı görevi başarısız bir script ile güncelle ve tekrar çalıştır
+    new CronStore(cronFilePath(config)).update(job.id, {
+      script: "echo hata-ciktisi >&2; exit 4",
+    });
+    const second = await scheduler.runJobById(job.id, now + 60_000);
+    expect(second?.ok).toBe(false);
+    updated = new CronStore(cronFilePath(config)).find(job.id)!;
+    expect(updated.history).toHaveLength(2);
+    expect(updated.history![0]).toMatchObject({
+      at: now + 60_000,
+      status: "error",
+      summary: "hata-ciktisi",
+    });
+    expect(updated.history![0].error).toContain("4");
+    expect(updated.history![1]).toMatchObject({ at: now, status: "ok", summary: "ilk-cikti" });
+    expect(updated.last_run).toBe(now + 60_000);
+    expect(updated.last_status).toBe("error");
+  });
 });
 
 describe("sunucu entegrasyonu", () => {
+  test("POST /api/cron/:id/run görevi hemen çalıştırır, geçmişi döner ve GET /api/cron'da görünür", async () => {
+    const now = Date.now();
+    const cronStore = new CronStore(cronFilePath(config));
+    const job = cronStore.add(
+      { schedule: "her gun 09:00", script: "echo api-run-cikti", name: "api-gorev" },
+      now,
+    );
+    const app = startServer({ config, port: 0, uiDistDir: join(work, "yok"), cron: false });
+    try {
+      const missing = await fetch(`${app.url}/api/cron/yok/run`, { method: "POST" });
+      expect(missing.status).toBe(404);
+
+      const res = await fetch(`${app.url}/api/cron/${job.id}/run`, { method: "POST" });
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.result).toMatchObject({ jobId: job.id, ok: true });
+      expect(body.result.output).toContain("api-run-cikti");
+      expect(body.job.history).toHaveLength(1);
+      expect(body.job.history[0]).toMatchObject({ status: "ok", summary: "api-run-cikti" });
+      expect(body.job.last_status).toBe("ok");
+      expect(body.job.last_run).toBeTruthy();
+
+      const list = await (await fetch(`${app.url}/api/cron`)).json();
+      const listed = list.jobs.find((j: CronJob) => j.id === job.id);
+      expect(listed.history).toHaveLength(1);
+      expect(listed.history[0].summary).toBe("api-run-cikti");
+      expect(listed.session_id).toBe(body.result.sessionId);
+    } finally {
+      app.stop();
+    }
+  });
+
   test("startServer zamanlayıcıyı başlatır ve vadesi gelen script görevini çalıştırır", async () => {
     const now = Date.now();
     const cronStore = new CronStore(cronFilePath(config));

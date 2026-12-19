@@ -181,6 +181,109 @@ describe("Sidebar", () => {
     fireEvent.change(screen.getByLabelText("Sohbetlerde ara"), { target: { value: "yok" } });
     await screen.findByText("Sonuç bulunamadı");
   });
+
+  test("Aktivite sekmesi işleri durumlarıyla listeler, tıklayınca oturumu açar ve canlı güncellenir", async () => {
+    const onSelect = mock(() => {});
+    let calls = 0;
+    const loadActivity = mock(async () => {
+      calls += 1;
+      return [
+        {
+          id: "a1",
+          sessionId: "s1",
+          title: "Uzun görev",
+          status: "running" as const,
+          startedAt: Date.now() - 12_000,
+          durationMs: 12_000,
+        },
+        {
+          id: "a2",
+          sessionId: "s2",
+          title: "Hatalı görev",
+          status: "error" as const,
+          startedAt: Date.now() - 60_000,
+          finishedAt: Date.now() - 30_000,
+          durationMs: 30_000,
+          error: "komut başarısız",
+        },
+        ...(calls > 1
+          ? [
+              {
+                id: "a3",
+                sessionId: "s1",
+                title: "Onay bekleyen",
+                status: "waiting_approval" as const,
+                startedAt: Date.now() - 2_000,
+                durationMs: 2_000,
+              },
+            ]
+          : []),
+      ];
+    });
+    render(
+      <Sidebar
+        sessions={sessions}
+        currentId={null}
+        open={true}
+        connected={true}
+        onSelect={onSelect}
+        onNew={() => {}}
+        onDelete={() => {}}
+        loadActivity={loadActivity}
+        activityPollMs={20}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Aktivite" }));
+    await screen.findByText("Uzun görev");
+    expect(screen.getByText("çalışıyor")).toBeTruthy();
+    expect(screen.getByText("hata")).toBeTruthy();
+    expect(screen.getByText("komut başarısız")).toBeTruthy();
+    expect(screen.getByText(/başlangıç \d{2}:\d{2}:\d{2} · 12 sn/)).toBeTruthy();
+
+    await screen.findByText("Onay bekleyen");
+    expect(screen.getByText("onay bekliyor")).toBeTruthy();
+    expect(loadActivity.mock.calls.length).toBeGreaterThanOrEqual(2);
+
+    fireEvent.click(screen.getByRole("button", { name: "Aktivite: Onay bekleyen" }));
+    expect(onSelect).toHaveBeenCalledWith("s1");
+
+    fireEvent.click(screen.getByRole("tab", { name: "Sohbetler" }));
+    expect(screen.getByLabelText("Sohbetlerde ara")).toBeTruthy();
+  });
+
+  test("Aktivite sekmesi boş durum ve yükleme hatasını gösterir", async () => {
+    const { rerender } = render(
+      <Sidebar
+        sessions={sessions}
+        currentId={null}
+        open={true}
+        connected={true}
+        onSelect={() => {}}
+        onNew={() => {}}
+        onDelete={() => {}}
+        loadActivity={async () => []}
+      />,
+    );
+    fireEvent.click(screen.getByRole("tab", { name: "Aktivite" }));
+    await screen.findByText("Henüz aktivite yok.");
+
+    rerender(
+      <Sidebar
+        sessions={sessions}
+        currentId={null}
+        open={true}
+        connected={true}
+        onSelect={() => {}}
+        onNew={() => {}}
+        onDelete={() => {}}
+        loadActivity={async () => {
+          throw new Error("sunucu hatası");
+        }}
+      />,
+    );
+    expect((await screen.findByRole("alert")).textContent).toContain("sunucu hatası");
+  });
 });
 
 describe("SettingsPanel", () => {
@@ -587,6 +690,67 @@ describe("SettingsPanel", () => {
     await screen.findByText("Zamanlanmış görev silindi.");
   });
 
+  test("Zamanlanmış sekmesi son çalışma, geçmiş ve 'Şimdi çalıştır' ile güncelleme gösterir", async () => {
+    const job = {
+      id: "cron_2",
+      name: "Günlük özet",
+      schedule: "her gun 09:00",
+      prompt: "özet çıkar",
+      enabled: true,
+      created_at: Date.UTC(2026, 0, 1),
+      last_run: Date.UTC(2026, 0, 2, 9, 0),
+      last_status: "ok" as const,
+      next_run: Date.UTC(2026, 0, 3, 9, 0),
+      history: [
+        { at: Date.UTC(2026, 0, 2, 9, 0), status: "ok" as const, summary: "özet hazır" },
+        {
+          at: Date.UTC(2026, 0, 1, 9, 0),
+          status: "error" as const,
+          summary: "hata özeti",
+          error: "script çıkış kodu 2",
+        },
+      ],
+    };
+    const updatedJob = {
+      ...job,
+      last_run: Date.UTC(2026, 0, 3, 9, 0),
+      history: [
+        { at: Date.UTC(2026, 0, 3, 9, 0), status: "ok" as const, summary: "yeni çıktı" },
+        ...job.history,
+      ],
+    };
+    const listCron = mock(async () => [job]);
+    const runCron = mock(async (id: string) => ({
+      job: updatedJob,
+      result: { jobId: id, ok: true, output: "yeni çıktı" },
+    }));
+    render(
+      <SettingsPanel
+        config={fullConfig}
+        open={true}
+        onClose={() => {}}
+        onSave={async () => {}}
+        listCron={listCron}
+        runCron={runCron}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Zamanlanmış" }));
+    await screen.findByText("Günlük özet");
+    expect(screen.getByText(/son çalışma:/)).toBeTruthy();
+    expect(screen.getByText(/durum: ok/)).toBeTruthy();
+    const history = screen.getByLabelText("Çalıştırma geçmişi: Günlük özet");
+    expect(history.textContent).toContain("özet hazır");
+    expect(history.textContent).toContain("başarılı");
+    expect(history.textContent).toContain("hata");
+    expect(history.textContent).toContain("script çıkış kodu 2");
+
+    fireEvent.click(screen.getByRole("button", { name: "Şimdi çalıştır: Günlük özet" }));
+    await waitFor(() => expect(runCron).toHaveBeenCalledWith("cron_2"));
+    await screen.findByText("Görev çalıştırıldı: Günlük özet");
+    expect(screen.getByText("yeni çıktı")).toBeTruthy();
+  });
+
   test("Gateway sekmesi Telegram durumunu gösterir ve ayarları kaydeder; token değeri yok", async () => {
     const saved: ConfigUpdate[] = [];
     render(
@@ -693,7 +857,7 @@ describe("ToolCard", () => {
     expect(onApproval.mock.calls[2]).toEqual([baseTool, { approved: true, remember: true }]);
   });
 
-  test("çıktı başlığa tıklayınca açılır/kapanır; denied etiketi", () => {
+  test("hata otomatik açılır ve kırmızı vurgulanır; kapatılıp açılabilir; denied etiketi", () => {
     const tool: UiToolCall = {
       id: "c2",
       name: "read_file",
@@ -702,14 +866,21 @@ describe("ToolCard", () => {
       output: "Dosya bulunamadı: /tmp/a.txt",
       summary: "hata",
     };
-    const { rerender } = render(
+    const { container, rerender } = render(
       <ToolCard tool={tool} onApproval={() => {}} onOpenArtifact={() => {}} />,
     );
-    expect(screen.getByText("hata")).toBeTruthy();
+    expect(screen.getByText("hata", { selector: ".tool-status" })).toBeTruthy();
+    expect(container.querySelector(".tool-card")?.className).toContain("tool-is-error");
+    expect(screen.getByRole("button", { name: /read_file/ }).getAttribute("aria-expanded")).toBe(
+      "true",
+    );
+    expect(screen.getByText(/Dosya bulunamadı/)).toBeTruthy();
+    expect(screen.getByText("hata", { selector: ".tool-summary" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /read_file/ }));
     expect(screen.queryByText(/Dosya bulunamadı/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /read_file/ }));
     expect(screen.getByText(/Dosya bulunamadı/)).toBeTruthy();
-    expect(screen.getByText("hata", { selector: ".tool-summary" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /read_file/ }));
     expect(screen.queryByText(/Dosya bulunamadı/)).toBeNull();
 
@@ -724,6 +895,56 @@ describe("ToolCard", () => {
     expect(screen.getByRole("button", { name: /read_file/ }).getAttribute("aria-expanded")).toBe(
       "false",
     );
+  });
+
+  test("başarılı tool tek satır özet (ad, argüman, ✓) gösterir; tıklayınca argüman ve çıktı açılır", () => {
+    const tool: UiToolCall = {
+      id: "c4",
+      name: "read_file",
+      args: { path: "agent.ts" },
+      status: "done",
+      output: "export const x = 1;",
+    };
+    render(<ToolCard tool={tool} onApproval={() => {}} onOpenArtifact={() => {}} />);
+    const button = screen.getByRole("button", { name: /read_file/ });
+    expect(button.textContent).toContain("read_file");
+    expect(button.textContent).toContain("agent.ts");
+    expect(button.textContent).toContain("✓");
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText(/export const x = 1/)).toBeNull();
+    expect(screen.queryByLabelText("read_file argümanları")).toBeNull();
+
+    fireEvent.click(button);
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByLabelText("read_file argümanları").textContent).toContain('"path": "agent.ts"');
+    expect(screen.getByText(/export const x = 1/)).toBeTruthy();
+  });
+
+  test("çalışırken hata durumuna geçen tool otomatik açılır", () => {
+    const base: UiToolCall = {
+      id: "c5",
+      name: "terminal",
+      args: { command: "bun test" },
+      status: "running",
+    };
+    const { rerender } = render(
+      <ToolCard tool={base} onApproval={() => {}} onOpenArtifact={() => {}} />,
+    );
+    expect(screen.getByRole("button", { name: /terminal/ }).getAttribute("aria-expanded")).toBe(
+      "false",
+    );
+    rerender(
+      <ToolCard
+        tool={{ ...base, status: "error", output: "exit_code: 1\n1 fail" }}
+        onApproval={() => {}}
+        onOpenArtifact={() => {}}
+      />,
+    );
+    expect(screen.getByRole("button", { name: /terminal/ }).getAttribute("aria-expanded")).toBe(
+      "true",
+    );
+    expect(screen.getByRole("button", { name: /terminal/ }).textContent).toContain("✗");
+    expect(screen.getByText(/1 fail/)).toBeTruthy();
   });
 
   test("write_file artifact'ını argümanlardan türetip açar", () => {
@@ -784,10 +1005,17 @@ describe("SubagentCard", () => {
     expect(screen.getByText("kodcu")).toBeTruthy();
     expect(screen.getByText("bitti")).toBeTruthy();
     expect(screen.getByText("3 tur")).toBeTruthy();
+    // Kapalıyken tek satır özet görünür, ayrıntı gövdesi gizlidir.
+    expect(screen.getByText(/özet: a\.txt yazıldı/)).toBeTruthy();
     expect(screen.queryByText("a.txt yazıldı")).toBeNull();
+    expect(screen.getByRole("button", { name: "Özeti göster" }).getAttribute("aria-expanded")).toBe(
+      "false",
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "Özeti göster" }));
     expect(screen.getByText("a.txt yazıldı")).toBeTruthy();
+    const detail = screen.getByLabelText("kodcu ayrıntıları");
+    expect(detail.textContent).toContain("dosya yaz");
     fireEvent.click(screen.getByRole("button", { name: "Özeti gizle" }));
     expect(screen.queryByText("a.txt yazıldı")).toBeNull();
   });
@@ -808,6 +1036,13 @@ describe("SubagentCard", () => {
     );
     expect(screen.getByText("hata")).toBeTruthy();
     expect(screen.getByText("tur bütçesi doldu")).toBeTruthy();
+    // Hatalı alt agent ayrıntıları otomatik açık gelir.
+    expect(screen.getByRole("button", { name: "Özeti gizle" }).getAttribute("aria-expanded")).toBe(
+      "true",
+    );
+    const detail = screen.getByLabelText("testci ayrıntıları");
+    expect(detail.textContent).toContain("testleri çalıştır");
+    expect(detail.textContent).toContain("tur bütçesi doldu");
   });
 });
 

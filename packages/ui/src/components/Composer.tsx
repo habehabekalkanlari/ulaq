@@ -12,6 +12,8 @@ export interface ComposerProps {
   onSend(text: string, images: string[]): void;
   onStop(): void;
   streaming: boolean;
+  /** Onay bekleyen iş varken yeni mesaj gönderilebilir (akış bloklamaz). */
+  approvalPending?: boolean;
   disabled?: boolean;
 }
 
@@ -31,6 +33,7 @@ export default function Composer({
   onSend,
   onStop,
   streaming,
+  approvalPending = false,
   disabled,
 }: ComposerProps) {
   const [text, setText] = useState("");
@@ -47,9 +50,11 @@ export default function Composer({
     el.style.height = `${next}px`;
   }, [text]);
 
+  const canSend = !disabled && (!streaming || approvalPending);
+
   const submit = () => {
     const trimmed = text.trim();
-    if (streaming || disabled) return;
+    if (!canSend) return;
     if (!trimmed && images.length === 0) return;
     onSend(trimmed, images);
     setText("");
@@ -152,7 +157,7 @@ export default function Composer({
               className="icon-btn attach-btn"
               aria-label="Görsel ekle"
               title="Görsel ekle"
-              disabled={disabled || streaming}
+              disabled={!canSend}
               onClick={() => fileRef.current?.click()}
             >
               <span aria-hidden="true">＋</span>
@@ -174,17 +179,7 @@ export default function Composer({
 
           <div className="composer-right">
             <span className="composer-hint">Enter gönder · Shift+Enter yeni satır</span>
-            {streaming ? (
-              <button
-                type="button"
-                className="send-btn stop-btn"
-                aria-label="Durdur"
-                title="Durdur"
-                onClick={onStop}
-              >
-                <span aria-hidden="true">■</span>
-              </button>
-            ) : (
+            {canSend && (
               <button
                 type="submit"
                 className="send-btn"
@@ -193,6 +188,17 @@ export default function Composer({
                 disabled={disabled || (!text.trim() && images.length === 0)}
               >
                 <span aria-hidden="true">↑</span>
+              </button>
+            )}
+            {streaming && (
+              <button
+                type="button"
+                className="send-btn stop-btn"
+                aria-label="Durdur"
+                title="Durdur"
+                onClick={onStop}
+              >
+                <span aria-hidden="true">■</span>
               </button>
             )}
           </div>

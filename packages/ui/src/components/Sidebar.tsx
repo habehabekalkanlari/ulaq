@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { SearchResult, SessionSummary } from "../types";
+import type { ActivityInfo, SearchResult, SessionSummary } from "../types";
 
 export interface SidebarProps {
   sessions: SessionSummary[];
@@ -11,9 +11,36 @@ export interface SidebarProps {
   onDelete(id: string): void;
   onRename?: (id: string, title: string) => void | Promise<void>;
   onSearch?: (query: string) => Promise<SearchResult[]>;
+  /** Aktivite sekmesi için canlı iş listesi kaynağı. */
+  loadActivity?: () => Promise<ActivityInfo[]>;
+  /** Aktivite yoklama aralığı (ms); varsayılan 1500. */
+  activityPollMs?: number;
   /** Mobil çekmecede paneli kapatmak için (masaüstünde gizli buton). */
   onClose?: () => void;
 }
+
+function formatDuration(ms: number): string {
+  const total = Math.max(0, Math.round(ms / 1000));
+  if (total < 60) return `${total} sn`;
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  if (minutes < 60) return `${minutes} dk ${seconds} sn`;
+  const hours = Math.floor(minutes / 60);
+  return `${hours} sa ${minutes % 60} dk`;
+}
+
+function formatActivityTime(ms: number): string {
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+const ACTIVITY_LABEL: Record<ActivityInfo["status"], string> = {
+  running: "çalışıyor",
+  done: "bitti",
+  error: "hata",
+  waiting_approval: "onay bekliyor",
+};
 
 function formatWhen(ms: number): string {
   const d = new Date(ms);
@@ -41,13 +68,20 @@ export default function Sidebar({
   onDelete,
   onRename,
   onSearch,
+  loadActivity,
+  activityPollMs = 1500,
   onClose,
 }: SidebarProps) {
+  const [view, setView] = useState<"chats" | "activity">("chats");
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResult[] | null>(null);
   const [searching, setSearching] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftTitle, setDraftTitle] = useState("");
+  const [activities, setActivities] = useState<ActivityInfo[]>([]);
+  const [activityLoading, setActivityLoading] = useState(false);
+  const [activityError, setActivityError] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
 
   const startRename = (s: SessionSummary) => {
     setEditingId(s.id);
@@ -96,6 +130,36 @@ export default function Sidebar({
     };
   }, [query, onSearch]);
 
+  useEffect(() => {
+    if (view !== "activity") return;
+    let cancelled = false;
+    setNow(Date.now());
+    const refresh = async () => {
+      try {
+        const list = loadActivity ? await loadActivity() : [];
+        if (!cancelled) {
+          setActivities(list);
+          setActivityError(null);
+        }
+      } catch (err) {
+        if (!cancelled) setActivityError((err as Error).message || "Aktivite yüklenemedi.");
+      } finally {
+        if (!cancelled) setActivityLoading(false);
+      }
+    };
+    setActivityLoading(true);
+    void refresh();
+    const poll = setInterval(() => {
+      void refresh();
+    }, activityPollMs);
+    const tick = setInterval(() => setNow(Date.now()), 1000);
+    return () => {
+      cancelled = true;
+      clearInterval(poll);
+      clearInterval(tick);
+    };
+  }, [view, loadActivity, activityPollMs]);
+
   const searchActive = query.trim().length > 0;
 
   return (
@@ -123,137 +187,211 @@ export default function Sidebar({
         <span aria-hidden="true">＋</span> Yeni sohbet
       </button>
 
-      <div className="sidebar-search" role="search">
-        <input
-          type="search"
-          aria-label="Sohbetlerde ara"
-          placeholder="Sohbetlerde ara…"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        {searchActive && (
-          <button
-            type="button"
-            className="search-clear"
-            aria-label="Aramayı temizle"
-            onClick={() => setQuery("")}
-          >
-            ×
-          </button>
-        )}
+      <div className="sidebar-tabs" role="tablist" aria-label="Kenar çubuğu sekmeleri">
+        <button
+          type="button"
+          role="tab"
+          id="sidebar-tab-chats"
+          aria-selected={view === "chats"}
+          aria-controls="sidebar-panel-chats"
+          className={`sidebar-tab${view === "chats" ? " active" : ""}`}
+          onClick={() => setView("chats")}
+        >
+          Sohbetler
+        </button>
+        <button
+          type="button"
+          role="tab"
+          id="sidebar-tab-activity"
+          aria-selected={view === "activity"}
+          aria-controls="sidebar-panel-activity"
+          className={`sidebar-tab${view === "activity" ? " active" : ""}`}
+          onClick={() => setView("activity")}
+        >
+          Aktivite
+        </button>
       </div>
 
-      <div className="session-list">
-        {searchActive ? (
-          <div className="search-results" aria-label="Arama sonuçları">
-            {searching && results === null ? (
-              <div className="session-empty">Aranıyor…</div>
-            ) : results && results.length > 0 ? (
-              results.map((r) => (
+      {view === "activity" ? (
+        <div
+          className="activity-list"
+          id="sidebar-panel-activity"
+          role="tabpanel"
+          aria-labelledby="sidebar-tab-activity"
+        >
+          {activityError && (
+            <div className="activity-error" role="alert">
+              {activityError}
+            </div>
+          )}
+          {activityLoading && activities.length === 0 ? (
+            <div className="session-empty">Aktivite yükleniyor…</div>
+          ) : activities.length === 0 ? (
+            <div className="session-empty">Henüz aktivite yok.</div>
+          ) : (
+            activities.map((a) => {
+              const duration =
+                a.status === "running" || a.status === "waiting_approval"
+                  ? Math.max(0, now - a.startedAt)
+                  : a.durationMs ?? Math.max(0, (a.finishedAt ?? now) - a.startedAt);
+              return (
                 <button
-                  key={`${r.session_id}-${r.message_id}`}
+                  key={a.id}
                   type="button"
-                  className="search-result"
-                  onClick={() => onSelect(r.session_id)}
+                  className={`activity-item activity-${a.status}`}
+                  aria-label={`Aktivite: ${a.title}`}
+                  onClick={() => onSelect(a.sessionId)}
                 >
-                  <span className="search-result-title">{r.session_title}</span>
-                  <span className="search-result-snippet">{stripMarks(r.snippet)}</span>
+                  <span className="activity-head">
+                    <span className="activity-title">{a.title}</span>
+                    <span className={`activity-status ${a.status}`}>
+                      {ACTIVITY_LABEL[a.status]}
+                    </span>
+                  </span>
+                  <span className="activity-meta">
+                    başlangıç {formatActivityTime(a.startedAt)} · {formatDuration(duration)}
+                  </span>
+                  {a.error && <span className="activity-detail">{a.error}</span>}
                 </button>
-              ))
-            ) : (
-              <div className="session-empty">Sonuç bulunamadı</div>
+              );
+            })
+          )}
+        </div>
+      ) : (
+        <>
+          <div className="sidebar-search" role="search">
+            <input
+              type="search"
+              aria-label="Sohbetlerde ara"
+              placeholder="Sohbetlerde ara…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            {searchActive && (
+              <button
+                type="button"
+                className="search-clear"
+                aria-label="Aramayı temizle"
+                onClick={() => setQuery("")}
+              >
+                ×
+              </button>
             )}
           </div>
-        ) : sessions.length === 0 ? (
-          <div className="session-empty">Henüz sohbet yok. Yeni bir sohbet başlatın.</div>
-        ) : (
-          sessions.map((s) => (
-            <div
-              key={s.id}
-              className={`session-item${s.id === currentId ? " active" : ""}`}
-            >
-              {editingId === s.id ? (
-                <form
-                  className="session-rename"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    submitRename(s);
-                  }}
-                >
-                  <input
-                    className="session-rename-input"
-                    aria-label="Oturum başlığı"
-                    value={draftTitle}
-                    autoFocus
-                    onChange={(e) => setDraftTitle(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Escape") cancelRename();
-                    }}
-                  />
-                  <button
-                    type="submit"
-                    className="session-action session-rename-save"
-                    aria-label="Kaydet"
-                    title="Kaydet"
-                    disabled={!draftTitle.trim()}
-                  >
-                    ✓
-                  </button>
-                  <button
-                    type="button"
-                    className="session-action"
-                    aria-label="Vazgeç"
-                    title="Vazgeç"
-                    onClick={cancelRename}
-                  >
-                    ×
-                  </button>
-                </form>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    className="session-open"
-                    aria-current={s.id === currentId ? "page" : undefined}
-                    onClick={() => onSelect(s.id)}
-                  >
-                    <span className="session-title">{s.title}</span>
-                    <span className="session-meta">
-                      {formatWhen(s.updated_at)} · {s.message_count} mesaj
-                    </span>
-                  </button>
-                  {onRename && (
+
+          <div className="session-list" id="sidebar-panel-chats" role="tabpanel" aria-labelledby="sidebar-tab-chats">
+            {searchActive ? (
+              <div className="search-results" aria-label="Arama sonuçları">
+                {searching && results === null ? (
+                  <div className="session-empty">Aranıyor…</div>
+                ) : results && results.length > 0 ? (
+                  results.map((r) => (
                     <button
+                      key={`${r.session_id}-${r.message_id}`}
                       type="button"
-                      className="session-rename-btn"
-                      aria-label={`Yeniden adlandır: ${s.title}`}
-                      title="Sohbeti yeniden adlandır"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        startRename(s);
+                      className="search-result"
+                      onClick={() => onSelect(r.session_id)}
+                    >
+                      <span className="search-result-title">{r.session_title}</span>
+                      <span className="search-result-snippet">{stripMarks(r.snippet)}</span>
+                    </button>
+                  ))
+                ) : (
+                  <div className="session-empty">Sonuç bulunamadı</div>
+                )}
+              </div>
+            ) : sessions.length === 0 ? (
+              <div className="session-empty">Henüz sohbet yok. Yeni bir sohbet başlatın.</div>
+            ) : (
+              sessions.map((s) => (
+                <div
+                  key={s.id}
+                  className={`session-item${s.id === currentId ? " active" : ""}`}
+                >
+                  {editingId === s.id ? (
+                    <form
+                      className="session-rename"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        submitRename(s);
                       }}
                     >
-                      ✎
-                    </button>
+                      <input
+                        className="session-rename-input"
+                        aria-label="Oturum başlığı"
+                        value={draftTitle}
+                        autoFocus
+                        onChange={(e) => setDraftTitle(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Escape") cancelRename();
+                        }}
+                      />
+                      <button
+                        type="submit"
+                        className="session-action session-rename-save"
+                        aria-label="Kaydet"
+                        title="Kaydet"
+                        disabled={!draftTitle.trim()}
+                      >
+                        ✓
+                      </button>
+                      <button
+                        type="button"
+                        className="session-action"
+                        aria-label="Vazgeç"
+                        title="Vazgeç"
+                        onClick={cancelRename}
+                      >
+                        ×
+                      </button>
+                    </form>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className="session-open"
+                        aria-current={s.id === currentId ? "page" : undefined}
+                        onClick={() => onSelect(s.id)}
+                      >
+                        <span className="session-title">{s.title}</span>
+                        <span className="session-meta">
+                          {formatWhen(s.updated_at)} · {s.message_count} mesaj
+                        </span>
+                      </button>
+                      {onRename && (
+                        <button
+                          type="button"
+                          className="session-rename-btn"
+                          aria-label={`Yeniden adlandır: ${s.title}`}
+                          title="Sohbeti yeniden adlandır"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            startRename(s);
+                          }}
+                        >
+                          ✎
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="session-delete"
+                        aria-label={`Sil: ${s.title}`}
+                        title="Sohbeti sil"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onDelete(s.id);
+                        }}
+                      >
+                        ×
+                      </button>
+                    </>
                   )}
-                  <button
-                    type="button"
-                    className="session-delete"
-                    aria-label={`Sil: ${s.title}`}
-                    title="Sohbeti sil"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onDelete(s.id);
-                    }}
-                  >
-                    ×
-                  </button>
-                </>
-              )}
-            </div>
-          ))
-        )}
-      </div>
+                </div>
+              ))
+            )}
+          </div>
+        </>
+      )}
 
       <div className="sidebar-footer">
         <span className={`status-dot ${connected ? "ok" : "err"}`} aria-hidden="true" />

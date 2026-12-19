@@ -1,8 +1,10 @@
 import type {
+  ActivityInfo,
   ApprovalDecision,
   ChatMessagePart,
   ConfigUpdate,
   CronJobInfo,
+  CronRunResultInfo,
   MemoryData,
   ModelTestInput,
   ModelTestResult,
@@ -174,6 +176,14 @@ export const api = {
 
   async deleteCron(id: string): Promise<void> {
     await request(`/api/cron/${encodeURIComponent(id)}`, { method: "DELETE" });
+  },
+
+  async runCron(id: string): Promise<{ job: CronJobInfo; result: CronRunResultInfo }> {
+    return request(`/api/cron/${encodeURIComponent(id)}/run`, { method: "POST" });
+  },
+
+  async listActivity(): Promise<ActivityInfo[]> {
+    return (await request<{ activities: ActivityInfo[] }>("/api/activity")).activities;
   },
 
   async listSessions(): Promise<SessionSummary[]> {
