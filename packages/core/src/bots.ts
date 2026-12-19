@@ -13,14 +13,39 @@ import { MemoryStore } from "./memory";
 import { loadRoles, type RoleDef } from "./roles";
 import { allToolNames } from "./tools";
 
-/** bot-avatars paketindeki gövde tipleriyle aynı küme. */
-export const BOT_AVATAR_TYPES = ["droid", "mech", "alien", "cat", "hexagon", "ghost"] as const;
+/** bot-avatars paketindeki 18 gövdenin tamamı. */
+export const BOT_AVATAR_TYPES = [
+  "clover",
+  "flower",
+  "triangle",
+  "square",
+  "blob",
+  "ghost",
+  "circle",
+  "drop",
+  "star",
+  "droid",
+  "mech",
+  "alien",
+  "hexagon",
+  "cat",
+  "cloud",
+  "pill",
+  "pebble",
+  "puddle",
+] as const;
 export type BotAvatarKind = (typeof BOT_AVATAR_TYPES)[number];
+
+/** bot-avatars yüzey seçenekleri: kürklü ve parlak dahil. */
+export const BOT_AVATAR_SHADINGS = ["fabric", "plastic", "crisp", "smooth", "flat"] as const;
+export type BotAvatarShading = (typeof BOT_AVATAR_SHADINGS)[number];
 
 export interface BotProfile {
   id: string;
   name: string;
   avatar: BotAvatarKind;
+  /** Kürk (fabric) ya da parlak (plastic) gibi yüzey. Eski profillerde fabric. */
+  shading: BotAvatarShading;
   color: string;
   systemPrompt: string;
   /** Boş/null ise ana model kullanılır. */
@@ -38,6 +63,7 @@ export interface BotProfileInput {
   id?: string;
   name: string;
   avatar?: string;
+  shading?: string;
   color?: string;
   systemPrompt?: string;
   model?: string | null;
@@ -129,6 +155,14 @@ function normalizeAvatar(value: unknown): BotAvatarKind {
     : "droid";
 }
 
+/** Kürk varsayılan; bilinmeyen değer kürke düşer. */
+function normalizeShading(value: unknown): BotAvatarShading {
+  const raw = typeof value === "string" ? value.trim().toLowerCase() : "";
+  return (BOT_AVATAR_SHADINGS as readonly string[]).includes(raw)
+    ? (raw as BotAvatarShading)
+    : "fabric";
+}
+
 function normalizeColor(value: unknown, fallback = "#8b929c"): string {
   if (typeof value !== "string") return fallback;
   const color = value.trim();
@@ -174,14 +208,15 @@ const DEFAULT_BOT_SPECS: Array<{
   id: string;
   name: string;
   avatar: BotAvatarKind;
+  shading: BotAvatarShading;
   color: string;
 }> = [
-  { id: "ulaq", name: "Ulaq", avatar: "droid", color: "#e5484d" },
-  { id: "kodcu", name: "Kodcu", avatar: "mech", color: "#c9ccd1" },
-  { id: "elestirmen", name: "Eleştirmen", avatar: "alien", color: "#a1a7b0" },
-  { id: "arastirmaci", name: "Araştırmacı", avatar: "cat", color: "#8b929c" },
-  { id: "testci", name: "Testçi", avatar: "hexagon", color: "#b6bac2" },
-  { id: "hata-avcisi", name: "Hata Avcısı", avatar: "ghost", color: "#9aa0aa" },
+  { id: "ulaq", name: "Ulaq", avatar: "droid", shading: "plastic", color: "#e5484d" },
+  { id: "kodcu", name: "Kodcu", avatar: "mech", shading: "plastic", color: "#c9ccd1" },
+  { id: "elestirmen", name: "Eleştirmen", avatar: "alien", shading: "fabric", color: "#a1a7b0" },
+  { id: "arastirmaci", name: "Araştırmacı", avatar: "cat", shading: "fabric", color: "#8b929c" },
+  { id: "testci", name: "Testçi", avatar: "hexagon", shading: "crisp", color: "#b6bac2" },
+  { id: "hata-avcisi", name: "Hata Avcısı", avatar: "ghost", shading: "fabric", color: "#9aa0aa" },
 ];
 
 function profileToYaml(profile: BotProfile): string {
@@ -189,6 +224,7 @@ function profileToYaml(profile: BotProfile): string {
     id: profile.id,
     name: profile.name,
     avatar: profile.avatar,
+    shading: profile.shading,
     color: profile.color,
     systemPrompt: profile.systemPrompt,
     model: profile.model ?? "",
@@ -225,6 +261,7 @@ function parseProfile(home: string, id: string): BotProfile | null {
     id: rawId,
     name,
     avatar: normalizeAvatar(raw.avatar),
+    shading: normalizeShading(raw.shading),
     color: normalizeColor(raw.color),
     systemPrompt: typeof rawPrompt === "string" ? rawPrompt.trim() : "",
     model: rawModel || null,
@@ -263,6 +300,7 @@ export function ensureDefaultBots(config: Pick<UlaqConfig, "home" | "cwd">): voi
       id: spec.id,
       name: spec.name,
       avatar: spec.avatar,
+      shading: spec.shading,
       color: spec.color,
       systemPrompt:
         spec.id === DEFAULT_BOT_ID
@@ -319,6 +357,7 @@ function validateProfileFields(
 ): {
   name: string;
   avatar: BotAvatarKind;
+  shading: BotAvatarShading;
   color: string;
   systemPrompt: string;
   model: string | null;
@@ -336,6 +375,15 @@ function validateProfileFields(
     if (!(BOT_AVATAR_TYPES as readonly string[]).includes(avatar)) {
       throw new Error(
         `Geçersiz avatar: "${input.avatar}". Seçenekler: ${BOT_AVATAR_TYPES.join(", ")}`,
+      );
+    }
+  }
+
+  if (input.shading !== undefined) {
+    const shading = String(input.shading).trim().toLowerCase();
+    if (!(BOT_AVATAR_SHADINGS as readonly string[]).includes(shading)) {
+      throw new Error(
+        `Geçersiz yüzey: "${input.shading}". Seçenekler: ${BOT_AVATAR_SHADINGS.join(", ")}`,
       );
     }
   }
@@ -390,6 +438,10 @@ function validateProfileFields(
   return {
     name,
     avatar: input.avatar !== undefined ? normalizeAvatar(input.avatar) : (base?.avatar ?? "droid"),
+    shading:
+      input.shading !== undefined
+        ? normalizeShading(input.shading)
+        : (base?.shading ?? "fabric"),
     color: input.color !== undefined ? String(input.color).trim() : (base?.color ?? "#8b929c"),
     systemPrompt,
     model,

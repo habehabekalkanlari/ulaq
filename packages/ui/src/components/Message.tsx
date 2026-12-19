@@ -5,10 +5,12 @@ import {
   activityForItem,
   activityLabel,
   AgentAvatar,
+  avatarShadingFor,
   avatarTypeForProfile,
+  ProgressiveImage,
   StatusOrb,
   toolActivity,
-  usePrefersReducedMotion,
+  useTabHidden,
 } from "./effects";
 import type {
   ApprovalDecision,
@@ -26,6 +28,8 @@ export interface MessageListProps {
   onApproval(tool: UiToolCall, decision: ApprovalDecision): void | Promise<void>;
   onOpenArtifact(artifact: Artifact): void;
   bots?: BotProfileInfo[];
+  /** Ses dinlenirken ana orb "listening" gösterir. */
+  listening?: boolean;
 }
 
 function UserBubble({ item }: { item: UserItem }) {
@@ -70,7 +74,7 @@ function formatArgs(args: Record<string, unknown>): string {
 
 export function ToolCard({ tool, onApproval, onOpenArtifact }: ToolCardProps) {
   const isError = tool.status === "error";
-  const reduced = usePrefersReducedMotion();
+  const hidden = useTabHidden();
   const orbState = toolActivity(tool);
   const [expanded, setExpanded] = useState(isError);
   const artifact = artifactForTool(tool);
@@ -130,14 +134,17 @@ export function ToolCard({ tool, onApproval, onOpenArtifact }: ToolCardProps) {
       {tool.status === "awaiting_approval" && (
         <BorderBeam
           size="pulse-inner"
-          colorVariant="sunset"
-          staticColors
+          colorVariant="colorful"
           theme="dark"
-          active={!reduced}
-          duration={3.2}
-          strength={0.9}
+          active={!hidden}
+          duration={2.2}
+          strength={1}
+          brightness={1.6}
+          saturation={1.5}
+          glowSize={1.6}
           borderRadius={10}
           className="approval-beam"
+          css={`[data-beam="{id}"]::after { padding: 2px !important; }`}
         >
           <div className="approval" role="group" aria-label="Onay isteği">
             <p className="approval-desc">{tool.description ?? "Bu tool çağrısı onay bekliyor."}</p>
@@ -171,7 +178,7 @@ export function ToolCard({ tool, onApproval, onOpenArtifact }: ToolCardProps) {
       {screenshots.length > 0 && tool.status === "done" && (
         <div className="tool-screenshots">
           {screenshots.map((src) => (
-            <img
+            <ProgressiveImage
               key={src}
               className="tool-screenshot"
               src={src}
@@ -314,13 +321,15 @@ export function AssistantBlock({
   bots,
   onApproval,
   onOpenArtifact,
+  listening = false,
 }: {
   item: AssistantItem;
   bots?: BotProfileInfo[];
   onApproval: MessageListProps["onApproval"];
   onOpenArtifact: MessageListProps["onOpenArtifact"];
+  listening?: boolean;
 }) {
-  const activity = activityForItem(item);
+  const activity = activityForItem(item, listening);
   const botId = item.botId ?? "ulaq";
   const bot = bots?.find((b) => b.id === botId);
   const botName = bot?.name ?? item.botName ?? (botId === "ulaq" ? "Ulaq" : botId);
@@ -341,6 +350,8 @@ export function AssistantBlock({
               <AgentAvatar
                 role={botId}
                 type={bot ? avatarTypeForProfile(bot.avatar) : undefined}
+                shading={bot ? avatarShadingFor(bot.shading) : undefined}
+                color={bot?.color}
                 active={Boolean(item.streaming)}
                 size={24}
                 idleMs={120_000}
@@ -409,6 +420,7 @@ export default function MessageList({
   onApproval,
   onOpenArtifact,
   bots,
+  listening = false,
 }: MessageListProps) {
   return (
     <div className="messages" role="log" aria-label="Sohbet">
@@ -422,6 +434,7 @@ export default function MessageList({
             bots={bots}
             onApproval={onApproval}
             onOpenArtifact={onOpenArtifact}
+            listening={listening}
           />
         ),
       )}

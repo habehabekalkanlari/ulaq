@@ -1,6 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { BorderBeam } from "border-beam";
 import type { ActivityInfo, BotProfileInfo, SearchResult, SessionSummary } from "../types";
-import { AgentAvatar, avatarTypeForProfile, useIdleSleep } from "./effects";
+import {
+  AgentAvatar,
+  avatarShadingFor,
+  avatarTypeForProfile,
+  LiquidAvatarGroup,
+  LiquidItem,
+  useIdleSleep,
+  useTabHidden,
+} from "./effects";
 
 export interface SidebarProps {
   sessions: SessionSummary[];
@@ -76,6 +85,7 @@ function BotRow({
   idleMs: number;
   onSelect?: (id: string) => void;
 }) {
+  const hidden = useTabHidden();
   const idle = useIdleSleep(working, bot.enabled ? idleMs : 0);
   const status = !bot.enabled ? "pasif" : working ? "çalışıyor" : idle ? "uyuyor" : "boş";
   const dataStatus = !bot.enabled ? "disabled" : working ? "working" : idle ? "sleeping" : "idle";
@@ -92,6 +102,8 @@ function BotRow({
     >
       <AgentAvatar
         type={avatarTypeForProfile(bot.avatar)}
+        shading={avatarShadingFor(bot.shading)}
+        color={bot.color}
         active={working && bot.enabled}
         idleMs={bot.enabled ? idleMs : 0}
         size={24}
@@ -106,6 +118,25 @@ function BotRow({
         style={{ backgroundColor: bot.color }}
         aria-hidden="true"
       />
+      {selected && (
+        <BorderBeam
+          size="pulse-inner"
+          colorVariant="colorful"
+          theme="dark"
+          active={!hidden}
+          duration={2.2}
+          strength={1}
+          brightness={1.6}
+          saturation={1.5}
+          glowSize={1.6}
+          borderRadius={12}
+          className="bot-active-beam"
+          css={`[data-beam="{id}"]::after { padding: 2px !important; }`}
+          aria-hidden="true"
+        >
+          <span className="bot-active-beam-body" />
+        </BorderBeam>
+      )}
     </button>
   );
 }
@@ -144,6 +175,7 @@ export default function Sidebar({
   const [activityLoading, setActivityLoading] = useState(false);
   const [activityError, setActivityError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const hidden = useTabHidden();
 
   const startRename = (s: SessionSummary) => {
     setEditingId(s.id);
@@ -285,16 +317,28 @@ export default function Sidebar({
 
       {bots && bots.length > 0 && (
         <div className="bot-list" aria-label="Botlar">
-          {bots.map((bot) => (
-            <BotRow
-              key={bot.id}
-              bot={bot}
-              selected={activeBotId === bot.id}
-              working={workingBots.has(bot.id)}
-              idleMs={botIdleMs}
-              onSelect={onSelectBot}
-            />
-          ))}
+          <LiquidAvatarGroup>
+            {bots.map((bot) => {
+              const selected = activeBotId === bot.id;
+              return (
+                <LiquidItem
+                  key={bot.id}
+                  x={selected ? 10 : 0}
+                  y={selected ? -2 : 0}
+                  transition="bouncy"
+                  className="bot-liquid-item"
+                >
+                  <BotRow
+                    bot={bot}
+                    selected={selected}
+                    working={workingBots.has(bot.id)}
+                    idleMs={botIdleMs}
+                    onSelect={onSelectBot}
+                  />
+                </LiquidItem>
+              );
+            })}
+          </LiquidAvatarGroup>
         </div>
       )}
 
@@ -371,13 +415,28 @@ export default function Sidebar({
       ) : (
         <>
           <div className="sidebar-search" role="search">
-            <input
-              type="search"
-              aria-label="Sohbetlerde ara"
-              placeholder="Sohbetlerde ara…"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
+            <BorderBeam
+              size="line"
+              colorVariant="colorful"
+              theme="dark"
+              active={!hidden}
+              duration={2.2}
+              strength={1}
+              brightness={1.6}
+              saturation={1.5}
+              glowSize={1.6}
+              hueRange={60}
+              borderRadius={10}
+              className={searchActive ? "search-beam active" : "search-beam"}
+            >
+              <input
+                type="search"
+                aria-label="Sohbetlerde ara"
+                placeholder="Sohbetlerde ara…"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </BorderBeam>
             {searchActive && (
               <button
                 type="button"

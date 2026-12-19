@@ -1636,6 +1636,7 @@ describe("SettingsPanel Botlar sekmesi", () => {
     fireEvent.click(screen.getByRole("button", { name: "Botu düzenle: Kodcu" }));
     expect((screen.getByLabelText("Bot adı") as HTMLInputElement).value).toBe("Kodcu");
     expect((screen.getByLabelText("Avatar") as HTMLSelectElement).value).toBe("mech");
+    expect((screen.getByLabelText("Yüzey") as HTMLSelectElement).value).toBe("fabric");
     expect((screen.getByLabelText("Renk") as HTMLInputElement).value).toBe("#c9ccd1");
     expect((screen.getByLabelText("Model") as HTMLSelectElement).value).toBe("model-b");
     expect((screen.getByLabelText("Onay modu") as HTMLSelectElement).value).toBe("ask");
@@ -1643,10 +1644,12 @@ describe("SettingsPanel Botlar sekmesi", () => {
       "Kod prompt",
     );
     expect((screen.getByLabelText("Fallback zinciri") as HTMLInputElement).value).toBe("model-c");
+    expect(screen.getByRole("img", { name: "Avatar önizleme" })).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText("Bot adı"), { target: { value: "Kodcu Yeni" } });
     fireEvent.change(screen.getByLabelText("Avatar"), { target: { value: "ghost" } });
-    fireEvent.change(screen.getByLabelText("Renk"), { target: { value: "#010203" } });
+    fireEvent.change(screen.getByLabelText("Yüzey"), { target: { value: "plastic" } });
+    fireEvent.click(screen.getByRole("button", { name: "Renk seç: #f76808" }));
     fireEvent.change(screen.getByLabelText("Model"), { target: { value: "model-c" } });
     fireEvent.change(screen.getByLabelText("Onay modu"), { target: { value: "auto" } });
     fireEvent.change(screen.getByLabelText("Sistem promptu"), {
@@ -1660,7 +1663,8 @@ describe("SettingsPanel Botlar sekmesi", () => {
     expect(updateBot).toHaveBeenCalledWith("kodcu", {
       name: "Kodcu Yeni",
       avatar: "ghost",
-      color: "#010203",
+      shading: "plastic",
+      color: "#f76808",
       systemPrompt: "Yeni sistem promptu",
       model: "model-c",
       fallback: ["model-a"],
@@ -1687,6 +1691,7 @@ describe("SettingsPanel Botlar sekmesi", () => {
       expect.objectContaining({
         name: "Yeni Bot",
         avatar: "cat",
+        shading: "fabric",
         color: "#abcdef",
         model: "model-a",
         approvalMode: "deny",

@@ -1,16 +1,20 @@
-import { afterEach, describe, expect, test } from "bun:test";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, mock, test } from "bun:test";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import Composer from "../components/Composer";
 import { ToolCard } from "../components/Message";
 import {
   activityForItem,
   activityLabel,
   AgentAvatar,
+  avatarShadingFor,
   avatarStateFor,
+  avatarTypeForProfile,
   avatarTypeForRole,
   BrandMark,
+  ProgressiveImage,
   StatusOrb,
   toolActivity,
+  WaveTransition,
 } from "../components/effects";
 import type { AssistantItem, UiToolCall } from "../types";
 
@@ -46,7 +50,7 @@ describe("thinking-orbs durum eşlemesi", () => {
     expect(activityForItem(assistant())).toBe("breathing");
   });
 
-  test("web_search searching, terminal/dosya working", () => {
+  test("web_search searching, terminal working, dosya düzenleme shaping", () => {
     expect(
       activityForItem(
         assistant({ tools: [tool({ id: "w1", name: "web_search", status: "running" })] }),
@@ -61,15 +65,15 @@ describe("thinking-orbs durum eşlemesi", () => {
       activityForItem(
         assistant({ tools: [tool({ id: "f1", name: "write_file", status: "pending" })] }),
       ),
-    ).toBe("working");
+    ).toBe("shaping");
   });
 
-  test("onay beklerken listening, fallback sırasında connecting", () => {
+  test("onay beklerken breathing, fallback sırasında connecting", () => {
     expect(
       activityForItem(
         assistant({ tools: [tool({ id: "a1", status: "awaiting_approval" })] }),
       ),
-    ).toBe("listening");
+    ).toBe("breathing");
     expect(
       activityForItem(assistant({ fallbackNote: "Yedek modele geçildi: ana → yedek" })),
     ).toBe("connecting");
@@ -78,10 +82,16 @@ describe("thinking-orbs durum eşlemesi", () => {
     );
   });
 
+  test("dinleme durumu orb'u listening yapar", () => {
+    expect(activityForItem(assistant(), true)).toBe("listening");
+    expect(activityForItem(assistant({ text: "cevap" }), true)).toBe("listening");
+  });
+
   test("toolActivity aktif durum dışında orb göstermez", () => {
     expect(toolActivity(tool({ name: "web_search", status: "running" }))).toBe("searching");
     expect(toolActivity(tool({ name: "terminal", status: "running" }))).toBe("working");
-    expect(toolActivity(tool({ status: "awaiting_approval" }))).toBe("listening");
+    expect(toolActivity(tool({ name: "write_file", status: "running" }))).toBe("shaping");
+    expect(toolActivity(tool({ status: "awaiting_approval" }))).toBe("breathing");
     expect(toolActivity(tool({ status: "done" }))).toBeNull();
     expect(toolActivity(tool({ status: "error" }))).toBeNull();
     expect(toolActivity(tool({ status: "denied" }))).toBeNull();
@@ -93,7 +103,8 @@ describe("thinking-orbs durum eşlemesi", () => {
     expect(orb.tagName).toBe("CANVAS");
     expect(orb.getAttribute("style")).toContain("width: 64px");
     expect(container.querySelector('[data-orb-state="searching"]')).toBeTruthy();
-    expect(activityLabel("listening")).toBe("Onay bekliyor");
+    expect(activityLabel("listening")).toBe("Dinliyor");
+    expect(activityLabel("breathing")).toBe("Onay bekliyor");
   });
 });
 
@@ -105,6 +116,17 @@ describe("bot-avatars eşlemesi", () => {
     expect(avatarTypeForRole("testci")).toBe("hexagon");
     expect(avatarTypeForRole("hata-avcisi")).toBe("ghost");
     expect(avatarTypeForRole("bilinmeyen-rol")).toBe("droid");
+  });
+
+  test("profil gövdesi 18 gövdeyi tanır; bilinmeyen droid, yüzey kürke düşer", () => {
+    expect(avatarTypeForProfile("puddle")).toBe("puddle");
+    expect(avatarTypeForProfile("clover")).toBe("clover");
+    expect(avatarTypeForProfile("bilinmeyen")).toBe("droid");
+    expect(avatarTypeForProfile(undefined)).toBe("droid");
+    expect(avatarShadingFor("plastic")).toBe("plastic");
+    expect(avatarShadingFor("crisp")).toBe("crisp");
+    expect(avatarShadingFor("bilinmeyen")).toBe("fabric");
+    expect(avatarShadingFor(undefined)).toBe("fabric");
   });
 
   test("durum active iken working, boşta default, uzun boşta sleeping", () => {
@@ -146,7 +168,7 @@ describe("border-beam ve metal-fx sarmalayıcıları", () => {
     expect(container.querySelector(".brand-metal")).toBeTruthy();
   });
 
-  test("composer beam'ı yalnızca akış sırasında ve ayarlar kapalıyken aktiftir", () => {
+  test("composer beam'ı her zaman colorful ve tam güçte akar", () => {
     const base = {
       models,
       model: "a",
@@ -154,32 +176,16 @@ describe("border-beam ve metal-fx sarmalayıcıları", () => {
       onSend: () => {},
       onStop: () => {},
     };
-    const { container, rerender } = render(<Composer {...base} streaming={false} />);
-    const beam = () => container.querySelector("[data-beam].composer-beam");
-    expect(beam()).toBeTruthy();
-    expect(beam()?.hasAttribute("data-active")).toBe(false);
-
-    rerender(<Composer {...base} streaming={true} />);
-    expect(beam()?.hasAttribute("data-active")).toBe(true);
-
-    rerender(<Composer {...base} streaming={true} settingsOpen={true} />);
-    expect(beam()?.hasAttribute("data-active")).toBe(false);
+    const { container } = render(<Composer {...base} streaming={false} />);
+    const beam = container.querySelector("[data-beam].composer-beam") as HTMLElement | null;
+    expect(beam).toBeTruthy();
+    expect(beam?.hasAttribute("data-active")).toBe(true);
+    expect(beam?.style.getPropertyValue("--beam-strength")).toBe("1");
   });
 
-  test("prefers-reduced-motion açıkken composer beam pasif kalır", () => {
-    const original = window.matchMedia;
-    window.matchMedia = ((query: string) => ({
-      matches: query.includes("prefers-reduced-motion: reduce"),
-      media: query,
-      onchange: null,
-      addEventListener() {},
-      removeEventListener() {},
-      addListener() {},
-      removeListener() {},
-      dispatchEvent() {
-        return false;
-      },
-    })) as typeof window.matchMedia;
+  test("efektler yalnızca sekme gizlenince duraklar", async () => {
+    let hidden = false;
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
     try {
       const { container } = render(
         <Composer
@@ -188,14 +194,24 @@ describe("border-beam ve metal-fx sarmalayıcıları", () => {
           onModelChange={() => {}}
           onSend={() => {}}
           onStop={() => {}}
-          streaming={true}
+          streaming={false}
         />,
       );
-      expect(
-        container.querySelector("[data-beam].composer-beam")?.hasAttribute("data-active"),
-      ).toBe(false);
+      const beam = () => container.querySelector("[data-beam].composer-beam") as HTMLElement | null;
+      expect(beam()?.hasAttribute("data-active")).toBe(true);
+
+      hidden = true;
+      fireEvent(document, new Event("visibilitychange"));
+      await waitFor(() => expect(beam()?.hasAttribute("data-fading")).toBe(true));
+      // Happy-dom CSS animasyonunu oynatmadığı için fade-out bitişini elle bildir.
+      fireEvent.animationEnd(beam()!, { animationName: "beam-fade-out-test" });
+      await waitFor(() => expect(beam()?.hasAttribute("data-active")).toBe(false));
+
+      hidden = false;
+      fireEvent(document, new Event("visibilitychange"));
+      await waitFor(() => expect(beam()?.hasAttribute("data-active")).toBe(true));
     } finally {
-      window.matchMedia = original;
+      delete (document as any).hidden;
     }
   });
 
@@ -231,6 +247,11 @@ describe("border-beam ve metal-fx sarmalayıcıları", () => {
     );
     expect(container.querySelector(".approval-beam[data-beam]")).toBeTruthy();
     expect(container.querySelector(".approval-beam")?.hasAttribute("data-active")).toBe(true);
+    expect(
+      (container.querySelector(".approval-beam") as HTMLElement)?.style.getPropertyValue(
+        "--beam-strength",
+      ),
+    ).toBe("1");
     const orb = screen.getByRole("img", { name: "Onay bekliyor" });
     expect(orb.getAttribute("style")).toContain("width: 20px");
   });
@@ -246,5 +267,69 @@ describe("border-beam ve metal-fx sarmalayıcıları", () => {
     const orb = screen.getByRole("img", { name: "Araştırıyor" });
     expect(orb.getAttribute("style")).toContain("width: 20px");
     expect(container.querySelector(".tool-dot")).toBeNull();
+  });
+});
+
+describe("dalga geçişi ve görsel çözülme", () => {
+  test("WaveTransition WebGL yokken çocukları düz bir sarmalayıcıyla bırakır", () => {
+    const { container } = render(
+      <WaveTransition trigger={1} type="center" className="phx-wave phx-wave-center">
+        <span>içerik</span>
+      </WaveTransition>,
+    );
+    expect(screen.getByText("içerik")).toBeTruthy();
+    expect(container.querySelector(".phx-wave.phx-wave-center")).toBeTruthy();
+  });
+
+  test("ProgressiveImage WebGL yoksa düz görseli hemen gösterir", () => {
+    render(
+      <ProgressiveImage
+        src="/api/screenshots/browser-1.png"
+        alt="Tarayıcı ekran görüntüsü"
+        className="tool-screenshot"
+      />,
+    );
+    const img = screen.getByRole("img", { name: "Tarayıcı ekran görüntüsü" });
+    expect(img.getAttribute("src")).toBe("/api/screenshots/browser-1.png");
+    expect(img.className).toContain("tool-screenshot");
+  });
+});
+
+describe("composer ekle menüsü ve mikrofon", () => {
+  const models = [{ id: "a", label: "Model A" }];
+  const base = {
+    models,
+    model: "a",
+    onModelChange: () => {},
+    onSend: () => {},
+    onStop: () => {},
+    streaming: false,
+  };
+
+  test("+ butonu ekle menüsünü açar, 'Metin yaz' menüyü kapatır", () => {
+    render(<Composer {...base} />);
+    const attach = screen.getByRole("button", { name: "Görsel ekle" });
+    expect(attach.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(attach);
+    expect(attach.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("menu", { name: "Ekle menüsü" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("menuitem", { name: "Metin yaz" }));
+    expect(screen.queryByRole("menu", { name: "Ekle menüsü" })).toBeNull();
+  });
+
+  test("mikrofon butonu dinleme durumunu yansıtır ve micError uyarısını gösterir", () => {
+    const onToggleMic = mock(() => {});
+    const { rerender } = render(
+      <Composer {...base} onToggleMic={onToggleMic} micError="Mikrofon izni verilmedi." />,
+    );
+    expect(screen.getByRole("alert").textContent).toContain("Mikrofon izni verilmedi.");
+
+    fireEvent.click(screen.getByRole("button", { name: "Sesle dinle" }));
+    expect(onToggleMic).toHaveBeenCalledTimes(1);
+
+    rerender(<Composer {...base} onToggleMic={onToggleMic} listening />);
+    const stop = screen.getByRole("button", { name: "Dinlemeyi durdur" });
+    expect(stop.getAttribute("aria-pressed")).toBe("true");
   });
 });

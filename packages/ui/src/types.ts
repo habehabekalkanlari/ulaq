@@ -128,12 +128,34 @@ export interface ServerConfig {
 
 export type ApprovalMode = "ask" | "auto" | "deny";
 
-export type BotAvatarKind = "droid" | "mech" | "alien" | "cat" | "hexagon" | "ghost";
+export type BotAvatarKind =
+  | "clover"
+  | "flower"
+  | "triangle"
+  | "square"
+  | "blob"
+  | "ghost"
+  | "circle"
+  | "drop"
+  | "star"
+  | "droid"
+  | "mech"
+  | "alien"
+  | "hexagon"
+  | "cat"
+  | "cloud"
+  | "pill"
+  | "pebble"
+  | "puddle";
+
+export type BotAvatarShading = "fabric" | "plastic" | "crisp" | "smooth" | "flat";
 
 export interface BotProfileInfo {
   id: string;
   name: string;
   avatar: BotAvatarKind;
+  /** Kürk (fabric) ya da parlak (plastic) gibi yüzey. */
+  shading?: BotAvatarShading;
   color: string;
   systemPrompt: string;
   /** Boş/null ise ana model kullanılır. */
@@ -151,6 +173,7 @@ export interface BotProfileInput {
   id?: string;
   name: string;
   avatar?: BotAvatarKind;
+  shading?: BotAvatarShading;
   color?: string;
   systemPrompt?: string;
   model?: string | null;

@@ -16,7 +16,12 @@ import type {
   ServerConfig,
   SkillInfo,
 } from "../types";
-import { AgentAvatar, avatarTypeForProfile } from "./effects";
+import {
+  AgentAvatar,
+  AVATAR_SHADINGS,
+  avatarShadingFor,
+  avatarTypeForProfile,
+} from "./effects";
 
 export interface SettingsPanelProps {
   config: ServerConfig;
@@ -50,12 +55,38 @@ const TABS = [
 ] as const;
 
 const BOT_AVATARS: Array<{ value: BotProfileInfo["avatar"]; label: string }> = [
+  { value: "clover", label: "Clover" },
+  { value: "flower", label: "Flower" },
+  { value: "triangle", label: "Triangle" },
+  { value: "square", label: "Square" },
+  { value: "blob", label: "Blob" },
+  { value: "ghost", label: "Ghost" },
+  { value: "circle", label: "Circle" },
+  { value: "drop", label: "Drop" },
+  { value: "star", label: "Star" },
   { value: "droid", label: "Droid" },
   { value: "mech", label: "Mech" },
   { value: "alien", label: "Alien" },
-  { value: "cat", label: "Cat" },
   { value: "hexagon", label: "Hexagon" },
-  { value: "ghost", label: "Ghost" },
+  { value: "cat", label: "Cat" },
+  { value: "cloud", label: "Cloud" },
+  { value: "pill", label: "Pill" },
+  { value: "pebble", label: "Pebble" },
+  { value: "puddle", label: "Puddle" },
+];
+
+/** Renk seçicide hazır gelen tonlar; kırmızı vurgu önce. */
+const BOT_COLOR_PRESETS = [
+  "#e5484d",
+  "#f76808",
+  "#f5b041",
+  "#8fbf4d",
+  "#4bb3a5",
+  "#4a8fe0",
+  "#8b6ae0",
+  "#d16aa8",
+  "#c9ccd1",
+  "#8b929c",
 ];
 
 const BOT_APPROVAL_LABEL: Record<ApprovalMode, string> = {
@@ -85,6 +116,7 @@ const ALL_TOOLS = [
 interface BotDraft {
   name: string;
   avatar: BotProfileInfo["avatar"];
+  shading: NonNullable<BotProfileInfo["shading"]>;
   color: string;
   systemPrompt: string;
   model: string;
@@ -98,6 +130,7 @@ function emptyBotDraft(): BotDraft {
   return {
     name: "",
     avatar: "droid",
+    shading: "fabric",
     color: "#8b929c",
     systemPrompt: "",
     model: "",
@@ -736,6 +769,7 @@ export default function SettingsPanel({
     setBotDraft({
       name: bot.name,
       avatar: bot.avatar,
+      shading: bot.shading ?? "fabric",
       color: bot.color,
       systemPrompt: bot.systemPrompt,
       model: bot.model ?? "",
@@ -793,6 +827,7 @@ export default function SettingsPanel({
     const input: BotProfileInput = {
       name,
       avatar: botDraft.avatar,
+      shading: botDraft.shading,
       color,
       systemPrompt: botDraft.systemPrompt.trim(),
       model: botDraft.model || null,
@@ -1299,6 +1334,8 @@ export default function SettingsPanel({
                         <div className="bot-settings-head">
                           <AgentAvatar
                             type={avatarTypeForProfile(bot.avatar)}
+                            shading={avatarShadingFor(bot.shading)}
+                            color={bot.color}
                             active={false}
                             size={28}
                             label={`${bot.name} avatarı`}
@@ -1348,6 +1385,12 @@ export default function SettingsPanel({
                               : "ana model"}
                           </span>
                           <span>
+                            yüzey:{" "}
+                            {AVATAR_SHADINGS.find(
+                              (s) => s.value === (bot.shading ?? "fabric"),
+                            )?.label ?? "Kürklü"}
+                          </span>
+                          <span>
                             onay modu:{" "}
                             {bot.approvalMode
                               ? BOT_APPROVAL_LABEL[bot.approvalMode]
@@ -1388,20 +1431,54 @@ export default function SettingsPanel({
                       <label htmlFor="bot-avatar" className="settings-sublabel">
                         Avatar
                       </label>
+                      <div className="bot-avatar-row">
+                        <AgentAvatar
+                          type={avatarTypeForProfile(botDraft.avatar)}
+                          shading={avatarShadingFor(botDraft.shading)}
+                          color={botDraft.color}
+                          active={false}
+                          size={32}
+                          idleMs={0}
+                          interactive={false}
+                          label="Avatar önizleme"
+                        />
+                        <select
+                          id="bot-avatar"
+                          className="settings-select"
+                          value={botDraft.avatar}
+                          onChange={(e) =>
+                            setBotDraft({
+                              ...botDraft,
+                              avatar: e.target.value as BotProfileInfo["avatar"],
+                            })
+                          }
+                        >
+                          {BOT_AVATARS.map((a) => (
+                            <option key={a.value} value={a.value}>
+                              {a.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                    <div className="settings-field">
+                      <label htmlFor="bot-shading" className="settings-sublabel">
+                        Yüzey
+                      </label>
                       <select
-                        id="bot-avatar"
+                        id="bot-shading"
                         className="settings-select"
-                        value={botDraft.avatar}
+                        value={botDraft.shading}
                         onChange={(e) =>
                           setBotDraft({
                             ...botDraft,
-                            avatar: e.target.value as BotProfileInfo["avatar"],
+                            shading: e.target.value as NonNullable<BotProfileInfo["shading"]>,
                           })
                         }
                       >
-                        {BOT_AVATARS.map((a) => (
-                          <option key={a.value} value={a.value}>
-                            {a.label}
+                        {AVATAR_SHADINGS.map((s) => (
+                          <option key={s.value} value={s.value}>
+                            {s.label}
                           </option>
                         ))}
                       </select>
@@ -1417,6 +1494,23 @@ export default function SettingsPanel({
                         value={botDraft.color}
                         onChange={(e) => setBotDraft({ ...botDraft, color: e.target.value })}
                       />
+                      <div className="bot-color-presets" role="group" aria-label="Hazır renkler">
+                        {BOT_COLOR_PRESETS.map((hex) => {
+                          const active = botDraft.color.trim().toLowerCase() === hex.toLowerCase();
+                          return (
+                            <button
+                              key={hex}
+                              type="button"
+                              className={`bot-color-preset${active ? " active" : ""}`}
+                              style={{ backgroundColor: hex }}
+                              aria-label={`Renk seç: ${hex}`}
+                              aria-pressed={active}
+                              title={hex}
+                              onClick={() => setBotDraft({ ...botDraft, color: hex })}
+                            />
+                          );
+                        })}
+                      </div>
                     </div>
                     <div className="settings-field">
                       <label htmlFor="bot-model" className="settings-sublabel">

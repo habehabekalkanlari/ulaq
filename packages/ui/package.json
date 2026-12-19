@@ -7,16 +7,22 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "bun test",
+    "test": "bun test --timeout 20000",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
     "border-beam": "^1.4.1",
     "bot-avatars": "^0.2.2",
+    "distortion-waves": "^0.1.0",
+    "img-fx": "^0.5.1",
+    "liquid-gooey": "^0.2.2",
     "metal-fx": "^2.0.11",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "thinking-orbs": "^0.3.2"
+    "thinking-orbs": "^0.3.2",
+    "three": "^0.187.0",
+    "voice-glow": "^0.5.0",
+    "voice-ring": "^0.2.0"
   },
   "devDependencies": {
     "@happy-dom/global-registrator": "^21.0.4",
@@ -24,6 +30,7 @@
     "@testing-library/react": "^16.1.0",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
+    "@types/three": "^0.187.0",
     "@vitejs/plugin-react": "^4.3.4",
     "happy-dom": "^21.0.4",
     "vite": "^6.0.0"

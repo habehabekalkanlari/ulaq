@@ -228,6 +228,37 @@ Sohbet içi komutlar: `/help`, `/new`, `/sessions`, `/session <id>`, `/search <s
   Butona basılınca onay mesajı düzenlenir ("✅ Onaylandı: ..." / "❌ Reddedildi: ...")
   ve agent akışı devam eder.
 
+### 8. Arayüz efektleri ve bot avatar çeşitliliği (`components/effects.tsx`)
+
+- Görsel katman Libraries.dev paketleriyle zenginleştirilir: `thinking-orbs` (durum
+  orb'ları), `bot-avatars` (bot gövdeleri), `border-beam` (composer/arama/onay
+  ışıkları), `metal-fx` (logo, gönder halkası, model rozeti), `distortion-waves`
+  (yeni sohbet / bot / ayarlar geçişlerinde dalga), `img-fx` (ekran görüntüsünü
+  mozaikten çözerek gösteren `ProgressiveImage`), `liquid-gooey` (composer "+" menüsü
+  ve sol paneldeki bot avatar grubu), `voice-glow` / `voice-ring` (mikrofonla görsel
+  ses tepkisi). Efektler yalnızca sekme arka plana düşünce (`document.hidden`) duraklar;
+  hepsi varsayılan gökkuşağı paletini (`colorful`/`chromatic`) ve `strength: 1` kullanır:
+  composer beam'i her zaman akar, aktif bot kartı ile onay kartı sürekli pulse yapar,
+  arama kutusu line beam'i sabit durur. WebGL/Web Audio yoksa bileşenler sade içeriğe
+  düşer ve testler yetenek gerektirmez.
+- `+` menüsü `liquid-gooey` ile damla damla ayrılır: seçenek butonları `Liquid.Item`
+  ölçek/konum geçişiyle açılırken jöle bağı görünür (blur 6, contrast 18, görünür
+  `surface-2` dolgu + gölge). Sol paneldeki bot grubu da aynı goo ile birleşir; seçili
+  bot hafifçe dışa kayarak jöle bağını gerer.
+- Metal gönder butonu `chromatic` metal halka + cursor reflection ile parlar; fare
+  yaklaşınca sayfa üstü parıltı ve halka catch-light'ı imleci takip eder. Model rozeti
+  ve logo da güçlendirilmiş chromatic metal kullanır.
+- Ekran görüntüleri renkli, iri pikselli (pixelScale 2.6-3.2) mozaikten çözülür;
+  mikrofon açıkken `voice-glow` composer'ın altından gökkuşağı ışınını sessizken de
+  görünür tutacak şekilde yükseltir (idle 0.45).
+- Bot profilleri `bot-avatars`'ın **18 gövdesini** (`clover`, `flower`, `puddle`… ) ve
+  **5 yüzeyini** (`fabric` = Kürklü, `plastic` = Parlak, `crisp`, `smooth`, `flat`)
+  destekler; eski profillerde yüzey `fabric`'e düşer. Ayarlar > Botlar sekmesinde
+  canlı avatar önizlemesi, gövde/yüzey seçimi ve hazır renk paleti bulunur.
+- Composer'daki mikrofon butonu yalnızca görsel dinleme efektini açar; ses hiçbir yere
+  gönderilmez ve transkripsiyon yapılmaz. İzin reddedilirse `toast` bildirimi çıkar,
+  sekme arka plana düşünce dinleme kendiliğinden durur.
+
 ## Mimari
 
 ```
@@ -279,7 +310,7 @@ packages/cli    `ulaq` komutu (chat/serve/sessions/search/config/cron/gateway)
   karşılama + 4 öneri kartı, streaming cevap, açılır reasoning, tool kartları
   (durum, çıktı, onay butonları), subagent kartları (rol/görev/durum/özet), model
   fallback notu, bağlam sıkıştırma notu, model seçici, görsel ekleme (data URL ile multimodal), `write_file`
-  için artifact paneli. Ayarlar paneli sekmeleri: **Genel, Modeller, Agent, MCP, Hafıza,
+  için artifact paneli. Ayarlar paneli sekmeleri: **Genel, Botlar, Modeller, Agent, MCP, Hafıza,
   Zamanlanmış, Gateway**; değişiklikler `PATCH /api/config` ile `config.yaml`'a yorumları ve
   `${ENV}` referanslarını koruyarak yazılır ve sunucu yeniden başlatılmadan uygulanır.
   Tasarım tokenları `DESIGN.md` içinde.
@@ -292,7 +323,7 @@ bun run typecheck   # tsc --noEmit (tüm paketler)
 bun run build       # UI üretim derlemesi
 ```
 
-Güncel: **305 test** (core 211, cli 32, ui 62) — `bun run typecheck` ve `bun run build` temiz.
+Güncel: **390 test** (core 251, cli 32, ui 107) — `bun run typecheck` ve `bun run build` temiz.
 
 Testler gerçek `bun:sqlite` veritabanı, gerçek HTTP/SSE sunucusu, SSE taklidi yapan
 yerel bir mock sağlayıcı, stdio konuşan yerel bir mock MCP sunucusu, sahte Telegram API

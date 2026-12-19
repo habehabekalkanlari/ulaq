@@ -187,6 +187,8 @@ button:disabled {
 }
 
 .bot-item {
+  position: relative;
+  isolation: isolate;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -2555,16 +2557,6 @@ button:disabled {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-  }
-}
-
 /* ---------- Libraries.dev effects ---------- */
 
 .brand-metal {
@@ -2644,6 +2636,17 @@ button:disabled {
   max-width: 780px;
   border-radius: 16px;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+  /* md presetinin soluk çarpanlarını (stroke 0.26 / inner 0.42) belirginleştir. */
+  --beam-stroke-opacity: 3.5;
+  --beam-inner-opacity: 2;
+  --beam-bloom-opacity: 2.4;
+}
+
+.bot-active-beam,
+.approval-beam {
+  --beam-stroke-opacity: 1.4;
+  --beam-inner-opacity: 1.5;
+  --beam-bloom-opacity: 1.8;
 }
 
 .composer-beam > .composer {
@@ -2658,4 +2661,350 @@ button:disabled {
 
 .approval-beam {
   border-radius: 10px;
+}
+
+/* ---------- Dalga geçişleri (distortion-waves) ---------- */
+
+.phx-wave {
+  position: relative;
+}
+
+.phx-wave-center {
+  display: block;
+  width: 100%;
+  min-height: 100%;
+}
+
+/* ---------- Ses (voice-glow / voice-ring) ---------- */
+
+.composer-voice {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
+
+.listening-ring {
+  position: absolute;
+  top: 54px;
+  right: 18px;
+  z-index: 20;
+  display: flex;
+  pointer-events: none;
+}
+
+.chat-listening {
+  background:
+    radial-gradient(560px 240px at 50% 100%, rgba(255, 45, 120, 0.12), transparent 68%),
+    radial-gradient(420px 180px at 30% 100%, rgba(60, 190, 255, 0.08), transparent 70%),
+    radial-gradient(420px 180px at 70% 100%, rgba(140, 90, 255, 0.08), transparent 70%);
+}
+
+.mic-btn {
+  min-width: 30px;
+  min-height: 30px;
+  border-color: var(--border);
+  background: var(--surface-2);
+  font-size: 13px;
+}
+
+.mic-btn.listening {
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.35);
+  background: linear-gradient(135deg, rgba(255, 45, 120, 0.45), rgba(60, 190, 255, 0.45));
+  box-shadow: 0 0 14px rgba(255, 90, 160, 0.45);
+}
+
+/* ---------- Liquid (+) menüsü (liquid-gooey) ---------- */
+
+.composer-plus-anchor {
+  position: relative;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+}
+
+.composer-plus-liquid {
+  position: absolute !important;
+  left: 0;
+  bottom: 0;
+  width: 224px;
+  height: 132px;
+  pointer-events: none;
+}
+
+.composer-plus-item {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  display: inline-flex;
+  align-items: center;
+  pointer-events: auto;
+}
+
+.composer-plus-drop {
+  left: -37px;
+}
+
+.composer-plus-option {
+  width: 104px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 10px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.composer-plus-option:hover:not(:disabled),
+.composer-plus-option:focus-visible {
+  color: #ffffff;
+  border-color: var(--border-strong);
+}
+
+.attach-btn.open {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.attach-btn > span {
+  display: inline-block;
+  transition: transform 0.15s;
+}
+
+.attach-btn[aria-expanded="true"] > span {
+  transform: rotate(45deg);
+}
+
+/* ---------- Model rozeti (metal-fx) ---------- */
+
+.model-badge {
+  display: inline-flex;
+  align-items: center;
+  max-width: 190px;
+  min-width: 0;
+  overflow: visible;
+  border-radius: 8px;
+  line-height: 1;
+}
+
+.model-badge-metal {
+  display: inline-flex;
+  align-items: center;
+}
+
+.model-badge-label {
+  display: block;
+  max-width: 168px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 5px 9px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.composer-model-badge {
+  flex-shrink: 1;
+  min-width: 0;
+}
+
+/* ---------- Görsel çözülme (img-fx) ---------- */
+
+.reveal-image,
+.progressive-image {
+  display: block;
+  max-width: 100%;
+}
+
+.reveal-image img,
+.progressive-image img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.progressive-image {
+  position: relative;
+  overflow: hidden;
+}
+
+.progressive-image-probe {
+  display: none !important;
+}
+
+.loading-mosaic {
+  position: relative;
+  width: 100%;
+  min-height: 130px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--surface-2);
+}
+
+.loading-mosaic-body {
+  min-height: 130px;
+  background: linear-gradient(
+    100deg,
+    #ff2d6f 0%,
+    #ff8a3d 16%,
+    #ffe14d 32%,
+    #45e06f 48%,
+    #3ec7ff 64%,
+    #7c5cff 80%,
+    #ff5ce1 100%
+  );
+  background-size: 300% 100%;
+  animation: mosaic-shimmer 2.4s linear infinite;
+}
+
+@keyframes mosaic-shimmer {
+  from {
+    background-position: 180% 0;
+  }
+  to {
+    background-position: -20% 0;
+  }
+}
+
+.tool-screenshot.reveal-image,
+.tool-screenshot.progressive-image {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+/* ---------- Beam / goo geçiş detayları ---------- */
+
+.sidebar-search .search-beam {
+  display: block;
+  width: 100%;
+  border-radius: 10px;
+}
+
+.search-beam input {
+  width: 100%;
+}
+
+.bot-active-beam {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  z-index: -1 !important;
+  pointer-events: none;
+}
+
+.bot-active-beam-body {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* ---------- Bot avatar goo grubu (liquid-gooey) ---------- */
+
+.liquid-avatar-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+}
+
+.bot-liquid-item {
+  display: block !important;
+  width: 100%;
+}
+
+.bot-list {
+  padding: 4px 4px 8px;
+}
+
+/* ---------- Toast ---------- */
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 92px;
+  transform: translateX(-50%);
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  max-width: min(540px, calc(100vw - 32px));
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+  font-size: 13px;
+  color: var(--text);
+}
+
+.toast .icon-btn {
+  padding: 2px 6px;
+  flex-shrink: 0;
+}
+
+/* ---------- Ayarlar: bot avatar önizleme + renk paleti ---------- */
+
+.bot-avatar-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.bot-avatar-row .settings-select {
+  flex: 1;
+  min-width: 0;
+}
+
+.bot-color-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.bot-color-preset {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  transition: transform 0.1s, box-shadow 0.1s;
+}
+
+.bot-color-preset:hover {
+  transform: translateY(-1px);
+}
+
+.bot-color-preset.active {
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 3px var(--text-2);
+}
+
+@media (max-width: 860px) {
+  .composer-model-badge {
+    display: none;
+  }
+
+  .listening-ring {
+    top: 50px;
+    right: 8px;
+    transform: scale(0.82);
+    transform-origin: top right;
+  }
+
+  .toast {
+    bottom: 104px;
+  }
 }

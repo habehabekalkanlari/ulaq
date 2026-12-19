@@ -1,6 +1,15 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { BorderBeam } from "border-beam";
-import { AgentAvatar, MetalRing, avatarTypeForProfile, usePrefersReducedMotion } from "./effects";
+import { Liquid } from "liquid-gooey";
+import {
+  AgentAvatar,
+  avatarShadingFor,
+  avatarTypeForProfile,
+  ComposerVoiceBeam,
+  MetalRing,
+  ModelBadge,
+  useTabHidden,
+} from "./effects";
 import type { BotProfileInfo } from "../types";
 
 export interface ComposerModel {
@@ -22,6 +31,14 @@ export interface ComposerProps {
   disabled?: boolean;
   /** @ mention otomatik tamamlama listesi; pasif botlar gösterilmez. */
   bots?: BotProfileInfo[];
+  /** Mikrofon açık mı; VoiceBeam ve VoiceRing buna bağlı. */
+  listening?: boolean;
+  /** Mikrofon butonu; izin reddedilirse üst katman toast gösterir. */
+  onToggleMic?: () => void;
+  /** useVoiceSession akışı; VoiceBeam sesle yükselir. */
+  voiceStream?: MediaStream | null;
+  /** Mikrofon hatası; composer içinde uyarı olarak gösterilir. */
+  micError?: string | null;
 }
 
 interface MentionToken {
@@ -59,14 +76,19 @@ export default function Composer({
   settingsOpen = false,
   disabled,
   bots = [],
+  listening = false,
+  onToggleMic,
+  voiceStream = null,
+  micError = null,
 }: ComposerProps) {
-  const reduced = usePrefersReducedMotion();
+  const hidden = useTabHidden();
   const [text, setText] = useState("");
   const [images, setImages] = useState<string[]>([]);
   const [attachError, setAttachError] = useState<string | null>(null);
   const [caret, setCaret] = useState(0);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [mentionDismissed, setMentionDismissed] = useState(false);
+  const [plusOpen, setPlusOpen] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
@@ -133,6 +155,7 @@ export default function Composer({
     setAttachError(null);
     setCaret(0);
     setMentionDismissed(false);
+    setPlusOpen(false);
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -144,9 +167,7 @@ export default function Composer({
       }
       if (e.key === "ArrowUp") {
         e.preventDefault();
-        setMentionIndex(
-          (i) => (i - 1 + mentionSuggestions.length) % mentionSuggestions.length,
-        );
+        setMentionIndex((i) => (i - 1 + mentionSuggestions.length) % mentionSuggestions.length);
         return;
       }
       if (e.key === "Escape") {
@@ -160,11 +181,7 @@ export default function Composer({
         return;
       }
     }
-    if (
-      e.key === "Enter" &&
-      !e.shiftKey &&
-      !(e.nativeEvent as any)?.isComposing
-    ) {
+    if (e.key === "Enter" && !e.shiftKey && !(e.nativeEvent as any)?.isComposing) {
       e.preventDefault();
       submit();
     }
@@ -188,178 +205,268 @@ export default function Composer({
     }
     if (next.length > 0) setImages((prev) => [...prev, ...next].slice(0, 4));
     if (fileRef.current) fileRef.current.value = "";
+    setPlusOpen(false);
   };
 
   const removeImage = (index: number) => {
     setImages((prev) => prev.filter((_, i) => i !== index));
   };
 
-  const beamActive = streaming && !settingsOpen && !reduced;
-
+  // Beam her zaman akar; yalnızca sekme arka plandayken duraklar.
+  const beamActive = !hidden;
+  const modelLabel = useMemo(
+    () => models.find((m) => m.id === model)?.label ?? model,
+    [models, model],
+  );
   return (
     <div className="composer-area">
-      <BorderBeam
-        size="md"
-        colorVariant="sunset"
-        staticColors
-        theme="dark"
-        active={beamActive}
-        duration={3.2}
-        strength={0.82}
-        borderRadius={16}
-        className="composer-beam"
-      >
-        <form
-          className="composer"
-          onSubmit={(e) => {
-            e.preventDefault();
-            submit();
-          }}
+      <ComposerVoiceBeam active={listening} stream={voiceStream}>
+        <BorderBeam
+          size="md"
+          colorVariant="colorful"
+          theme="dark"
+          active={beamActive}
+          duration={2.4}
+          strength={1}
+          brightness={1.7}
+          saturation={1.5}
+          glowSize={2}
+          hueRange={60}
+          borderRadius={16}
+          className="composer-beam"
+          css={`[data-beam="{id}"]::after { padding: 2px !important; }`}
         >
-        {images.length > 0 && (
-          <div className="attachments" aria-label="Eklenen görseller">
-            {images.map((src, i) => (
-              <div className="attachment" key={i}>
-                <img src={src} alt="Eklenen görsel önizleme" />
-                <button
-                  type="button"
-                  className="attachment-remove"
-                  aria-label="Görseli kaldır"
-                  onClick={() => removeImage(i)}
-                >
-                  ×
-                </button>
+          <form
+            className="composer"
+            onSubmit={(e) => {
+              e.preventDefault();
+              submit();
+            }}
+          >
+            {images.length > 0 && (
+              <div className="attachments" aria-label="Eklenen görseller">
+                {images.map((src, i) => (
+                  <div className="attachment" key={i}>
+                    <img src={src} alt="Eklenen görsel önizleme" />
+                    <button
+                      type="button"
+                      className="attachment-remove"
+                      aria-label="Görseli kaldır"
+                      onClick={() => removeImage(i)}
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-        )}
+            )}
 
-        <textarea
-          ref={textareaRef}
-          aria-label="Mesaj yaz"
-          placeholder="Bir şey sor, komut ver ya da görsel ekle…"
-          value={text}
-          rows={1}
-          disabled={disabled}
-          onChange={(e) => {
-            const value = e.target.value;
-            const pos = e.target.selectionStart;
-            setText(value);
-            setCaret(typeof pos === "number" && pos >= 0 ? pos : value.length);
-            setMentionDismissed(false);
-          }}
-          onClick={(e) => setCaret(e.currentTarget.selectionStart ?? text.length)}
-          onKeyUp={(e) => {
-            if (
-              !["ArrowDown", "ArrowUp", "Enter", "Escape"].includes(e.key)
-            ) {
-              setCaret(e.currentTarget.selectionStart ?? text.length);
-            }
-          }}
-          onKeyDown={handleKeyDown}
-        />
-
-        {mentionOpen && (
-          <div className="mention-menu" role="listbox" aria-label="Bot önerileri">
-            {mentionSuggestions.map((bot, index) => (
-              <button
-                key={bot.id}
-                type="button"
-                role="option"
-                aria-selected={index === activeMention}
-                aria-label={`${bot.name} (@${bot.id})`}
-                className={`mention-option${index === activeMention ? " active" : ""}`}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => selectMention(bot)}
-              >
-                <AgentAvatar
-                  type={avatarTypeForProfile(bot.avatar)}
-                  active={false}
-                  size={20}
-                  idleMs={0}
-                  label={`${bot.name} avatarı`}
-                />
-                <span className="mention-option-id">@{bot.id}</span>
-                <span className="mention-option-name">{bot.name}</span>
-              </button>
-            ))}
-          </div>
-        )}
-
-        {attachError && (
-          <div className="attach-error" role="alert">
-            {attachError}
-          </div>
-        )}
-
-        <div className="composer-toolbar">
-          <div className="composer-left">
-            <input
-              ref={fileRef}
-              type="file"
-              accept="image/*"
-              multiple
-              hidden
-              aria-label="Görsel dosyası seç"
+            <textarea
+              ref={textareaRef}
+              aria-label="Mesaj yaz"
+              placeholder="Bir şey sor, komut ver ya da görsel ekle…"
+              value={text}
+              rows={1}
+              disabled={disabled}
               onChange={(e) => {
-                void handleFiles(e.target.files);
+                const value = e.target.value;
+                const pos = e.target.selectionStart;
+                setText(value);
+                setCaret(typeof pos === "number" && pos >= 0 ? pos : value.length);
+                setMentionDismissed(false);
               }}
+              onClick={(e) => setCaret(e.currentTarget.selectionStart ?? text.length)}
+              onKeyUp={(e) => {
+                if (!["ArrowDown", "ArrowUp", "Enter", "Escape"].includes(e.key)) {
+                  setCaret(e.currentTarget.selectionStart ?? text.length);
+                }
+              }}
+              onKeyDown={handleKeyDown}
             />
-            <button
-              type="button"
-              className="icon-btn attach-btn"
-              aria-label="Görsel ekle"
-              title="Görsel ekle"
-              disabled={!canSend}
-              onClick={() => fileRef.current?.click()}
-            >
-              <span aria-hidden="true">＋</span>
-            </button>
-            <select
-              className="model-select"
-              aria-label="Model seç"
-              value={model}
-              disabled={disabled || models.length === 0}
-              onChange={(e) => onModelChange(e.target.value)}
-            >
-              {models.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
-          </div>
+            {mentionOpen && (
+              <div className="mention-menu" role="listbox" aria-label="Bot önerileri">
+                {mentionSuggestions.map((bot, index) => (
+                  <button
+                    key={bot.id}
+                    type="button"
+                    role="option"
+                    aria-selected={index === activeMention}
+                    aria-label={`${bot.name} (@${bot.id})`}
+                    className={`mention-option${index === activeMention ? " active" : ""}`}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => selectMention(bot)}
+                  >
+                    <AgentAvatar
+                      type={avatarTypeForProfile(bot.avatar)}
+                      shading={avatarShadingFor(bot.shading)}
+                      color={bot.color}
+                      active={false}
+                      size={20}
+                      idleMs={0}
+                      interactive={false}
+                      label={`${bot.name} avatarı`}
+                    />
+                    <span className="mention-option-id">@{bot.id}</span>
+                    <span className="mention-option-name">{bot.name}</span>
+                  </button>
+                ))}
+              </div>
+            )}
 
-          <div className="composer-right">
-            <span className="composer-hint">Enter gönder · Shift+Enter yeni satır</span>
-            {canSend && (
-              <MetalRing variant="circle" className="send-metal">
-                <button
-                  type="submit"
-                  className="send-btn"
-                  aria-label="Gönder"
-                  title="Gönder"
-                  disabled={disabled || (!text.trim() && images.length === 0)}
+            {attachError && (
+              <div className="attach-error" role="alert">
+                {attachError}
+              </div>
+            )}
+            {micError && (
+              <div className="attach-error mic-error" role="alert">
+                {micError}
+              </div>
+            )}
+
+            <div className="composer-toolbar">
+              <div className="composer-left">
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  hidden
+                  aria-label="Görsel dosyası seç"
+                  onChange={(e) => {
+                    void handleFiles(e.target.files);
+                  }}
+                />
+                <div className="composer-plus-anchor">
+                  <Liquid
+                    className="composer-plus-liquid"
+                    role={plusOpen ? "menu" : undefined}
+                    aria-label={plusOpen ? "Ekle menüsü" : undefined}
+                    fill="var(--surface-2)"
+                    shadow="0 6px 18px rgba(0, 0, 0, 0.55)"
+                    blur={6}
+                    contrast={18}
+                    waviness={1.5}
+                    wavinessFreq={0.02}
+                    filterPadding={32}
+                  >
+                    <Liquid.Item
+                      x={plusOpen ? 37 : 0}
+                      y={plusOpen ? -34 : 0}
+                      scale={plusOpen ? 1 : 0.01}
+                      transition="bouncy"
+                      className="composer-plus-item composer-plus-drop"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="composer-plus-option"
+                        disabled={!canSend || !plusOpen}
+                        aria-hidden={!plusOpen}
+                        tabIndex={plusOpen ? 0 : -1}
+                        onClick={() => fileRef.current?.click()}
+                      >
+                        Görsel ekle
+                      </button>
+                    </Liquid.Item>
+                    <Liquid.Item
+                      x={plusOpen ? 37 : 0}
+                      y={plusOpen ? -70 : 0}
+                      scale={plusOpen ? 1 : 0.01}
+                      transition="bouncy"
+                      delay={50}
+                      className="composer-plus-item composer-plus-drop"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="composer-plus-option"
+                        disabled={!canSend || !plusOpen}
+                        aria-hidden={!plusOpen}
+                        tabIndex={plusOpen ? 0 : -1}
+                        onClick={() => {
+                          setPlusOpen(false);
+                          textareaRef.current?.focus();
+                        }}
+                      >
+                        Metin yaz
+                      </button>
+                    </Liquid.Item>
+                    <Liquid.Item className="composer-plus-item">
+                      <button
+                        type="button"
+                        className={`icon-btn attach-btn${plusOpen ? " open" : ""}`}
+                        aria-label="Görsel ekle"
+                        aria-expanded={plusOpen}
+                        title="Ekle"
+                        disabled={!canSend}
+                        onClick={() => setPlusOpen((v) => !v)}
+                      >
+                        <span aria-hidden="true">＋</span>
+                      </button>
+                    </Liquid.Item>
+                  </Liquid>
+                </div>
+                <ModelBadge label={modelLabel} className="composer-model-badge" />
+                <select
+                  className="model-select"
+                  aria-label="Model seç"
+                  value={model}
+                  disabled={disabled || models.length === 0}
+                  onChange={(e) => onModelChange(e.target.value)}
                 >
-                  <span aria-hidden="true">↑</span>
-                </button>
-              </MetalRing>
-            )}
-            {streaming && (
-              <button
-                type="button"
-                className="send-btn stop-btn"
-                aria-label="Durdur"
-                title="Durdur"
-                onClick={onStop}
-              >
-                <span aria-hidden="true">■</span>
-              </button>
-            )}
-          </div>
-        </div>
-        </form>
-      </BorderBeam>
+                  {models.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="composer-right">
+                <span className="composer-hint">Enter gönder · Shift+Enter yeni satır</span>
+                {onToggleMic && (
+                  <button
+                    type="button"
+                    className={`icon-btn mic-btn${listening ? " listening" : ""}`}
+                    aria-label={listening ? "Dinlemeyi durdur" : "Sesle dinle"}
+                    aria-pressed={listening}
+                    title={listening ? "Dinlemeyi durdur" : "Sesle dinle"}
+                    disabled={disabled}
+                    onClick={onToggleMic}
+                  >
+                    <span aria-hidden="true">{listening ? "◉" : "🎙"}</span>
+                  </button>
+                )}
+                {canSend && (
+                  <MetalRing variant="circle" className="send-metal">
+                    <button
+                      type="submit"
+                      className="send-btn"
+                      aria-label="Gönder"
+                      title="Gönder"
+                      disabled={disabled || (!text.trim() && images.length === 0)}
+                    >
+                      <span aria-hidden="true">↑</span>
+                    </button>
+                  </MetalRing>
+                )}
+                {streaming && (
+                  <button
+                    type="button"
+                    className="send-btn stop-btn"
+                    aria-label="Durdur"
+                    title="Durdur"
+                    onClick={onStop}
+                  >
+                    <span aria-hidden="true">■</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </form>
+        </BorderBeam>
+      </ComposerVoiceBeam>
     </div>
   );
 }

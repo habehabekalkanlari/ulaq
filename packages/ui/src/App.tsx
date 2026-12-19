@@ -3,7 +3,13 @@ import { api, streamChat } from "./api";
 import { historyToItems } from "./history";
 import ArtifactPanel from "./components/ArtifactPanel";
 import Composer from "./components/Composer";
-import { BrandMark } from "./components/effects";
+import {
+  BrandMark,
+  ListeningRing,
+  useVoiceSession,
+  VoiceProvider,
+  WaveTransition,
+} from "./components/effects";
 import MessageList from "./components/Message";
 import SettingsPanel from "./components/SettingsPanel";
 import Sidebar from "./components/Sidebar";
@@ -50,8 +56,23 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [botWave, setBotWave] = useState(0);
+  const [settingsWave, setSettingsWave] = useState(0);
+  const [toast, setToast] = useState<string | null>(null);
+  const voice = useVoiceSession();
   const controllersRef = useRef<Set<AbortController>>(new Set());
   const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  // Mikrofon hatası (izin reddi dahil) toast olarak gösterilir.
+  useEffect(() => {
+    if (voice.error) setToast(voice.error);
+  }, [voice.error]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 4200);
+    return () => clearTimeout(timer);
+  }, [toast]);
 
   const abortAllStreams = useCallback(() => {
     for (const controller of controllersRef.current) controller.abort();
@@ -136,9 +157,17 @@ export default function App() {
       setArtifact(null);
       setError(null);
       setSidebarOpen(false);
+      // Avatar merkezli dalga geçişi.
+      setBotWave((n) => n + 1);
     },
     [abortAllStreams],
   );
+
+  const openSettings = useCallback(() => {
+    setSettingsOpen(true);
+    // Ayarlar açılırken yatay dalga.
+    setSettingsWave((n) => n + 1);
+  }, []);
 
   const handleSelect = useCallback(async (id: string) => {
     abortAllStreams();
@@ -567,111 +596,142 @@ export default function App() {
   const connected = Boolean(config);
 
   return (
-    <div className="app">
-      <Sidebar
-        sessions={sessions}
-        currentId={currentId}
-        open={sidebarOpen}
-        connected={connected}
-        onSelect={(id) => void handleSelect(id)}
-        onNew={handleNew}
-        onDelete={(id) => void handleDelete(id)}
-        onRename={handleRename}
-        onSearch={handleSearch}
-        loadActivity={loadActivity}
-        bots={bots}
-        activeBotId={activeBotId}
-        onSelectBot={handleSelectBot}
-        busyBotIds={streaming ? [activeBotId] : []}
-        onClose={() => setSidebarOpen(false)}
-      />
+    <VoiceProvider value={voice}>
+      <div className="app">
+        <Sidebar
+          sessions={sessions}
+          currentId={currentId}
+          open={sidebarOpen}
+          connected={connected}
+          onSelect={(id) => void handleSelect(id)}
+          onNew={handleNew}
+          onDelete={(id) => void handleDelete(id)}
+          onRename={handleRename}
+          onSearch={handleSearch}
+          loadActivity={loadActivity}
+          bots={bots}
+          activeBotId={activeBotId}
+          onSelectBot={handleSelectBot}
+          busyBotIds={streaming ? [activeBotId] : []}
+          onClose={() => setSidebarOpen(false)}
+        />
 
-      <main className="main">
-        <header className="topbar">
-          <button
-            type="button"
-            className="icon-btn menu-btn"
-            aria-label="Sohbet panelini aç"
-            onClick={() => setSidebarOpen((v) => !v)}
-          >
-            ☰
-          </button>
-          <div className="topbar-title">
-            <BrandMark />
-            <span className="brand-word">Ulaq</span>
-            {model && <span className="badge">{model}</span>}
-          </div>
-          <div className="topbar-status">
-            <span className={`status-dot ${connected ? "ok" : "err"}`} aria-hidden="true" />
-            <span>{connected ? "Core bağlı" : "Core bağlantısı yok"}</span>
-          </div>
-          <button
-            type="button"
-            className="icon-btn settings-btn"
-            aria-label="Ayarlar"
-            title="Ayarlar"
-            disabled={!config}
-            onClick={() => setSettingsOpen(true)}
-          >
-            ⚙
-          </button>
-        </header>
+        <main className="main">
+          <header className="topbar">
+            <button
+              type="button"
+              className="icon-btn menu-btn"
+              aria-label="Sohbet panelini aç"
+              onClick={() => setSidebarOpen((v) => !v)}
+            >
+              ☰
+            </button>
+            <div className="topbar-title">
+              <BrandMark />
+              <span className="brand-word">Ulaq</span>
+              {model && <span className="badge">{model}</span>}
+            </div>
+            <div className="topbar-status">
+              <span className={`status-dot ${connected ? "ok" : "err"}`} aria-hidden="true" />
+              <span>{connected ? "Core bağlı" : "Core bağlantısı yok"}</span>
+            </div>
+            <button
+              type="button"
+              className="icon-btn settings-btn"
+              aria-label="Ayarlar"
+              title="Ayarlar"
+              disabled={!config}
+              onClick={openSettings}
+            >
+              ⚙
+            </button>
+          </header>
 
-        <div className="chat-scroll" ref={scrollRef}>
-          {items.length === 0 ? (
-            <Suggestions
-              cwd={config?.cwd}
-              onPick={(prompt) => void handleSend(prompt, [])}
-            />
-          ) : (
-            <MessageList
-              items={items}
-              bots={bots}
-              onApproval={handleApproval}
-              onOpenArtifact={handleOpenArtifact}
-            />
+          {voice.active && <ListeningRing active stream={voice.stream} />}
+
+          <div className={`chat-scroll${voice.active ? " chat-listening" : ""}`} ref={scrollRef}>
+            <WaveTransition trigger={botWave} type="center" className="phx-wave phx-wave-center">
+              {items.length === 0 ? (
+                <Suggestions
+                  cwd={config?.cwd}
+                  onPick={(prompt) => void handleSend(prompt, [])}
+                />
+              ) : (
+                <MessageList
+                  items={items}
+                  bots={bots}
+                  onApproval={handleApproval}
+                  onOpenArtifact={handleOpenArtifact}
+                  listening={voice.active}
+                />
+              )}
+            </WaveTransition>
+          </div>
+
+          {error && (
+            <div className="error-banner" role="alert">
+              <span>{error}</span>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Hatayı kapat"
+                onClick={() => setError(null)}
+              >
+                ×
+              </button>
+            </div>
           )}
-        </div>
 
-        {error && (
-          <div className="error-banner" role="alert">
-            <span>{error}</span>
+          <Composer
+            models={config?.models ?? []}
+            model={model}
+            bots={bots}
+            onModelChange={setModel}
+            onSend={(text, images) => void handleSend(text, images)}
+            onStop={handleStop}
+            streaming={streaming}
+            approvalPending={hasPendingApproval}
+            settingsOpen={settingsOpen}
+            disabled={!config}
+            listening={voice.active}
+            onToggleMic={() => void voice.toggle()}
+            voiceStream={voice.stream}
+            micError={null}
+          />
+        </main>
+
+        <ArtifactPanel artifact={artifact} onClose={() => setArtifact(null)} />
+
+        {config && (
+          <WaveTransition
+            trigger={settingsWave}
+            type="horizontal"
+            className="phx-wave phx-wave-settings"
+          >
+            <SettingsPanel
+              config={config}
+              open={settingsOpen}
+              onClose={() => setSettingsOpen(false)}
+              onSave={handleSaveSettings}
+              onBotsChange={applyBots}
+            />
+          </WaveTransition>
+        )}
+
+        {toast && (
+          <div className="toast" role="status" aria-live="polite">
+            <span>{toast}</span>
             <button
               type="button"
               className="icon-btn"
-              aria-label="Hatayı kapat"
-              onClick={() => setError(null)}
+              aria-label="Bildirimi kapat"
+              onClick={() => setToast(null)}
             >
               ×
             </button>
           </div>
         )}
-
-        <Composer
-          models={config?.models ?? []}
-          model={model}
-          bots={bots}
-          onModelChange={setModel}
-          onSend={(text, images) => void handleSend(text, images)}
-          onStop={handleStop}
-          streaming={streaming}
-          approvalPending={hasPendingApproval}
-          settingsOpen={settingsOpen}
-          disabled={!config}
-        />
-      </main>
-
-      <ArtifactPanel artifact={artifact} onClose={() => setArtifact(null)} />
-
-      {config && (
-        <SettingsPanel
-          config={config}
-          open={settingsOpen}
-          onClose={() => setSettingsOpen(false)}
-          onSave={handleSaveSettings}
-          onBotsChange={applyBots}
-        />
-      )}
-    </div>
+      </div>
+    </VoiceProvider>
   );
 }

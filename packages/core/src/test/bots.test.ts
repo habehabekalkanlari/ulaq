@@ -104,6 +104,14 @@ describe("bot profilleri", () => {
       "hexagon",
       "ghost",
     ]);
+    expect(bots.map((b) => b.shading)).toEqual([
+      "plastic",
+      "plastic",
+      "fabric",
+      "fabric",
+      "crisp",
+      "fabric",
+    ]);
     for (const bot of bots) {
       expect(existsSync(botProfilePath(home, bot.id))).toBe(true);
       expect(existsSync(botDir(home, bot.id))).toBe(true);
@@ -132,6 +140,8 @@ describe("bot profilleri", () => {
     // Rol dosyaları geriye dönük uyumluluk için yerinde kalır.
     expect(existsSync(join(work, "skills", "roles"))).toBe(false);
     expect(BOT_AVATAR_TYPES).toContain("droid");
+    expect(BOT_AVATAR_TYPES).toContain("puddle");
+    expect(BOT_AVATAR_TYPES).toHaveLength(18);
   });
 
   test("profil CRUD, doğrulama, aktif/pasif ve varsayılan ulaq silme koruması", () => {
@@ -139,6 +149,7 @@ describe("bot profilleri", () => {
     const created = createBot(config, {
       name: "Fikir Botu",
       avatar: "cat",
+      shading: "plastic",
       color: "#112233",
       systemPrompt: "Sen fikir botusun.",
       model: "model-b",
@@ -150,6 +161,7 @@ describe("bot profilleri", () => {
     expect(created).toMatchObject({
       name: "Fikir Botu",
       avatar: "cat",
+      shading: "plastic",
       color: "#112233",
       systemPrompt: "Sen fikir botusun.",
       model: "model-b",
@@ -162,6 +174,7 @@ describe("bot profilleri", () => {
 
     const updated = updateBot(config, "fikir-botu", {
       name: "Fikir Botu 2",
+      shading: "smooth",
       model: "model-c",
       fallback: ["model-a"],
       approvalMode: "deny",
@@ -172,6 +185,7 @@ describe("bot profilleri", () => {
       id: "fikir-botu",
       name: "Fikir Botu 2",
       avatar: "cat",
+      shading: "smooth",
       model: "model-c",
       fallback: ["model-a"],
       approvalMode: "deny",
@@ -182,6 +196,7 @@ describe("bot profilleri", () => {
 
     expect(() => createBot(config, { id: "fikir-botu", name: "Kopya" })).toThrow("zaten var");
     expect(() => createBot(config, { name: "Kötü", avatar: "robot" })).toThrow("Geçersiz avatar");
+    expect(() => createBot(config, { name: "Kötü", shading: "metal" })).toThrow("Geçersiz yüzey");
     expect(() => createBot(config, { name: "Kötü", color: "kırmızı" })).toThrow("Renk");
     expect(() => createBot(config, { name: "" })).toThrow("adı boş");
     expect(() => updateBot(config, "yok", { name: "X" })).toThrow("bulunamadı");
