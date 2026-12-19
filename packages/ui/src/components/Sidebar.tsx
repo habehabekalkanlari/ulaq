@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import type { ActivityInfo, SearchResult, SessionSummary } from "../types";
+import type { ActivityInfo, BotProfileInfo, SearchResult, SessionSummary } from "../types";
+import { AgentAvatar, avatarTypeForProfile, useIdleSleep } from "./effects";
 
 export interface SidebarProps {
   sessions: SessionSummary[];
@@ -11,6 +12,14 @@ export interface SidebarProps {
   onDelete(id: string): void;
   onRename?: (id: string, title: string) => void | Promise<void>;
   onSearch?: (query: string) => Promise<SearchResult[]>;
+  /** Bot profilleri; verilirse sol panelde listelenir. */
+  bots?: BotProfileInfo[];
+  activeBotId?: string;
+  onSelectBot?: (id: string) => void;
+  /** İstemci tarafında şu an yanıt üreten botlar. */
+  busyBotIds?: string[];
+  /** Bot avatarının uykuya geçmeden önceki boş süre (ms); varsayılan 60s. */
+  botIdleMs?: number;
   /** Aktivite sekmesi için canlı iş listesi kaynağı. */
   loadActivity?: () => Promise<ActivityInfo[]>;
   /** Aktivite yoklama aralığı (ms); varsayılan 1500. */
@@ -54,6 +63,53 @@ function formatWhen(ms: number): string {
   return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}`;
 }
 
+function BotRow({
+  bot,
+  selected,
+  working,
+  idleMs,
+  onSelect,
+}: {
+  bot: BotProfileInfo;
+  selected: boolean;
+  working: boolean;
+  idleMs: number;
+  onSelect?: (id: string) => void;
+}) {
+  const idle = useIdleSleep(working, bot.enabled ? idleMs : 0);
+  const status = !bot.enabled ? "pasif" : working ? "çalışıyor" : idle ? "uyuyor" : "boş";
+  const dataStatus = !bot.enabled ? "disabled" : working ? "working" : idle ? "sleeping" : "idle";
+  return (
+    <button
+      type="button"
+      className={`bot-item${selected ? " active" : ""}${bot.enabled ? "" : " disabled"}`}
+      aria-label={`Bot: ${bot.name} — ${status}`}
+      aria-pressed={selected}
+      disabled={!bot.enabled}
+      data-bot-id={bot.id}
+      data-bot-status={dataStatus}
+      onClick={() => onSelect?.(bot.id)}
+    >
+      <AgentAvatar
+        type={avatarTypeForProfile(bot.avatar)}
+        active={working && bot.enabled}
+        idleMs={bot.enabled ? idleMs : 0}
+        size={24}
+        label={`${bot.name} avatarı`}
+      />
+      <span className="bot-item-copy">
+        <span className="bot-item-name">{bot.name}</span>
+        <span className="bot-item-status">{status}</span>
+      </span>
+      <span
+        className="bot-color-dot"
+        style={{ backgroundColor: bot.color }}
+        aria-hidden="true"
+      />
+    </button>
+  );
+}
+
 function stripMarks(s: string): string {
   return s.replace(/<\/?mark>/g, "");
 }
@@ -68,6 +124,11 @@ export default function Sidebar({
   onDelete,
   onRename,
   onSearch,
+  bots,
+  activeBotId,
+  onSelectBot,
+  busyBotIds,
+  botIdleMs = 60_000,
   loadActivity,
   activityPollMs = 1500,
   onClose,
@@ -79,6 +140,7 @@ export default function Sidebar({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftTitle, setDraftTitle] = useState("");
   const [activities, setActivities] = useState<ActivityInfo[]>([]);
+  const [botActivities, setBotActivities] = useState<ActivityInfo[]>([]);
   const [activityLoading, setActivityLoading] = useState(false);
   const [activityError, setActivityError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -160,7 +222,41 @@ export default function Sidebar({
     };
   }, [view, loadActivity, activityPollMs]);
 
+  // Bot listesi görünürken çalışan işleri yokla (bot durumları için).
+  const hasBots = Boolean(bots && bots.length > 0);
+  useEffect(() => {
+    if (!hasBots || !loadActivity) {
+      setBotActivities([]);
+      return;
+    }
+    let cancelled = false;
+    const refresh = async () => {
+      try {
+        const list = await loadActivity();
+        if (!cancelled) setBotActivities(list);
+      } catch {
+        /* bot durumu yoklaması sessizce yutulur */
+      }
+    };
+    void refresh();
+    const poll = setInterval(() => void refresh(), activityPollMs);
+    return () => {
+      cancelled = true;
+      clearInterval(poll);
+    };
+  }, [hasBots, loadActivity, activityPollMs]);
+
   const searchActive = query.trim().length > 0;
+  const visibleSessions = activeBotId
+    ? sessions.filter((s) => (s.bot_id ?? "ulaq") === activeBotId)
+    : sessions;
+  const workingBots = new Set<string>(busyBotIds ?? []);
+  for (const a of [...activities, ...botActivities]) {
+    if (a.status !== "running" && a.status !== "waiting_approval") continue;
+    const session = sessions.find((s) => s.id === a.sessionId);
+    const botId = session ? (session.bot_id ?? "ulaq") : a.botId;
+    if (botId) workingBots.add(botId);
+  }
 
   return (
     <aside className={`sidebar${open ? " open" : ""}`} aria-label="Sohbet geçmişi">
@@ -186,6 +282,21 @@ export default function Sidebar({
       <button type="button" className="new-chat" onClick={onNew}>
         <span aria-hidden="true">＋</span> Yeni sohbet
       </button>
+
+      {bots && bots.length > 0 && (
+        <div className="bot-list" aria-label="Botlar">
+          {bots.map((bot) => (
+            <BotRow
+              key={bot.id}
+              bot={bot}
+              selected={activeBotId === bot.id}
+              working={workingBots.has(bot.id)}
+              idleMs={botIdleMs}
+              onSelect={onSelectBot}
+            />
+          ))}
+        </div>
+      )}
 
       <div className="sidebar-tabs" role="tablist" aria-label="Kenar çubuğu sekmeleri">
         <button
@@ -300,10 +411,10 @@ export default function Sidebar({
                   <div className="session-empty">Sonuç bulunamadı</div>
                 )}
               </div>
-            ) : sessions.length === 0 ? (
+            ) : visibleSessions.length === 0 ? (
               <div className="session-empty">Henüz sohbet yok. Yeni bir sohbet başlatın.</div>
             ) : (
-              sessions.map((s) => (
+              visibleSessions.map((s) => (
                 <div
                   key={s.id}
                   className={`session-item${s.id === currentId ? " active" : ""}`}

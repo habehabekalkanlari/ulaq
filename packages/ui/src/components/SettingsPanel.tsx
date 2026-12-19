@@ -2,6 +2,9 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api } from "../api";
 import type {
   ApprovalMode,
+  BotProfileInfo,
+  BotProfileInput,
+  BotProfileUpdate,
   ConfigUpdate,
   CronJobInfo,
   CronRunResultInfo,
@@ -13,6 +16,7 @@ import type {
   ServerConfig,
   SkillInfo,
 } from "../types";
+import { AgentAvatar, avatarTypeForProfile } from "./effects";
 
 export interface SettingsPanelProps {
   config: ServerConfig;
@@ -27,10 +31,16 @@ export interface SettingsPanelProps {
   listCron?: () => Promise<CronJobInfo[]>;
   deleteCron?: (id: string) => Promise<void>;
   runCron?: (id: string) => Promise<{ job: CronJobInfo; result: CronRunResultInfo }>;
+  listBots?: () => Promise<BotProfileInfo[]>;
+  createBot?: (input: BotProfileInput) => Promise<BotProfileInfo>;
+  updateBot?: (id: string, patch: BotProfileUpdate) => Promise<BotProfileInfo>;
+  deleteBot?: (id: string) => Promise<void>;
+  onBotsChange?: (bots: BotProfileInfo[]) => void;
 }
 
 const TABS = [
   { id: "general", label: "Genel" },
+  { id: "bots", label: "Botlar" },
   { id: "models", label: "Modeller" },
   { id: "agent", label: "Agent" },
   { id: "mcp", label: "MCP" },
@@ -38,6 +48,45 @@ const TABS = [
   { id: "scheduled", label: "Zamanlanmış" },
   { id: "gateway", label: "Gateway" },
 ] as const;
+
+const BOT_AVATARS: Array<{ value: BotProfileInfo["avatar"]; label: string }> = [
+  { value: "droid", label: "Droid" },
+  { value: "mech", label: "Mech" },
+  { value: "alien", label: "Alien" },
+  { value: "cat", label: "Cat" },
+  { value: "hexagon", label: "Hexagon" },
+  { value: "ghost", label: "Ghost" },
+];
+
+const BOT_APPROVAL_LABEL: Record<ApprovalMode, string> = {
+  ask: "Soru sor",
+  auto: "Otomatik onayla",
+  deny: "Reddet",
+};
+
+interface BotDraft {
+  name: string;
+  avatar: BotProfileInfo["avatar"];
+  color: string;
+  systemPrompt: string;
+  model: string;
+  fallbackText: string;
+  approvalMode: "" | ApprovalMode;
+  enabled: boolean;
+}
+
+function emptyBotDraft(): BotDraft {
+  return {
+    name: "",
+    avatar: "droid",
+    color: "#8b929c",
+    systemPrompt: "",
+    model: "",
+    fallbackText: "",
+    approvalMode: "",
+    enabled: true,
+  };
+}
 
 type TabId = (typeof TABS)[number]["id"];
 
@@ -153,6 +202,11 @@ export default function SettingsPanel({
   listCron = api.listCron,
   deleteCron = api.deleteCron,
   runCron = api.runCron,
+  listBots = api.listBots,
+  createBot = api.createBot,
+  updateBot = api.updateBot,
+  deleteBot = api.deleteBot,
+  onBotsChange,
 }: SettingsPanelProps) {
   const [tab, setTab] = useState<TabId>("general");
 
@@ -212,6 +266,15 @@ export default function SettingsPanel({
   const [cronStatus, setCronStatus] = useState<string | null>(null);
   const [cronError, setCronError] = useState<string | null>(null);
   const [cronRunning, setCronRunning] = useState<Record<string, boolean>>({});
+
+  // Botlar
+  const [bots, setBots] = useState<BotProfileInfo[]>([]);
+  const [botsLoading, setBotsLoading] = useState(false);
+  const [botsSaving, setBotsSaving] = useState(false);
+  const [botsStatus, setBotsStatus] = useState<string | null>(null);
+  const [botsError, setBotsError] = useState<string | null>(null);
+  const [editingBotId, setEditingBotId] = useState<string | null>(null);
+  const [botDraft, setBotDraft] = useState<BotDraft>(emptyBotDraft);
 
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -312,6 +375,13 @@ export default function SettingsPanel({
     setSkillError(null);
     setCronStatus(null);
     setCronError(null);
+    setBots([]);
+    setBotsLoading(false);
+    setBotsSaving(false);
+    setBotsStatus(null);
+    setBotsError(null);
+    setEditingBotId(null);
+    setBotDraft(emptyBotDraft());
     setSaving(false);
     setSaved(false);
     setError(null);
@@ -349,6 +419,28 @@ export default function SettingsPanel({
       })
       .finally(() => {
         if (!cancelled) setMemoryLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, tab]);
+
+  // Botlar sekmesi açılınca profil listesini yükle.
+  useEffect(() => {
+    if (!open || tab !== "bots") return;
+    let cancelled = false;
+    setBotsLoading(true);
+    setBotsError(null);
+    listBots()
+      .then((list) => {
+        if (!cancelled) setBots(list);
+      })
+      .catch((err) => {
+        if (!cancelled) setBotsError((err as Error).message || "Botlar yüklenemedi.");
+      })
+      .finally(() => {
+        if (!cancelled) setBotsLoading(false);
       });
     return () => {
       cancelled = true;
@@ -602,6 +694,112 @@ export default function SettingsPanel({
     }
   };
 
+  const applyBots = (next: BotProfileInfo[]) => {
+    setBots(next);
+    onBotsChange?.(next);
+  };
+
+  const startEditBot = (bot: BotProfileInfo) => {
+    setEditingBotId(bot.id);
+    setBotDraft({
+      name: bot.name,
+      avatar: bot.avatar,
+      color: bot.color,
+      systemPrompt: bot.systemPrompt,
+      model: bot.model ?? "",
+      fallbackText: bot.fallback.join(", "),
+      approvalMode: bot.approvalMode ?? "",
+      enabled: bot.enabled,
+    });
+    setBotsError(null);
+    setBotsStatus(null);
+  };
+
+  const cancelEditBot = () => {
+    setEditingBotId(null);
+    setBotDraft(emptyBotDraft());
+    setBotsError(null);
+  };
+
+  const handleSaveBot = async () => {
+    setBotsError(null);
+    setBotsStatus(null);
+    const name = botDraft.name.trim();
+    if (!name) {
+      setBotsError("Bot adı boş olamaz.");
+      return;
+    }
+    const color = botDraft.color.trim();
+    if (!/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(color)) {
+      setBotsError("Renk #rgb veya #rrggbb biçiminde hex olmalı.");
+      return;
+    }
+    const fallback = [
+      ...new Set(
+        botDraft.fallbackText
+          .split(/[\s,]+/)
+          .map((s) => s.trim())
+          .filter(Boolean),
+      ),
+    ];
+    const unknownFallback = fallback.find(
+      (id) => !config.models.some((m) => m.id === id),
+    );
+    if (unknownFallback) {
+      setBotsError(`Bilinmeyen fallback modeli: ${unknownFallback}`);
+      return;
+    }
+    const input: BotProfileInput = {
+      name,
+      avatar: botDraft.avatar,
+      color,
+      systemPrompt: botDraft.systemPrompt.trim(),
+      model: botDraft.model || null,
+      fallback,
+      approvalMode: botDraft.approvalMode || null,
+      enabled: botDraft.enabled,
+    };
+    setBotsSaving(true);
+    try {
+      if (editingBotId) {
+        const updated = await updateBot(editingBotId, input);
+        applyBots(bots.map((b) => (b.id === editingBotId ? updated : b)));
+        setBotsStatus(`Bot güncellendi: ${updated.name}`);
+        setEditingBotId(null);
+        setBotDraft(emptyBotDraft());
+      } else {
+        const created = await createBot(input);
+        applyBots([...bots, created]);
+        setBotsStatus(`Bot eklendi: ${created.name}`);
+        setBotDraft(emptyBotDraft());
+      }
+    } catch (err) {
+      setBotsError((err as Error).message || "Bot kaydedilemedi.");
+    } finally {
+      setBotsSaving(false);
+    }
+  };
+
+  const handleDeleteBot = async (bot: BotProfileInfo) => {
+    setBotsError(null);
+    setBotsStatus(null);
+    if (bot.id === "ulaq") {
+      setBotsError("Varsayılan ulaq botu silinemez.");
+      return;
+    }
+    try {
+      await deleteBot(bot.id);
+      applyBots(bots.filter((b) => b.id !== bot.id));
+      if (editingBotId === bot.id) {
+        setEditingBotId(null);
+        setBotDraft(emptyBotDraft());
+      }
+      setBotsStatus(`Bot silindi: ${bot.name}`);
+    } catch (err) {
+      setBotsError((err as Error).message || "Bot silinemedi.");
+    }
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -732,7 +930,7 @@ export default function SettingsPanel({
     }
   };
 
-  const configTab = tab !== "memory" && tab !== "scheduled";
+  const configTab = tab !== "memory" && tab !== "scheduled" && tab !== "bots";
 
   return (
     <div className="settings-backdrop" role="presentation" onClick={onClose}>
@@ -1014,6 +1212,280 @@ export default function SettingsPanel({
                     Anahtar değeri güvenlik için arayüzde gösterilmez
                     {effectiveApiKeyEnv ? `; ${effectiveApiKeyEnv} ortam değişkeninden okunur.` : "."}
                   </p>
+                </div>
+              </>
+            )}
+
+            {tab === "bots" && (
+              <>
+                <div className="settings-section-head">
+                  <div>
+                    <span className="settings-label">Bot profilleri</span>
+                    <p className="settings-hint">
+                      Profiller ~/.ulaq/bots/&lt;id&gt;/profile.yaml altında saklanır; her botun
+                      hafızası kendi klasöründe izole edilir.
+                    </p>
+                  </div>
+                </div>
+                {botsError && (
+                  <div className="settings-error" role="alert">
+                    {botsError}
+                  </div>
+                )}
+                {botsStatus && (
+                  <div className="settings-saved" role="status">
+                    {botsStatus}
+                  </div>
+                )}
+                {botsLoading ? (
+                  <div className="settings-hint">Botlar yükleniyor…</div>
+                ) : bots.length === 0 ? (
+                  <div className="fallback-empty">Tanımlı bot yok.</div>
+                ) : (
+                  <div className="bot-settings-list">
+                    {bots.map((bot) => (
+                      <div
+                        key={bot.id}
+                        className={`bot-settings-item${bot.enabled ? "" : " disabled"}`}
+                        data-bot-id={bot.id}
+                      >
+                        <div className="bot-settings-head">
+                          <AgentAvatar
+                            type={avatarTypeForProfile(bot.avatar)}
+                            active={false}
+                            size={28}
+                            label={`${bot.name} avatarı`}
+                          />
+                          <div className="bot-settings-title">
+                            <strong>{bot.name}</strong>
+                            <span className="fallback-id"> ({bot.id})</span>
+                          </div>
+                          <span
+                            className={`settings-pill${bot.enabled ? " ok" : ""}`}
+                            aria-label={`Bot durumu: ${bot.enabled ? "aktif" : "pasif"}`}
+                          >
+                            {bot.enabled ? "aktif" : "pasif"}
+                          </span>
+                          <span
+                            className="bot-color-dot"
+                            style={{ backgroundColor: bot.color }}
+                            aria-hidden="true"
+                          />
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            aria-label={`Botu düzenle: ${bot.name}`}
+                            title="Düzenle"
+                            onClick={() => startEditBot(bot)}
+                          >
+                            ✎
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            aria-label={`Botu sil: ${bot.name}`}
+                            title={
+                              bot.id === "ulaq" ? "Varsayılan ulaq botu silinemez" : "Sil"
+                            }
+                            disabled={bot.id === "ulaq"}
+                            onClick={() => void handleDeleteBot(bot)}
+                          >
+                            ×
+                          </button>
+                        </div>
+                        <div className="model-meta">
+                          <span>
+                            model:{" "}
+                            {bot.model
+                              ? (config.models.find((m) => m.id === bot.model)?.label ?? bot.model)
+                              : "ana model"}
+                          </span>
+                          <span>
+                            onay modu:{" "}
+                            {bot.approvalMode
+                              ? BOT_APPROVAL_LABEL[bot.approvalMode]
+                              : "genel"}
+                          </span>
+                          {bot.fallback.length > 0 && (
+                            <span>fallback: {bot.fallback.join(" → ")}</span>
+                          )}
+                          {bot.systemPrompt && (
+                            <span className="bot-prompt">{bot.systemPrompt}</span>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="settings-subcard">
+                  <span className="settings-label">
+                    {editingBotId ? `Botu düzenle: ${editingBotId}` : "Yeni bot ekle"}
+                  </span>
+                  <div className="settings-grid">
+                    <div className="settings-field">
+                      <label htmlFor="bot-name" className="settings-sublabel">
+                        Bot adı
+                      </label>
+                      <input
+                        id="bot-name"
+                        className="settings-input"
+                        value={botDraft.name}
+                        onChange={(e) => {
+                          setBotDraft({ ...botDraft, name: e.target.value });
+                          setBotsStatus(null);
+                        }}
+                      />
+                    </div>
+                    <div className="settings-field">
+                      <label htmlFor="bot-avatar" className="settings-sublabel">
+                        Avatar
+                      </label>
+                      <select
+                        id="bot-avatar"
+                        className="settings-select"
+                        value={botDraft.avatar}
+                        onChange={(e) =>
+                          setBotDraft({
+                            ...botDraft,
+                            avatar: e.target.value as BotProfileInfo["avatar"],
+                          })
+                        }
+                      >
+                        {BOT_AVATARS.map((a) => (
+                          <option key={a.value} value={a.value}>
+                            {a.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="settings-field">
+                      <label htmlFor="bot-color" className="settings-sublabel">
+                        Renk
+                      </label>
+                      <input
+                        id="bot-color"
+                        className="settings-input"
+                        placeholder="#e5484d"
+                        value={botDraft.color}
+                        onChange={(e) => setBotDraft({ ...botDraft, color: e.target.value })}
+                      />
+                    </div>
+                    <div className="settings-field">
+                      <label htmlFor="bot-model" className="settings-sublabel">
+                        Model
+                      </label>
+                      <select
+                        id="bot-model"
+                        className="settings-select"
+                        value={botDraft.model}
+                        onChange={(e) => setBotDraft({ ...botDraft, model: e.target.value })}
+                      >
+                        <option value="">Ana model (varsayılan)</option>
+                        {config.models.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.label || m.id}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="settings-field">
+                      <label htmlFor="bot-approval" className="settings-sublabel">
+                        Onay modu
+                      </label>
+                      <select
+                        id="bot-approval"
+                        className="settings-select"
+                        value={botDraft.approvalMode}
+                        onChange={(e) =>
+                          setBotDraft({
+                            ...botDraft,
+                            approvalMode: e.target.value as "" | ApprovalMode,
+                          })
+                        }
+                      >
+                        <option value="">Genel ayar (varsayılan)</option>
+                        {(Object.keys(BOT_APPROVAL_LABEL) as ApprovalMode[]).map((mode) => (
+                          <option key={mode} value={mode}>
+                            {BOT_APPROVAL_LABEL[mode]}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="settings-field">
+                      <label htmlFor="bot-fallback" className="settings-sublabel">
+                        Fallback zinciri
+                      </label>
+                      <input
+                        id="bot-fallback"
+                        className="settings-input"
+                        placeholder="model-b, model-c"
+                        value={botDraft.fallbackText}
+                        onChange={(e) =>
+                          setBotDraft({ ...botDraft, fallbackText: e.target.value })
+                        }
+                      />
+                      <p className="settings-hint">Boşsa genel fallback zinciri kullanılır.</p>
+                    </div>
+                  </div>
+                  <div className="settings-field">
+                    <label htmlFor="bot-prompt" className="settings-sublabel">
+                      Sistem promptu
+                    </label>
+                    <textarea
+                      id="bot-prompt"
+                      className="settings-textarea"
+                      rows={5}
+                      value={botDraft.systemPrompt}
+                      onChange={(e) =>
+                        setBotDraft({ ...botDraft, systemPrompt: e.target.value })
+                      }
+                    />
+                  </div>
+                  <div className="settings-field settings-toggle-row">
+                    <div className="settings-toggle-copy">
+                      <label htmlFor="bot-enabled" className="settings-label">
+                        Aktif
+                      </label>
+                      <p className="settings-hint">
+                        Pasif botlar sohbet ve delegate_task için seçilemez.
+                      </p>
+                    </div>
+                    <input
+                      id="bot-enabled"
+                      className="settings-switch"
+                      type="checkbox"
+                      role="switch"
+                      aria-checked={botDraft.enabled}
+                      checked={botDraft.enabled}
+                      onChange={(e) =>
+                        setBotDraft({ ...botDraft, enabled: e.target.checked })
+                      }
+                    />
+                  </div>
+                  <div className="settings-actions">
+                    {editingBotId && (
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={cancelEditBot}
+                      >
+                        Vazgeç
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      disabled={botsSaving}
+                      onClick={() => void handleSaveBot()}
+                    >
+                      {botsSaving
+                        ? "Kaydediliyor…"
+                        : editingBotId
+                          ? "Botu güncelle"
+                          : "Bot ekle"}
+                    </button>
+                  </div>
                 </div>
               </>
             )}

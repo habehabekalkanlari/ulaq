@@ -116,6 +116,38 @@ export interface ServerConfig {
 
 export type ApprovalMode = "ask" | "auto" | "deny";
 
+export type BotAvatarKind = "droid" | "mech" | "alien" | "cat" | "hexagon" | "ghost";
+
+export interface BotProfileInfo {
+  id: string;
+  name: string;
+  avatar: BotAvatarKind;
+  color: string;
+  systemPrompt: string;
+  /** Boş/null ise ana model kullanılır. */
+  model: string | null;
+  /** Boş ise genel fallback zinciri kullanılır. */
+  fallback: string[];
+  /** Boş/null ise genel onay modu kullanılır. */
+  approvalMode: ApprovalMode | null;
+  enabled: boolean;
+  tools?: string[];
+}
+
+export interface BotProfileInput {
+  id?: string;
+  name: string;
+  avatar?: BotAvatarKind;
+  color?: string;
+  systemPrompt?: string;
+  model?: string | null;
+  fallback?: string[];
+  approvalMode?: ApprovalMode | null;
+  enabled?: boolean;
+}
+
+export type BotProfileUpdate = Partial<Omit<BotProfileInput, "id">>;
+
 export interface ModelUpdate {
   id: string;
   label?: string;
@@ -222,6 +254,7 @@ export type ActivityStatus = "running" | "done" | "error" | "waiting_approval";
 export interface ActivityInfo {
   id: string;
   sessionId: string;
+  botId?: string;
   title: string;
   status: ActivityStatus;
   startedAt: number;
@@ -234,6 +267,8 @@ export interface SessionSummary {
   id: string;
   title: string;
   model: string | null;
+  /** Oturumun ait olduğu bot profili; eski kayıtlar ulaq sayılır. */
+  bot_id?: string;
   created_at: number;
   updated_at: number;
   message_count: number;
@@ -243,6 +278,7 @@ export interface SessionRow {
   id: string;
   title: string;
   model: string | null;
+  bot_id?: string;
   created_at: number;
   updated_at: number;
 }

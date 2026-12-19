@@ -12,6 +12,7 @@ import type {
   ApprovalDecision,
   Artifact,
   AssistantItem,
+  BotProfileInfo,
   ChatItem,
   ConfigUpdate,
   ServerConfig,
@@ -39,6 +40,8 @@ function updateAssistantById(
 export default function App() {
   const [config, setConfig] = useState<ServerConfig | null>(null);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  const [bots, setBots] = useState<BotProfileInfo[]>([]);
+  const [activeBotId, setActiveBotId] = useState("ulaq");
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [items, setItems] = useState<ChatItem[]>([]);
   const [model, setModel] = useState("");
@@ -64,6 +67,22 @@ export default function App() {
     }
   }, []);
 
+  const applyBots = useCallback((list: BotProfileInfo[]) => {
+    setBots(list);
+    setActiveBotId((prev) => {
+      if (list.some((b) => b.id === prev)) return prev;
+      return list.find((b) => b.id === "ulaq")?.id ?? list[0]?.id ?? "ulaq";
+    });
+  }, []);
+
+  const refreshBots = useCallback(async () => {
+    try {
+      applyBots(await api.listBots());
+    } catch {
+      /* eski sunucu veya bot ucu yoksa varsayılan ulaq ile devam et */
+    }
+  }, [applyBots]);
+
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -72,7 +91,7 @@ export default function App() {
         if (cancelled) return;
         setConfig(cfg);
         setModel(cfg.defaultModel);
-        await refreshSessions();
+        await Promise.all([refreshSessions(), refreshBots()]);
       } catch (err) {
         if (!cancelled) {
           setError(
@@ -84,7 +103,15 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [refreshSessions]);
+  }, [refreshSessions, refreshBots]);
+
+  // Aktif botun profili model seçtiyse composer seçicisini de o modele getir.
+  useEffect(() => {
+    if (!config) return;
+    const active = bots.find((b) => b.id === activeBotId);
+    if (!active) return;
+    setModel(active.model || config.defaultModel);
+  }, [activeBotId, bots, config]);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -100,11 +127,25 @@ export default function App() {
     setSidebarOpen(false);
   }, [abortAllStreams]);
 
+  const handleSelectBot = useCallback(
+    (id: string) => {
+      abortAllStreams();
+      setActiveBotId(id);
+      setCurrentId(null);
+      setItems([]);
+      setArtifact(null);
+      setError(null);
+      setSidebarOpen(false);
+    },
+    [abortAllStreams],
+  );
+
   const handleSelect = useCallback(async (id: string) => {
     abortAllStreams();
     try {
       const detail = await api.getSession(id);
       setCurrentId(id);
+      setActiveBotId(detail.session.bot_id ?? "ulaq");
       setItems(historyToItems(detail.messages));
       setArtifact(null);
       setError(null);
@@ -197,7 +238,7 @@ export default function App() {
 
       try {
         await streamChat(
-          { sessionId: currentId, message, model: model || undefined },
+          { sessionId: currentId, message, model: model || undefined, botId: activeBotId },
           async (ev) => {
             switch (ev.type) {
               case "session":
@@ -399,7 +440,7 @@ export default function App() {
         );
       }
     },
-    [streaming, hasPendingApproval, currentId, model, refreshSessions],
+    [streaming, hasPendingApproval, currentId, model, activeBotId, refreshSessions],
   );
 
   const handleStop = useCallback(() => {
@@ -471,6 +512,10 @@ export default function App() {
         onRename={handleRename}
         onSearch={handleSearch}
         loadActivity={loadActivity}
+        bots={bots}
+        activeBotId={activeBotId}
+        onSelectBot={handleSelectBot}
+        busyBotIds={streaming ? [activeBotId] : []}
         onClose={() => setSidebarOpen(false)}
       />
 
@@ -555,6 +600,7 @@ export default function App() {
           open={settingsOpen}
           onClose={() => setSettingsOpen(false)}
           onSave={handleSaveSettings}
+          onBotsChange={applyBots}
         />
       )}
     </div>

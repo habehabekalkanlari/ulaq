@@ -6,7 +6,7 @@ import MessageList, { SubagentCard, ToolCard } from "../components/Message";
 import SettingsPanel from "../components/SettingsPanel";
 import Sidebar from "../components/Sidebar";
 import Suggestions from "../components/Suggestions";
-import type { AssistantItem, ConfigUpdate, ServerConfig, SessionSummary, UiToolCall, UserItem } from "../types";
+import type { AssistantItem, BotProfileInfo, ConfigUpdate, ServerConfig, SessionSummary, UiToolCall, UserItem } from "../types";
 
 afterEach(() => cleanup());
 
@@ -1254,5 +1254,258 @@ describe("Composer", () => {
     await screen.findByAltText("Eklenen görsel önizleme");
     fireEvent.click(screen.getByRole("button", { name: "Görseli kaldır" }));
     expect(screen.queryByAltText("Eklenen görsel önizleme")).toBeNull();
+  });
+});
+
+const botFixtures: BotProfileInfo[] = [
+  {
+    id: "ulaq",
+    name: "Ulaq",
+    avatar: "droid",
+    color: "#e5484d",
+    systemPrompt: "Ana prompt",
+    model: null,
+    fallback: [],
+    approvalMode: null,
+    enabled: true,
+  },
+  {
+    id: "kodcu",
+    name: "Kodcu",
+    avatar: "mech",
+    color: "#c9ccd1",
+    systemPrompt: "Kod prompt",
+    model: "model-b",
+    fallback: ["model-c"],
+    approvalMode: "ask",
+    enabled: true,
+  },
+  {
+    id: "arastirmaci",
+    name: "Araştırmacı",
+    avatar: "cat",
+    color: "#8b929c",
+    systemPrompt: "Araştırma promptu",
+    model: null,
+    fallback: [],
+    approvalMode: null,
+    enabled: true,
+  },
+  {
+    id: "pasif",
+    name: "Pasif Bot",
+    avatar: "ghost",
+    color: "#9aa0aa",
+    systemPrompt: "",
+    model: null,
+    fallback: [],
+    approvalMode: null,
+    enabled: false,
+  },
+];
+
+describe("Sidebar bot listesi", () => {
+  test("botları avatar, ad ve durumla listeler; seçer ve oturumları bota göre filtreler", () => {
+    const onSelectBot = mock((_id: string) => {});
+    const botSessions: SessionSummary[] = [
+      { ...sessions[0], id: "s-ulaq", title: "Ana sohbet", bot_id: "ulaq" },
+      { ...sessions[1], id: "s-kod", title: "Kod sohbeti", bot_id: "kodcu" },
+    ];
+    render(
+      <Sidebar
+        sessions={botSessions}
+        currentId={null}
+        open={true}
+        connected={true}
+        onSelect={() => {}}
+        onNew={() => {}}
+        onDelete={() => {}}
+        bots={botFixtures}
+        activeBotId="kodcu"
+        onSelectBot={onSelectBot}
+        busyBotIds={["arastirmaci"]}
+      />,
+    );
+
+    expect(screen.getByText("Kod sohbeti")).toBeTruthy();
+    expect(screen.queryByText("Ana sohbet")).toBeNull();
+    expect(screen.getByRole("img", { name: "Kodcu avatarı" })).toBeTruthy();
+
+    const kodcuBtn = screen.getByRole("button", { name: "Bot: Kodcu — boş" });
+    expect(kodcuBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(kodcuBtn.getAttribute("data-bot-status")).toBe("idle");
+    fireEvent.click(kodcuBtn);
+    expect(onSelectBot).toHaveBeenCalledWith("kodcu");
+    expect(screen.getByRole("button", { name: "Bot: Araştırmacı — çalışıyor" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Bot: Ulaq — boş" })).toBeTruthy();
+
+    const passive = screen.getByRole("button", {
+      name: "Bot: Pasif Bot — pasif",
+    }) as HTMLButtonElement;
+    expect(passive.disabled).toBe(true);
+    expect(passive.getAttribute("data-bot-status")).toBe("disabled");
+  });
+});
+
+describe("SettingsPanel Botlar sekmesi", () => {
+  const botConfig: ServerConfig = {
+    name: "ulaq",
+    version: "0.1.0",
+    defaultModel: "model-a",
+    models: [
+      { id: "model-a", label: "Model A", model: "a", base_url: "http://x", apiKeyConfigured: true },
+      { id: "model-b", label: "Model B", model: "b", base_url: "http://x", apiKeyConfigured: true },
+      { id: "model-c", label: "Model C", model: "c", base_url: "http://x" },
+    ],
+    cwd: "/tmp",
+    memoryLimits: { memory: 2200, user: 1375 },
+    learning: true,
+    fallback: [],
+    contextLimit: 8192,
+    compactionThreshold: 0.75,
+    apiKeyConfigured: true,
+  };
+
+  test("botları listeler, düzenler, ekler, siler; ulaq silinemez", async () => {
+    let currentBots = botFixtures.map((b) => ({ ...b }));
+    const listBots = mock(async () => currentBots);
+    const createBot = mock(async (input: any) => {
+      const created = {
+        id: "yeni-bot",
+        tools: [],
+        ...input,
+        approvalMode: input.approvalMode ?? null,
+        model: input.model ?? null,
+        fallback: input.fallback ?? [],
+      };
+      currentBots = [...currentBots, created];
+      return created;
+    });
+    const updateBot = mock(async (id: string, patch: any) => {
+      const current = currentBots.find((b) => b.id === id)!;
+      const updated = { ...current, ...patch, id };
+      currentBots = currentBots.map((b) => (b.id === id ? updated : b));
+      return updated;
+    });
+    const deleteBot = mock(async (id: string) => {
+      currentBots = currentBots.filter((b) => b.id !== id);
+    });
+    const onBotsChange = mock((_list: BotProfileInfo[]) => {});
+
+    render(
+      <SettingsPanel
+        config={botConfig}
+        open={true}
+        onClose={() => {}}
+        onSave={async () => {}}
+        listBots={listBots}
+        createBot={createBot}
+        updateBot={updateBot}
+        deleteBot={deleteBot}
+        onBotsChange={onBotsChange}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Botlar" }));
+    await screen.findByText("Kodcu");
+    expect(listBots).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Kaydet" })).toBeNull();
+
+    const ulaqDelete = screen.getByRole("button", {
+      name: "Botu sil: Ulaq",
+    }) as HTMLButtonElement;
+    expect(ulaqDelete.disabled).toBe(true);
+
+    // Düzenleme: tüm alanlar forma gelir ve güncel patch gönderilir.
+    fireEvent.click(screen.getByRole("button", { name: "Botu düzenle: Kodcu" }));
+    expect((screen.getByLabelText("Bot adı") as HTMLInputElement).value).toBe("Kodcu");
+    expect((screen.getByLabelText("Avatar") as HTMLSelectElement).value).toBe("mech");
+    expect((screen.getByLabelText("Renk") as HTMLInputElement).value).toBe("#c9ccd1");
+    expect((screen.getByLabelText("Model") as HTMLSelectElement).value).toBe("model-b");
+    expect((screen.getByLabelText("Onay modu") as HTMLSelectElement).value).toBe("ask");
+    expect((screen.getByLabelText("Sistem promptu") as HTMLTextAreaElement).value).toBe(
+      "Kod prompt",
+    );
+    expect((screen.getByLabelText("Fallback zinciri") as HTMLInputElement).value).toBe("model-c");
+
+    fireEvent.change(screen.getByLabelText("Bot adı"), { target: { value: "Kodcu Yeni" } });
+    fireEvent.change(screen.getByLabelText("Avatar"), { target: { value: "ghost" } });
+    fireEvent.change(screen.getByLabelText("Renk"), { target: { value: "#010203" } });
+    fireEvent.change(screen.getByLabelText("Model"), { target: { value: "model-c" } });
+    fireEvent.change(screen.getByLabelText("Onay modu"), { target: { value: "auto" } });
+    fireEvent.change(screen.getByLabelText("Sistem promptu"), {
+      target: { value: "Yeni sistem promptu" },
+    });
+    fireEvent.change(screen.getByLabelText("Fallback zinciri"), { target: { value: "model-a" } });
+    fireEvent.click(screen.getByLabelText("Aktif"));
+    fireEvent.click(screen.getByRole("button", { name: "Botu güncelle" }));
+
+    await waitFor(() => expect(updateBot).toHaveBeenCalledTimes(1));
+    expect(updateBot).toHaveBeenCalledWith("kodcu", {
+      name: "Kodcu Yeni",
+      avatar: "ghost",
+      color: "#010203",
+      systemPrompt: "Yeni sistem promptu",
+      model: "model-c",
+      fallback: ["model-a"],
+      approvalMode: "auto",
+      enabled: false,
+    });
+    await screen.findByText("Bot güncellendi: Kodcu Yeni");
+    expect(screen.getByText("Kodcu Yeni")).toBeTruthy();
+
+    // Yeni bot ekleme.
+    fireEvent.change(screen.getByLabelText("Bot adı"), { target: { value: "Yeni Bot" } });
+    fireEvent.change(screen.getByLabelText("Avatar"), { target: { value: "cat" } });
+    fireEvent.change(screen.getByLabelText("Renk"), { target: { value: "#abcdef" } });
+    fireEvent.change(screen.getByLabelText("Model"), { target: { value: "model-a" } });
+    fireEvent.change(screen.getByLabelText("Onay modu"), { target: { value: "deny" } });
+    fireEvent.change(screen.getByLabelText("Sistem promptu"), {
+      target: { value: "Yeni bot promptu" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Bot ekle" }));
+
+    await waitFor(() => expect(createBot).toHaveBeenCalledTimes(1));
+    expect(createBot).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "Yeni Bot",
+        avatar: "cat",
+        color: "#abcdef",
+        model: "model-a",
+        approvalMode: "deny",
+        systemPrompt: "Yeni bot promptu",
+        enabled: true,
+      }),
+    );
+    await screen.findByText("Bot eklendi: Yeni Bot");
+    expect(screen.getByText("Yeni Bot")).toBeTruthy();
+
+    // Silme (ulaq dışı).
+    fireEvent.click(screen.getByRole("button", { name: "Botu sil: Kodcu Yeni" }));
+    await waitFor(() => expect(deleteBot).toHaveBeenCalledWith("kodcu"));
+    await screen.findByText("Bot silindi: Kodcu Yeni");
+    expect(screen.queryByText("Kodcu Yeni")).toBeNull();
+    expect(onBotsChange).toHaveBeenCalled();
+  });
+
+  test("geçersiz bot alanları kaydetmez ve hata gösterir", async () => {
+    const createBot = mock(async (_input: any) => botFixtures[1]);
+    render(
+      <SettingsPanel
+        config={botConfig}
+        open={true}
+        onClose={() => {}}
+        onSave={async () => {}}
+        listBots={async () => [botFixtures[0]]}
+        createBot={createBot}
+      />,
+    );
+    fireEvent.click(screen.getByRole("tab", { name: "Botlar" }));
+    await screen.findByText("Ulaq");
+    fireEvent.change(screen.getByLabelText("Bot adı"), { target: { value: "Test" } });
+    fireEvent.change(screen.getByLabelText("Renk"), { target: { value: "mavi" } });
+    fireEvent.click(screen.getByRole("button", { name: "Bot ekle" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Renk");
+    expect(createBot).not.toHaveBeenCalled();
   });
 });

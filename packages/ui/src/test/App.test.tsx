@@ -5,6 +5,7 @@ import type { StoredMessage } from "../types";
 
 interface TestState {
   sessions: any[];
+  bots: any[];
   messagesBySession: Record<string, StoredMessage[]>;
   listSessionsCalls: number;
   chatBodies: any[];
@@ -65,6 +66,12 @@ function installFetch() {
     if (url === "/api/config") {
       if (state.configFail) throw new Error("bağlantı reddedildi");
       return jsonResponse(state.config);
+    }
+    if (url === "/api/bots" && method === "GET") {
+      return jsonResponse({ bots: state.bots });
+    }
+    if (url === "/api/activity" && method === "GET") {
+      return jsonResponse({ activities: [] });
     }
     if (url === "/api/sessions" && method === "GET") {
       state.listSessionsCalls += 1;
@@ -187,6 +194,7 @@ beforeEach(() => {
       },
     ],
     messagesBySession: {},
+    bots: [],
     listSessionsCalls: 0,
     chatBodies: [],
     approvals: [],
@@ -857,6 +865,95 @@ describe("App", () => {
     expect(sidebar.classList.contains("open")).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Sohbet panelini kapat" }));
     expect(sidebar.classList.contains("open")).toBe(false);
+  });
+
+  test("bot listesi: bot seçimi oturumları filtreler, yeni sohbet botId ve profil modeliyle gider", async () => {
+    state.bots = [
+      {
+        id: "ulaq",
+        name: "Ulaq",
+        avatar: "droid",
+        color: "#e5484d",
+        systemPrompt: "Ana prompt",
+        model: null,
+        fallback: [],
+        approvalMode: null,
+        enabled: true,
+      },
+      {
+        id: "kodcu",
+        name: "Kodcu",
+        avatar: "mech",
+        color: "#c9ccd1",
+        systemPrompt: "Kod promptu",
+        model: "model-b",
+        fallback: [],
+        approvalMode: null,
+        enabled: true,
+      },
+    ];
+    state.sessions = [
+      {
+        id: "s-ulaq",
+        title: "Ana sohbet",
+        model: "model-a",
+        bot_id: "ulaq",
+        created_at: 1,
+        updated_at: Date.UTC(2026, 11, 18, 10, 0),
+        message_count: 1,
+      },
+      {
+        id: "s-kod",
+        title: "Kod sohbeti",
+        model: "model-b",
+        bot_id: "kodcu",
+        created_at: 2,
+        updated_at: Date.UTC(2026, 11, 18, 11, 0),
+        message_count: 1,
+      },
+    ];
+    state.scripts.push([
+      { type: "session", sessionId: "yeni-kod", title: "selam kodcu" },
+      { type: "turn_start", turn: 1 },
+      { type: "text_delta", text: "Kod cevabı." },
+      { type: "turn_end", turn: 1, finishReason: "stop" },
+      {
+        type: "done",
+        sessionId: "yeni-kod",
+        text: "Kod cevabı.",
+        turns: 1,
+        stopReason: "complete",
+      },
+    ]);
+
+    render(<App />);
+    await screen.findByText("Merhaba. Bugün ne kuralım?");
+    await screen.findByRole("button", { name: "Bot: Kodcu — boş" });
+
+    // Varsayılan/aktif bot ulaq iken yalnızca ulaq oturumları listelenir.
+    expect(screen.getByText("Ana sohbet")).toBeTruthy();
+    expect(screen.queryByText("Kod sohbeti")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Bot: Kodcu — boş" }));
+    await waitFor(() => expect(screen.getByText("Kod sohbeti")).toBeTruthy());
+    expect(screen.queryByText("Ana sohbet")).toBeNull();
+    expect((screen.getByLabelText("Model seç") as HTMLSelectElement).value).toBe("model-b");
+
+    await sendMessage("selam kodcu");
+    await screen.findByText("Kod cevabı.");
+    expect(state.chatBodies).toHaveLength(1);
+    expect(state.chatBodies[0]).toMatchObject({
+      sessionId: null,
+      message: "selam kodcu",
+      botId: "kodcu",
+      model: "model-b",
+    });
+
+    // Ulaq botuna dönünce model varsayılana döner ve ulaq oturumları görünür.
+    fireEvent.click(screen.getByRole("button", { name: "Bot: Ulaq — boş" }));
+    await waitFor(() => expect(screen.getByText("Ana sohbet")).toBeTruthy());
+    expect(screen.queryByText("Kod sohbeti")).toBeNull();
+    expect((screen.getByLabelText("Model seç") as HTMLSelectElement).value).toBe("model-a");
   });
 
   test("sunucuya bağlanılamazsa hata gösterir ve composer devre dışı kalır", async () => {

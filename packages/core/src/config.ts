@@ -358,11 +358,15 @@ export function parseMcpServers(raw: unknown): import("./mcp").McpServerConfig[]
   return out;
 }
 
-/** İstenen model + config fallback listesini sıraya koyar; bilinmeyen/tekrar edenleri eler. */
-export function buildFallbackChain(config: UlaqConfig, modelId?: string): ResolvedModel[] {
+/** İstenen model + fallback listesini (verilmezse config fallback) sıraya koyar. */
+export function buildFallbackChain(
+  config: UlaqConfig,
+  modelId?: string,
+  fallbackIds?: string[],
+): ResolvedModel[] {
   const primary = resolveModel(config, modelId);
   const chain: ResolvedModel[] = [primary];
-  for (const id of config.fallback) {
+  for (const id of fallbackIds ?? config.fallback) {
     if (!id) continue;
     if (id === primary.id) continue;
     try {

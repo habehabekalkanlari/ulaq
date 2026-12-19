@@ -7,11 +7,14 @@ export interface SessionRow {
   id: string;
   title: string;
   model: string | null;
+  bot_id: string;
   created_at: number;
   updated_at: number;
 }
 
-export interface SessionSummary extends SessionRow {
+export interface SessionSummary extends Omit<SessionRow, "bot_id"> {
+  /** Eski kayıtlar/istemciler için opsiyonel; çalışma zamanında her zaman döner. */
+  bot_id?: string;
   message_count: number;
 }
 
@@ -55,6 +58,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   id TEXT PRIMARY KEY,
   title TEXT NOT NULL,
   model TEXT,
+  bot_id TEXT NOT NULL DEFAULT 'ulaq',
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
@@ -89,6 +93,11 @@ export class SessionStore {
     this.db.exec("PRAGMA journal_mode = WAL;");
     this.db.exec("PRAGMA foreign_keys = ON;");
     this.db.exec(SCHEMA);
+    // Eski veritabanlarına bot_id sütununu ekle (mevcut oturumlar ulaq sayılır).
+    const cols = this.db.query("PRAGMA table_info(sessions)").all() as Array<{ name: string }>;
+    if (!cols.some((c) => c.name === "bot_id")) {
+      this.db.exec("ALTER TABLE sessions ADD COLUMN bot_id TEXT NOT NULL DEFAULT 'ulaq'");
+    }
   }
 
   /** Aynı milisaniyede yapılan yazımlarda sıralamayı belirlemek için tek düze zaman. */
@@ -98,30 +107,53 @@ export class SessionStore {
     return now;
   }
 
-  createSession(opts: { id?: string; title?: string; model?: string } = {}): SessionRow {
+  createSession(
+    opts: { id?: string; title?: string; model?: string; botId?: string } = {},
+  ): SessionRow {
     const now = this.nextTimestamp();
     const id = opts.id ?? crypto.randomUUID();
     const title = (opts.title ?? "Yeni sohbet").trim() || "Yeni sohbet";
+    const botId = (opts.botId ?? "").trim() || "ulaq";
     this.db
       .query(
-        "INSERT INTO sessions (id, title, model, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO sessions (id, title, model, bot_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
       )
-      .run(id, title, opts.model ?? null, now, now);
-    return { id, title, model: opts.model ?? null, created_at: now, updated_at: now };
+      .run(id, title, opts.model ?? null, botId, now, now);
+    return {
+      id,
+      title,
+      model: opts.model ?? null,
+      bot_id: botId,
+      created_at: now,
+      updated_at: now,
+    };
   }
 
   getSession(id: string): SessionRow | null {
     return (
       (this.db
-        .query("SELECT id, title, model, created_at, updated_at FROM sessions WHERE id = ?")
+        .query(
+          "SELECT id, title, model, bot_id, created_at, updated_at FROM sessions WHERE id = ?",
+        )
         .get(id) as SessionRow | null) ?? null
     );
   }
 
-  listSessions(): SessionSummary[] {
+  listSessions(botId?: string): SessionSummary[] {
+    if (botId) {
+      return this.db
+        .query(
+          `SELECT s.id, s.title, s.model, s.bot_id, s.created_at, s.updated_at,
+                  (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS message_count
+           FROM sessions s
+           WHERE s.bot_id = ?
+           ORDER BY s.updated_at DESC, s.created_at DESC, s.rowid DESC`,
+        )
+        .all(botId) as SessionSummary[];
+    }
     return this.db
       .query(
-        `SELECT s.id, s.title, s.model, s.created_at, s.updated_at,
+        `SELECT s.id, s.title, s.model, s.bot_id, s.created_at, s.updated_at,
                 (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS message_count
          FROM sessions s
          ORDER BY s.updated_at DESC, s.created_at DESC, s.rowid DESC`,

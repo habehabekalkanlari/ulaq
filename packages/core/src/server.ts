@@ -2,6 +2,17 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 import { runAgent, type AgentEvent } from "./agent";
+import {
+  DEFAULT_BOT_ID,
+  botMemoryStore,
+  createBot,
+  deleteBot,
+  getBot,
+  isValidBotId,
+  listBots,
+  updateBot,
+  type BotProfile,
+} from "./bots";
 import { loadConfig, publicModels, resolveModel, saveConfigSettings, ulaqHome, type UlaqConfig } from "./config";
 import { CronScheduler, CronStore, cronFilePath } from "./cron";
 import { SkillUsageStore, runCurator } from "./curator";
@@ -80,6 +91,7 @@ export type ActivityStatus = "running" | "done" | "error" | "waiting_approval";
 export interface ActivityRecord {
   id: string;
   sessionId: string;
+  botId?: string;
   title: string;
   status: ActivityStatus;
   startedAt: number;
@@ -94,16 +106,24 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
   const config = opts.config ?? loadConfig();
   const store = opts.store ?? new SessionStore(join(config.home, "ulaq.db"));
   const memory = new MemoryStore(config.home);
+  // İlk açılışta varsayılan bot profillerini oluştur.
+  listBots(config);
   const uiDistDir = opts.uiDistDir ?? resolve(import.meta.dir, "../../ui/dist");
   const pendingApprovals = new Map<string, PendingApproval>();
   const sessionAllowlists = new Map<string, Set<string>>();
   const activities = new Map<string, ActivityRecord>();
 
-  const startActivity = (id: string, sessionId: string, title: string): void => {
+  const startActivity = (
+    id: string,
+    sessionId: string,
+    title: string,
+    botId?: string,
+  ): void => {
     const startedAt = Date.now();
     activities.set(id, {
       id,
       sessionId,
+      botId,
       title,
       status: "running",
       startedAt,
@@ -372,19 +392,54 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
       return errorJson("Boş mesaj", 400);
     }
 
+    const requestedBotId =
+      typeof body.botId === "string"
+        ? body.botId.trim()
+        : typeof body.bot_id === "string"
+          ? body.bot_id.trim()
+          : "";
+    let botProfile: BotProfile | undefined;
+    if (requestedBotId) {
+      if (!isValidBotId(requestedBotId)) {
+        return errorJson(`Bilinmeyen bot: ${requestedBotId}`, 400);
+      }
+      botProfile = getBot(config, requestedBotId);
+      if (!botProfile) return errorJson(`Bilinmeyen bot: ${requestedBotId}`, 400);
+      if (!botProfile.enabled) return errorJson(`Bot pasif: ${requestedBotId}`, 400);
+    }
+
     let session = typeof body.sessionId === "string" ? store.getSession(body.sessionId) : null;
+    if (session) {
+      const sessionBotId = session.bot_id || DEFAULT_BOT_ID;
+      if (botProfile && botProfile.id !== sessionBotId) {
+        return errorJson("Bu oturum farklı bir bota ait", 400);
+      }
+      if (!botProfile) botProfile = getBot(config, sessionBotId);
+      if (botProfile && !botProfile.enabled) {
+        return errorJson(`Bot pasif: ${botProfile.id}`, 400);
+      }
+    } else {
+      botProfile = botProfile ?? getBot(config, DEFAULT_BOT_ID);
+    }
+    const profile = botProfile;
+    const botId = profile?.id ?? DEFAULT_BOT_ID;
     if (!session) {
       session = store.createSession({
         title: titleFromText(text || "Görsel"),
-        model: body.model ?? config.model,
+        model: profile?.model || body.model || config.model,
+        botId,
       });
     } else if (session.title === "Yeni sohbet" && text) {
       store.renameSession(session.id, titleFromText(text));
     }
     const sessionId = session.id;
-    const model = typeof body.model === "string" && body.model ? body.model : undefined;
+    const model =
+      profile?.model || (typeof body.model === "string" && body.model ? body.model : undefined);
+    const fallback = profile && profile.fallback.length > 0 ? profile.fallback : undefined;
+    const botMemory = profile ? botMemoryStore(config.home, profile.id) : memory;
+    const approvalMode = profile?.approvalMode ?? config.approvalMode;
     const activityId = `act_${randomUUID().slice(0, 8)}`;
-    startActivity(activityId, sessionId, session.title);
+    startActivity(activityId, sessionId, session.title, botId);
 
     const abortController = new AbortController();
     const localPending = new Map<string, (d: ApprovalDecision) => void>();
@@ -436,14 +491,17 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
             sessionId,
             userMessage: { role: "user", content },
             model,
+            fallback,
+            memory: botMemory,
+            extraSystemPrompt: profile?.systemPrompt,
             signal: abortController.signal,
-            autoApprove: body.autoApprove === true || config.approvalMode === "auto",
-            autoDeny: config.approvalMode === "deny" && body.autoApprove !== true,
+            autoApprove: body.autoApprove === true || approvalMode === "auto",
+            autoDeny: approvalMode === "deny" && body.autoApprove !== true,
             approvedTools: allowedForSession(sessionId),
             extraTools: mcp.toolDefs(),
             approvalTimeoutMs: opts.approvalTimeoutMs,
             onApproval: (approval) => {
-              if (config.approvalMode === "deny" && body.autoApprove !== true) {
+              if (approvalMode === "deny" && body.autoApprove !== true) {
                 return Promise.resolve<ApprovalDecision>({ approved: false });
               }
               return new Promise<ApprovalDecision>((resolveDecision) => {
@@ -522,6 +580,28 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
     });
   };
 
+  const validateBotModels = (body: any): string | null => {
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return "Geçersiz bot gövdesi";
+    }
+    const ids = new Set(config.models.map((m) => m.id));
+    const has = (key: string) => Object.prototype.hasOwnProperty.call(body, key);
+    if (has("model") && body.model !== undefined && body.model !== null) {
+      if (typeof body.model !== "string") return "model metin olmalı";
+      const id = body.model.trim();
+      if (id && !ids.has(id)) return `Bilinmeyen model: ${id}`;
+    }
+    if (has("fallback") && body.fallback !== undefined) {
+      if (!Array.isArray(body.fallback)) return "fallback bir model id listesi olmalı";
+      for (const raw of body.fallback) {
+        if (typeof raw !== "string" || !raw.trim()) return "fallback model id'leri boş olamaz";
+        const id = raw.trim();
+        if (!ids.has(id)) return `Bilinmeyen model: ${id}`;
+      }
+    }
+    return null;
+  };
+
   const fetchHandler = async (req: Request): Promise<Response> => {
     const url = new URL(req.url);
     const path = url.pathname;
@@ -557,8 +637,67 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
       return json({ activities: listActivities() });
     }
 
+    if (path === "/api/bots" && req.method === "GET") {
+      return json({ bots: listBots(config) });
+    }
+
+    if (path === "/api/bots" && req.method === "POST") {
+      let body: any;
+      try {
+        body = await req.json();
+      } catch {
+        return errorJson("Geçersiz JSON gövdesi", 400);
+      }
+      const invalid = validateBotModels(body);
+      if (invalid) return errorJson(invalid, 400);
+      try {
+        const bot = createBot(config, body);
+        return json({ bot }, 201);
+      } catch (err) {
+        return errorJson((err as Error).message, 400);
+      }
+    }
+
+    const botMatch = /^\/api\/bots\/([^/]+)$/.exec(path);
+    if (botMatch) {
+      const id = decodeURIComponent(botMatch[1]);
+      if (req.method === "GET") {
+        const bot = getBot(config, id);
+        if (!bot) return errorJson("Bot bulunamadı", 404);
+        return json({ bot });
+      }
+      if (req.method === "PATCH" || req.method === "PUT") {
+        let body: any;
+        try {
+          body = await req.json();
+        } catch {
+          return errorJson("Geçersiz JSON gövdesi", 400);
+        }
+        const invalid = validateBotModels(body);
+        if (invalid) return errorJson(invalid, 400);
+        try {
+          const bot = updateBot(config, id, body);
+          return json({ bot });
+        } catch (err) {
+          const message = (err as Error).message;
+          const status = message.includes("bulunamadı") ? 404 : 400;
+          return errorJson(message, status);
+        }
+      }
+      if (req.method === "DELETE") {
+        try {
+          const removed = deleteBot(config, id);
+          if (!removed) return errorJson("Bot bulunamadı", 404);
+          return json({ ok: true, id });
+        } catch (err) {
+          return errorJson((err as Error).message, 400);
+        }
+      }
+    }
+
     if (path === "/api/sessions" && req.method === "GET") {
-      return json({ sessions: store.listSessions() });
+      const botFilter = (url.searchParams.get("botId") ?? "").trim();
+      return json({ sessions: store.listSessions(botFilter || undefined) });
     }
 
     if (path === "/api/sessions" && req.method === "POST") {
@@ -568,9 +707,23 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
       } catch {
         /* boş gövde */
       }
+      const requestedBotId =
+        typeof body.botId === "string"
+          ? body.botId.trim()
+          : typeof body.bot_id === "string"
+            ? body.bot_id.trim()
+            : "";
+      let botId = DEFAULT_BOT_ID;
+      if (requestedBotId) {
+        const bot = getBot(config, requestedBotId);
+        if (!bot) return errorJson(`Bilinmeyen bot: ${requestedBotId}`, 400);
+        if (!bot.enabled) return errorJson(`Bot pasif: ${requestedBotId}`, 400);
+        botId = bot.id;
+      }
       const session = store.createSession({
         title: typeof body.title === "string" ? body.title : undefined,
         model: typeof body.model === "string" ? body.model : config.model,
+        botId,
       });
       return json({ session }, 201);
     }

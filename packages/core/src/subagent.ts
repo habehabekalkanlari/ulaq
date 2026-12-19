@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { runAgent } from "./agent";
+import { botMemoryDir, listBots, type BotProfile } from "./bots";
 import type { UlaqConfig } from "./config";
 import { SkillUsageStore } from "./curator";
 import { MemoryStore } from "./memory";
 import { streamCompletion, type ProviderFn } from "./provider";
-import { formatRoleList, loadRoles, type RoleDef } from "./roles";
+import { loadRoles, type RoleDef } from "./roles";
 import { SessionStore } from "./sessions";
 import { scanSkills, type SkillEntry } from "./skills";
 import { createToolRegistry } from "./tools";
@@ -20,9 +21,13 @@ export interface RunSubagentOptions {
   config: UlaqConfig;
   cwd: string;
   model?: string;
+  fallback?: string[];
   provider?: ProviderFn;
   autoApprove?: boolean;
+  autoDeny?: boolean;
   approvedTools?: Set<string>;
+  /** Bot profili ile çalışıyorsa hafıza izole olarak profil klasöründen okunur/yazılır. */
+  profile?: BotProfile;
   skills?: SkillEntry[];
   memory?: MemoryStore;
   signal?: AbortSignal;
@@ -39,6 +44,28 @@ export interface RunSubagentResult {
   turns: number;
   toolCalls: number;
   error?: string;
+}
+
+/** Profil alanlarını alt agent rol tanımına dönüştürür; eski rol varsa tool listesi korunur. */
+export function profileToRole(profile: BotProfile, legacyRole?: RoleDef): RoleDef {
+  const tools = profile.tools.length
+    ? [...profile.tools]
+    : [
+        ...new Set([
+          ...(legacyRole?.tools?.length ? legacyRole.tools : []),
+          "memory",
+        ]),
+      ];
+  return {
+    name: profile.id,
+    description: profile.name,
+    tools,
+    systemPrompt:
+      profile.systemPrompt.trim() ||
+      legacyRole?.systemPrompt ||
+      `You are the "${profile.name}" bot.`,
+    path: legacyRole?.path ?? "",
+  };
 }
 
 export function buildSubagentPrompt(
@@ -83,7 +110,11 @@ export async function runSubagent(opts: RunSubagentOptions): Promise<RunSubagent
   const id = opts.id ?? `sub_${randomUUID().slice(0, 8)}`;
   const role = opts.role;
   const config = opts.config;
-  const memory = opts.memory ?? new MemoryStore(config.home);
+  const profile = opts.profile;
+  // Profil botları her zaman yalnızca kendi MEMORY.md/klasörüne erişir.
+  const memory = profile
+    ? new MemoryStore(botMemoryDir(config.home, profile.id))
+    : (opts.memory ?? new MemoryStore(config.home));
   const skills = opts.skills ?? scanSkills(config.skillsDirs);
   const maxTurns = opts.maxTurns ?? config.subagentMaxTurns ?? SUBAGENT_MAX_TURNS;
   const allowed = new Set(role.tools);
@@ -94,7 +125,7 @@ export async function runSubagent(opts: RunSubagentOptions): Promise<RunSubagent
   });
   const tools = baseTools.filter(
     (t) =>
-      t.name !== "memory" &&
+      (t.name !== "memory" || Boolean(profile)) &&
       t.name !== "settings" &&
       (allowed.has("*") || allowed.has(t.name)),
   );
@@ -118,9 +149,11 @@ export async function runSubagent(opts: RunSubagentOptions): Promise<RunSubagent
       sessionId: session.id,
       userMessage: { role: "user", content: opts.task },
       model: opts.model,
+      fallback: opts.fallback,
       cwd: opts.cwd,
       signal: opts.signal,
       autoApprove: opts.autoApprove,
+      autoDeny: opts.autoDeny,
       approvedTools: opts.approvedTools,
       onApproval: async () => ({ approved: false }),
       provider: opts.provider ?? streamCompletion,
@@ -265,19 +298,46 @@ export function createDelegateTool(): ToolDef {
       if (typeof normalized === "string") {
         return { output: normalized, isError: true, summary: "delegate_task: geçersiz girdi" };
       }
+      const profiles = listBots(ctx.config);
+      const profileMap = new Map(profiles.map((p) => [p.id, p]));
       const roles = loadRoles(ctx.config);
       const roleMap = new Map(roles.map((r) => [r.name, r]));
-      const missing = normalized.filter((t) => !roleMap.has(t.role)).map((t) => t.role);
+      const knownNames = [
+        ...new Set([...profiles.map((p) => p.id), ...roles.map((r) => r.name)]),
+      ];
+      const missing = normalized.filter(
+        (t) => !profileMap.has(t.role) && !roleMap.has(t.role),
+      );
       if (missing.length > 0) {
         return {
-          output: `Bilinmeyen rol: ${[...new Set(missing)].join(", ")}. Mevcut roller: ${formatRoleList(roles)}`,
+          output: `Bilinmeyen rol: ${[...new Set(missing.map((t) => t.role))].join(", ")}. Mevcut roller: ${knownNames.join(", ")}`,
           isError: true,
           summary: "delegate_task: bilinmeyen rol",
         };
       }
+      const disabled = normalized.filter((t) => profileMap.get(t.role)?.enabled === false);
+      if (disabled.length > 0) {
+        return {
+          output: `Pasif bot: ${[...new Set(disabled.map((t) => t.role))].join(", ")}. Aktif bir bot seçin.`,
+          isError: true,
+          summary: "delegate_task: pasif bot",
+        };
+      }
 
       const runOne = async (t: DelegateTaskInput) => {
-        const role = roleMap.get(t.role)!;
+        const profile = profileMap.get(t.role);
+        const legacyRole = roleMap.get(t.role);
+        const role = profile
+          ? profileToRole(profile, legacyRole)
+          : legacyRole!;
+        const approvalMode = profile?.approvalMode ?? null;
+        const autoApprove =
+          approvalMode === "auto"
+            ? true
+            : approvalMode === "deny"
+              ? false
+              : ctx.autoApprove;
+        const autoDeny = approvalMode === "deny" ? true : undefined;
         const id = `sub_${randomUUID().slice(0, 8)}`;
         const taskText = t.label ? `${t.task}` : t.task;
         const result = await runSubagent({
@@ -286,12 +346,15 @@ export function createDelegateTool(): ToolDef {
           task: taskText,
           config: ctx.config,
           cwd: ctx.cwd,
-          model: ctx.model,
+          model: profile?.model || ctx.model,
+          fallback: profile && profile.fallback.length > 0 ? profile.fallback : undefined,
           provider: ctx.provider,
-          autoApprove: ctx.autoApprove,
+          autoApprove,
+          autoDeny,
           approvedTools: ctx.approvedTools,
+          profile,
           skills: ctx.skills,
-          memory: ctx.memory,
+          memory: profile ? undefined : ctx.memory,
           signal: ctx.signal,
           emit: ctx.emit,
         });

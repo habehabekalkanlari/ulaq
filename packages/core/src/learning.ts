@@ -35,6 +35,9 @@ export interface LearningInput {
   transcript: string;
   assistantText?: string;
   stopReason?: string;
+  /** Bot profiline izole hafıza deposu (verilmezse ana hafıza). */
+  memory?: MemoryStore;
+  fallback?: string[];
 }
 
 export interface BuildReviewPromptInput {
@@ -63,6 +66,8 @@ export interface RunLearningReviewInput {
   provider?: ReviewProvider;
   now?: number;
   model?: string;
+  memory?: MemoryStore;
+  fallback?: string[];
 }
 
 /** Arka plan review çağrısı için sistem + kullanıcı promptu üretir. */
@@ -326,13 +331,13 @@ export function applyReviewActions(
  */
 export async function runLearningReview(input: RunLearningReviewInput): Promise<LearningOutcome> {
   const { config } = input;
-  const memory = new MemoryStore(config.home);
+  const memory = input.memory ?? new MemoryStore(config.home);
   const skills = scanSkills(config.skillsDirs);
   const provider: ReviewProvider = input.provider ?? streamCompletion;
 
   try {
     // Ana model 429/5xx verirse agent.ts ile aynı fallback zinciri denenir.
-    const chain = buildFallbackChain(config, input.model);
+    const chain = buildFallbackChain(config, input.model, input.fallback);
     const prompt = buildReviewPrompt({
       transcript: input.transcript,
       memory: memory.read("memory"),
@@ -391,5 +396,7 @@ export async function defaultLearningRunner(input: LearningInput): Promise<Learn
     cwd: input.cwd,
     userText: input.userText,
     transcript: input.transcript,
+    memory: input.memory,
+    fallback: input.fallback,
   });
 }

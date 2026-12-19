@@ -40,6 +40,21 @@ export function avatarTypeForRole(role: string): BotAvatarType {
   return "droid";
 }
 
+export function avatarTypeForProfile(avatar: string | undefined): BotAvatarType {
+  const raw = (avatar ?? "").trim().toLowerCase();
+  if (
+    raw === "droid" ||
+    raw === "mech" ||
+    raw === "alien" ||
+    raw === "cat" ||
+    raw === "hexagon" ||
+    raw === "ghost"
+  ) {
+    return raw;
+  }
+  return "droid";
+}
+
 export function avatarStateFor(active: boolean, idle: boolean): BotAvatarState {
   if (active) return "working";
   return idle ? "sleeping" : "default";

@@ -1,6 +1,9 @@
 import type {
   ActivityInfo,
   ApprovalDecision,
+  BotProfileInfo,
+  BotProfileInput,
+  BotProfileUpdate,
   ChatMessagePart,
   ConfigUpdate,
   CronJobInfo,
@@ -57,6 +60,8 @@ export interface ChatRequest {
   sessionId?: string | null;
   message: string | ChatMessagePart[];
   model?: string;
+  /** Sohbet edilecek bot profili; boşsa ulaq kullanılır. */
+  botId?: string;
   autoApprove?: boolean;
 }
 
@@ -182,12 +187,41 @@ export const api = {
     return request(`/api/cron/${encodeURIComponent(id)}/run`, { method: "POST" });
   },
 
+  async listBots(): Promise<BotProfileInfo[]> {
+    return (await request<{ bots: BotProfileInfo[] }>("/api/bots")).bots;
+  },
+
+  async createBot(input: BotProfileInput): Promise<BotProfileInfo> {
+    return (
+      await request<{ bot: BotProfileInfo }>("/api/bots", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(input),
+      })
+    ).bot;
+  },
+
+  async updateBot(id: string, patch: BotProfileUpdate): Promise<BotProfileInfo> {
+    return (
+      await request<{ bot: BotProfileInfo }>(`/api/bots/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(patch),
+      })
+    ).bot;
+  },
+
+  async deleteBot(id: string): Promise<void> {
+    await request(`/api/bots/${encodeURIComponent(id)}`, { method: "DELETE" });
+  },
+
   async listActivity(): Promise<ActivityInfo[]> {
     return (await request<{ activities: ActivityInfo[] }>("/api/activity")).activities;
   },
 
-  async listSessions(): Promise<SessionSummary[]> {
-    return (await request<{ sessions: SessionSummary[] }>("/api/sessions")).sessions;
+  async listSessions(botId?: string): Promise<SessionSummary[]> {
+    const query = botId ? `?botId=${encodeURIComponent(botId)}` : "";
+    return (await request<{ sessions: SessionSummary[] }>(`/api/sessions${query}`)).sessions;
   },
 
   getSession(id: string): Promise<{ session: SessionRow; messages: StoredMessage[] }> {
@@ -208,12 +242,12 @@ export const api = {
     await request(`/api/sessions/${encodeURIComponent(id)}`, { method: "DELETE" });
   },
 
-  async createSession(title?: string, model?: string): Promise<SessionRow> {
+  async createSession(title?: string, model?: string, botId?: string): Promise<SessionRow> {
     return (
       await request<{ session: SessionRow }>("/api/sessions", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ title, model }),
+        body: JSON.stringify({ title, model, ...(botId ? { botId } : {}) }),
       })
     ).session;
   },

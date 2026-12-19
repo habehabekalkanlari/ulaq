@@ -71,6 +71,8 @@ export interface RunAgentOptions {
   /** Yeni kullanıcı mesajı; verilirse önce depoya eklenir. */
   userMessage?: ChatMessage;
   model?: string;
+  /** Bu çalıştırmada genel fallback listesi yerine kullanılacak model id'leri. */
+  fallback?: string[];
   cwd?: string;
   signal?: AbortSignal;
   autoApprove?: boolean;
@@ -94,6 +96,8 @@ export interface RunAgentOptions {
   skillUsage?: SkillUsageStore;
   /** Sistem promptunu tamamen değiştirir (alt agent rolleri için). */
   systemPrompt?: string;
+  /** Ana sistem promptuna eklenen bot profili talimatı. */
+  extraSystemPrompt?: string;
   /** Ek tool tanımları (ör. MCP sunucularından gelen tool'lar). */
   extraTools?: ToolDef[];
 }
@@ -141,7 +145,7 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
       ...(opts.extraTools ?? []),
     ];
   const toolMap = new Map(tools.map((t) => [t.name, t]));
-  const chain = buildFallbackChain(config, opts.model);
+  const chain = buildFallbackChain(config, opts.model, opts.fallback);
 
   const session = store.getSession(sessionId);
   if (!session) {
@@ -168,7 +172,7 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
 
   yield { type: "session", sessionId, title: store.getSession(sessionId)?.title ?? session.title };
 
-  const systemPrompt =
+  const baseSystemPrompt =
     opts.systemPrompt ??
     buildSystemPrompt({
       config,
@@ -178,6 +182,10 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
       cwd,
       maxTurns,
     });
+  const extraPrompt = opts.extraSystemPrompt?.trim();
+  const systemPrompt = extraPrompt
+    ? `${baseSystemPrompt}\n\n## Bot profili\n${extraPrompt}`
+    : baseSystemPrompt;
 
   let messages: ChatMessage[] = [
     { role: "system", content: systemPrompt },
@@ -614,6 +622,8 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
       transcript: transcriptParts.join("\n").slice(-6000),
       assistantText: lastText,
       stopReason,
+      memory,
+      fallback: opts.fallback,
     };
     Promise.resolve()
       .then(() => runner(input))

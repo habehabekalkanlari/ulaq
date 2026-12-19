@@ -270,6 +270,69 @@ describe("api yardımcıları", () => {
     expect(calls[4].body).toEqual({ content: "b" });
   });
 
+  test("bot API yardımcıları, botId filtreli oturumlar ve createSession botId gövdesi", async () => {
+    const calls: any[] = [];
+    globalThis.fetch = (async (input: any, init?: any) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      calls.push({ url, method, body: init?.body ? JSON.parse(init.body) : undefined });
+      const ok = (data: unknown) =>
+        new Response(JSON.stringify(data), {
+          headers: { "content-type": "application/json" },
+        });
+      const bot = {
+        id: "kodcu",
+        name: "Kodcu",
+        avatar: "mech",
+        color: "#c9ccd1",
+        systemPrompt: "p",
+        model: null,
+        fallback: [],
+        approvalMode: null,
+        enabled: true,
+      };
+      if (url === "/api/bots" && method === "GET") return ok({ bots: [bot] });
+      if (url === "/api/bots" && method === "POST") return ok({ bot: { ...bot, ...JSON.parse(init.body) } });
+      if (url === "/api/bots/kodcu" && method === "PATCH") {
+        return ok({ bot: { ...bot, ...JSON.parse(init.body) } });
+      }
+      if (url === "/api/bots/kodcu" && method === "DELETE") return ok({ ok: true });
+      if (url === "/api/sessions?botId=kodcu") return ok({ sessions: [] });
+      if (url === "/api/sessions" && method === "POST") {
+        const body = JSON.parse(init.body);
+        return ok({
+          session: {
+            id: "s2",
+            title: body.title,
+            model: body.model,
+            bot_id: body.botId ?? "ulaq",
+          },
+        });
+      }
+      return ok({ error: "yok" });
+    }) as any;
+
+    expect((await api.listBots())[0].name).toBe("Kodcu");
+    expect((await api.createBot({ name: "Yeni", avatar: "ghost" })).name).toBe("Yeni");
+    expect((await api.updateBot("kodcu", { enabled: false })).enabled).toBe(false);
+    await api.deleteBot("kodcu");
+    expect(await api.listSessions("kodcu")).toEqual([]);
+    const session = await api.createSession("Başlık", "model-a", "kodcu");
+    expect(session.bot_id).toBe("kodcu");
+
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      "GET /api/bots",
+      "POST /api/bots",
+      "PATCH /api/bots/kodcu",
+      "DELETE /api/bots/kodcu",
+      "GET /api/sessions?botId=kodcu",
+      "POST /api/sessions",
+    ]);
+    expect(calls[1].body).toEqual({ name: "Yeni", avatar: "ghost" });
+    expect(calls[2].body).toEqual({ enabled: false });
+    expect(calls[5].body).toEqual({ title: "Başlık", model: "model-a", botId: "kodcu" });
+  });
+
   test("JSON olmayan yanıt ApiError olur", async () => {
     globalThis.fetch = (async () =>
       new Response("<html>hata</html>", { status: 200 })) as any;
