@@ -3,6 +3,7 @@ import { api, streamChat } from "./api";
 import { historyToItems } from "./history";
 import ArtifactPanel from "./components/ArtifactPanel";
 import Composer from "./components/Composer";
+import { BrandMark } from "./components/effects";
 import MessageList from "./components/Message";
 import SettingsPanel from "./components/SettingsPanel";
 import Sidebar from "./components/Sidebar";
@@ -484,7 +485,8 @@ export default function App() {
             ☰
           </button>
           <div className="topbar-title">
-            <span>Ulaq</span>
+            <BrandMark />
+            <span className="brand-word">Ulaq</span>
             {model && <span className="badge">{model}</span>}
           </div>
           <div className="topbar-status">
@@ -540,6 +542,7 @@ export default function App() {
           onStop={handleStop}
           streaming={streaming}
           approvalPending={hasPendingApproval}
+          settingsOpen={settingsOpen}
           disabled={!config}
         />
       </main>

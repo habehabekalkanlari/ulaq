@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { BorderBeam } from "border-beam";
+import { MetalRing, usePrefersReducedMotion } from "./effects";
 
 export interface ComposerModel {
   id: string;
@@ -14,6 +16,8 @@ export interface ComposerProps {
   streaming: boolean;
   /** Onay bekleyen iş varken yeni mesaj gönderilebilir (akış bloklamaz). */
   approvalPending?: boolean;
+  /** Ayarlar paneli açıkken composer çevresindeki beam kapalıdır. */
+  settingsOpen?: boolean;
   disabled?: boolean;
 }
 
@@ -34,8 +38,10 @@ export default function Composer({
   onStop,
   streaming,
   approvalPending = false,
+  settingsOpen = false,
   disabled,
 }: ComposerProps) {
+  const reduced = usePrefersReducedMotion();
   const [text, setText] = useState("");
   const [images, setImages] = useState<string[]>([]);
   const [attachError, setAttachError] = useState<string | null>(null);
@@ -86,15 +92,28 @@ export default function Composer({
     setImages((prev) => prev.filter((_, i) => i !== index));
   };
 
+  const beamActive = streaming && !settingsOpen && !reduced;
+
   return (
     <div className="composer-area">
-      <form
-        className="composer"
-        onSubmit={(e) => {
-          e.preventDefault();
-          submit();
-        }}
+      <BorderBeam
+        size="md"
+        colorVariant="sunset"
+        staticColors
+        theme="dark"
+        active={beamActive}
+        duration={3.2}
+        strength={0.82}
+        borderRadius={16}
+        className="composer-beam"
       >
+        <form
+          className="composer"
+          onSubmit={(e) => {
+            e.preventDefault();
+            submit();
+          }}
+        >
         {images.length > 0 && (
           <div className="attachments" aria-label="Eklenen görseller">
             {images.map((src, i) => (
@@ -180,15 +199,17 @@ export default function Composer({
           <div className="composer-right">
             <span className="composer-hint">Enter gönder · Shift+Enter yeni satır</span>
             {canSend && (
-              <button
-                type="submit"
-                className="send-btn"
-                aria-label="Gönder"
-                title="Gönder"
-                disabled={disabled || (!text.trim() && images.length === 0)}
-              >
-                <span aria-hidden="true">↑</span>
-              </button>
+              <MetalRing variant="circle" className="send-metal">
+                <button
+                  type="submit"
+                  className="send-btn"
+                  aria-label="Gönder"
+                  title="Gönder"
+                  disabled={disabled || (!text.trim() && images.length === 0)}
+                >
+                  <span aria-hidden="true">↑</span>
+                </button>
+              </MetalRing>
             )}
             {streaming && (
               <button
@@ -203,7 +224,8 @@ export default function Composer({
             )}
           </div>
         </div>
-      </form>
+        </form>
+      </BorderBeam>
     </div>
   );
 }

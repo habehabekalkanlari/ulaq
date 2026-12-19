@@ -12,8 +12,8 @@
   --text: #f2f2f3;
   --text-2: #b3b3bb;
   --text-3: #8b8b95;
-  --accent: #f5f5f5;
-  --accent-text: #0a0a0b;
+  --accent: #e5484d;
+  --accent-text: #ffffff;
   --focus: #7aa2ff;
   --danger: #ff7a7a;
   --ok: #62d38f;
@@ -2309,4 +2309,99 @@ button:disabled {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* ---------- Libraries.dev effects ---------- */
+
+.brand-metal {
+  vertical-align: middle;
+}
+
+.brand-mark {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.brand-word {
+  font-weight: 600;
+}
+
+.avatar {
+  background: transparent;
+  border-color: transparent;
+}
+
+.agent-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  line-height: 0;
+}
+
+.avatar .agent-avatar {
+  display: flex;
+}
+
+.agent-avatar canvas {
+  display: block;
+}
+
+.subagent-avatar {
+  margin-left: 1px;
+}
+
+.status-orb {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  line-height: 0;
+}
+
+.status-orb canvas {
+  display: block;
+}
+
+.agent-activity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 64px;
+}
+
+.agent-activity-label {
+  font-size: 12px;
+  color: var(--text-3);
+  letter-spacing: 0.01em;
+}
+
+.composer-beam {
+  width: 100%;
+  max-width: 780px;
+  border-radius: 16px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+}
+
+.composer-beam > .composer {
+  max-width: none;
+  box-shadow: none;
+}
+
+.send-metal {
+  display: inline-flex;
+  border-radius: 999px;
+}
+
+.approval-beam {
+  border-radius: 10px;
 }

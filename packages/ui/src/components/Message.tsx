@@ -1,5 +1,14 @@
 import { useEffect, useState } from "react";
+import { BorderBeam } from "border-beam";
 import { artifactForTool, statusLabel, summarizeArgs } from "../history";
+import {
+  activityForItem,
+  activityLabel,
+  AgentAvatar,
+  StatusOrb,
+  toolActivity,
+  usePrefersReducedMotion,
+} from "./effects";
 import type {
   ApprovalDecision,
   Artifact,
@@ -58,6 +67,8 @@ function formatArgs(args: Record<string, unknown>): string {
 
 export function ToolCard({ tool, onApproval, onOpenArtifact }: ToolCardProps) {
   const isError = tool.status === "error";
+  const reduced = usePrefersReducedMotion();
+  const orbState = toolActivity(tool);
   const [expanded, setExpanded] = useState(isError);
   const artifact = artifactForTool(tool);
   const argSummary = summarizeArgs(tool.args);
@@ -81,12 +92,18 @@ export function ToolCard({ tool, onApproval, onOpenArtifact }: ToolCardProps) {
         aria-expanded={expanded}
         onClick={() => setExpanded((v) => !v)}
       >
-        <span className={`tool-dot ${tool.status}`} aria-hidden="true" />
+        {orbState ? (
+          <StatusOrb state={orbState} size={20} />
+        ) : (
+          <>
+            <span className={`tool-dot ${tool.status}`} aria-hidden="true" />
+            <span className={`tool-status-icon ${tool.status}`} aria-hidden="true">
+              {TOOL_STATUS_ICON[tool.status]}
+            </span>
+          </>
+        )}
         <span className="tool-name">{tool.name}</span>
         {argSummary && <span className="tool-args">{argSummary}</span>}
-        <span className={`tool-status-icon ${tool.status}`} aria-hidden="true">
-          {TOOL_STATUS_ICON[tool.status]}
-        </span>
         <span className="tool-status sr-only">{statusLabel(tool.status)}</span>
       </button>
 
@@ -107,32 +124,44 @@ export function ToolCard({ tool, onApproval, onOpenArtifact }: ToolCardProps) {
       )}
 
       {tool.status === "awaiting_approval" && (
-        <div className="approval" role="group" aria-label="Onay isteği">
-          <p className="approval-desc">{tool.description ?? "Bu tool çağrısı onay bekliyor."}</p>
-          <div className="approval-actions">
-            <button
-              type="button"
-              className="btn-primary"
-              onClick={() => onApproval(tool, { approved: true })}
-            >
-              Onayla
-            </button>
-            <button
-              type="button"
-              className="btn-danger"
-              onClick={() => onApproval(tool, { approved: false })}
-            >
-              Reddet
-            </button>
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => onApproval(tool, { approved: true, remember: true })}
-            >
-              Bu oturumda hep onayla
-            </button>
+        <BorderBeam
+          size="pulse-inner"
+          colorVariant="sunset"
+          staticColors
+          theme="dark"
+          active={!reduced}
+          duration={3.2}
+          strength={0.9}
+          borderRadius={10}
+          className="approval-beam"
+        >
+          <div className="approval" role="group" aria-label="Onay isteği">
+            <p className="approval-desc">{tool.description ?? "Bu tool çağrısı onay bekliyor."}</p>
+            <div className="approval-actions">
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => onApproval(tool, { approved: true })}
+              >
+                Onayla
+              </button>
+              <button
+                type="button"
+                className="btn-danger"
+                onClick={() => onApproval(tool, { approved: false })}
+              >
+                Reddet
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => onApproval(tool, { approved: true, remember: true })}
+              >
+                Bu oturumda hep onayla
+              </button>
+            </div>
           </div>
-        </div>
+        </BorderBeam>
       )}
 
       {artifact && tool.status === "done" && (
@@ -174,7 +203,13 @@ export function SubagentCard({ subagent }: { subagent: UiSubagent }) {
       aria-label={`Alt agent: ${subagent.role}`}
     >
       <div className="subagent-head">
-        <span className={`subagent-dot ${subagent.status}`} aria-hidden="true" />
+        <AgentAvatar
+          role={subagent.role}
+          active={subagent.status === "running"}
+          size={22}
+          idleMs={60_000}
+          className="subagent-avatar"
+        />
         <span className="subagent-role">{subagent.role}</span>
         <span className="subagent-task" title={subagent.task}>
           {subagent.task}
@@ -266,6 +301,8 @@ export function AssistantBlock({
   onApproval: MessageListProps["onApproval"];
   onOpenArtifact: MessageListProps["onOpenArtifact"];
 }) {
+  const activity = activityForItem(item);
+
   return (
     <article
       className={`msg msg-assistant${item.continuation ? " msg-continuation" : ""}`}
@@ -275,10 +312,21 @@ export function AssistantBlock({
         <span className="avatar-spacer" aria-hidden="true" />
       ) : (
         <span className="avatar" aria-hidden="true">
-          U
+          <AgentAvatar type="droid" active={Boolean(item.streaming)} size={24} idleMs={120_000} />
         </span>
       )}
       <div className="assistant-body">
+        {activity && (
+          <div
+            className={`agent-activity agent-activity-${activity}`}
+            role="status"
+            aria-live="polite"
+            aria-label={activityLabel(activity)}
+          >
+            <StatusOrb state={activity} size={64} />
+            <span className="agent-activity-label">{activityLabel(activity)}</span>
+          </div>
+        )}
         {item.fallbackNote && (
           <div className="fallback-note" role="status">
             {item.fallbackNote}
