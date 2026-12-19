@@ -24,7 +24,7 @@ import { MEMORY_LIMIT, MemoryStore, USER_LIMIT } from "./memory";
 import { SessionStore, contentToText, titleFromText } from "./sessions";
 import { scanSkills } from "./skills";
 import { createDelegateTool } from "./subagent";
-import { createToolRegistry, filterToolsForProfile } from "./tools";
+import { createToolRegistry, filterToolsForProfile, allToolNames } from "./tools";
 import type { ApprovalDecision, MessageContent } from "./types";
 
 export interface ServerOptions {
@@ -244,6 +244,7 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
       approvalMode: config.approvalMode,
       browser: config.browser,
       browserHeadless: config.browserHeadless,
+      browserScreenshotEnabled: config.browserScreenshotEnabled !== false,
       browserLicenseConfigured: Boolean((process.env.CLOAKBROWSER_LICENSE_KEY ?? "").trim()),
       apiKeyConfigured: Boolean(config.api_key),
       apiKeyEnv: config.apiKeyEnv,
@@ -694,6 +695,7 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
       return "Geçersiz bot gövdesi";
     }
     const ids = new Set(config.models.map((m) => m.id));
+    const knownTools = new Set(allToolNames());
     const has = (key: string) => Object.prototype.hasOwnProperty.call(body, key);
     if (has("model") && body.model !== undefined && body.model !== null) {
       if (typeof body.model !== "string") return "model metin olmalı";
@@ -706,6 +708,14 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
         if (typeof raw !== "string" || !raw.trim()) return "fallback model id'leri boş olamaz";
         const id = raw.trim();
         if (!ids.has(id)) return `Bilinmeyen model: ${id}`;
+      }
+    }
+    if (has("tools") && body.tools !== undefined) {
+      if (!Array.isArray(body.tools)) return "tools bir tool adı listesi olmalı";
+      for (const raw of body.tools) {
+        if (typeof raw !== "string" || !raw.trim()) return "tool adı boş olamaz";
+        const toolName = raw.trim();
+        if (!knownTools.has(toolName)) return `Bilinmeyen tool: ${toolName}`;
       }
     }
     return null;

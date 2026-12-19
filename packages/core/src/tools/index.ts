@@ -28,10 +28,40 @@ export function createToolRegistry(opts: ToolRegistryOptions): ToolDef[] {
     createSettingsTool(),
   ];
   // Tarayıcı backend'i seçili değilse tool'lar registry'ye hiç eklenmez.
+  // Ekran görüntüsü ayrı izinle kapatılabilir; kapalıyken tool listede görünmez.
   if (opts.config?.browser === "cloakbrowser") {
-    list.push(...createBrowserTools());
+    list.push(
+      ...createBrowserTools(undefined, undefined, {
+        screenshotEnabled: opts.config.browserScreenshotEnabled !== false,
+      }),
+    );
   }
   return list;
+}
+
+/** Tüm olası tool isimlerini döndürür (browser tool'ları dahil). */
+export function allToolNames(): string[] {
+  const base = [
+    "read_file",
+    "write_file",
+    "list_files",
+    "terminal",
+    "web_search",
+    "memory",
+    "skill_view",
+    "cron",
+    "settings",
+    "delegate_task",
+  ];
+  // Browser tool'ları da olası tool'lar arasında sayılır (backend kapalı olsa bile profilde seçilebilir).
+  const browserTools = [
+    "browser_open",
+    "browser_read",
+    "browser_click",
+    "browser_type",
+    "browser_screenshot",
+  ];
+  return [...base, ...browserTools];
 }
 
 export { fileTools, writeFileTool } from "./files";

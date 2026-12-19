@@ -146,7 +146,8 @@ Sohbet içi komutlar: `/help`, `/new`, `/sessions`, `/session <id>`, `/search <s
   - `kodcu`: dosya okuma/yazma + terminal
   - `testci`: test yazma/çalıştırma (dosya + terminal)
   - `hata-avcisi`: dosya okuma + web arama (yazamaz)
-  - `arastirmaci`: web arama + dosya okuma
+  - `arastirmaci`: web arama + dosya okuma + salt-okur tarayıcı (`browser_open`,
+    `browser_read`)
   - `elestirmen`: yalnızca okur (dosya yazamaz, terminal çalıştıramaz)
 - Roller `~/.ulaq/skills/roles/` veya proje `skills/roles/` altına konan dosyalarla
   ezilebilir/genişletilebilir (aynı ad → kullanıcı tanımı kazanır).
@@ -208,6 +209,9 @@ Sohbet içi komutlar: `/help`, `/new`, `/sessions`, `/session <id>`, `/search <s
   gelir (varsayılan `false`).
 - Her bot/oturum için ayrı tarayıcı context'i tutulur; oturum kapanınca context kapatılır.
 - Ekran görüntüleri `~/.ulaq/screenshots/` altına kaydedilir ve mesajda gösterilir.
+- `browser_screenshot` ayrı bir izindir: `browser_screenshot_enabled: false` (arayüzde
+  Agent sekmesindeki "Ekran görüntüsü" anahtarı) iken tool registry'ye hiç eklenmez ve
+  model onu görmez.
 - Paket kurulu değilse `bun add cloakbrowser` çalıştırın.
 
 ### 7. Telegram gateway (`telegram.ts`)

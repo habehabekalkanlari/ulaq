@@ -37,6 +37,7 @@ export function testConfig(home: string, cwd: string, overrides: Partial<UlaqCon
     mcpServers: [],
     browser: "none",
     browserHeadless: false,
+    browserScreenshotEnabled: true,
     ...overrides,
   };
 }

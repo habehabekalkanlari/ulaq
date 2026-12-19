@@ -42,6 +42,8 @@ export interface UlaqConfig {
   browser: BrowserProvider;
   /** Tarayıcı headless modda açılsın mı (varsayılan false). */
   browserHeadless: boolean;
+  /** browser_screenshot tool'u açık mı (varsayılan true). */
+  browserScreenshotEnabled: boolean;
   /** Telegram gateway ayarları (token + izinli kullanıcı id'leri). */
   telegram?: import("./telegram").TelegramConfig;
   telegramTokenEnv?: string;
@@ -72,6 +74,7 @@ export const MAX_TERMINAL_TIMEOUT_MS = 120_000;
 export const DEFAULT_APPROVAL_MODE: ApprovalMode = "ask";
 export const DEFAULT_BROWSER: BrowserProvider = "none";
 export const DEFAULT_BROWSER_HEADLESS = false;
+export const DEFAULT_BROWSER_SCREENSHOT_ENABLED = true;
 
 const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -198,6 +201,7 @@ learning: true
 # Lisans anahtarı CLOAKBROWSER_LICENSE_KEY ortam değişkeninden okunur, dosyaya yazılmaz.
 # browser: none
 # browser_headless: false
+# browser_screenshot_enabled: true
 `;
 }
 
@@ -287,6 +291,10 @@ export function loadConfig(opts: { cwd?: string; writeDefault?: boolean } = {}):
   const mcpServers = parseMcpServers(raw.mcp_servers);
   const browser = parseBrowserProvider(raw.browser);
   const browserHeadless = parseBool(raw.browser_headless, DEFAULT_BROWSER_HEADLESS);
+  const browserScreenshotEnabled = parseBool(
+    raw.browser_screenshot_enabled,
+    DEFAULT_BROWSER_SCREENSHOT_ENABLED,
+  );
 
   let telegram: import("./telegram").TelegramConfig | undefined;
   let telegramTokenEnv: string | undefined;
@@ -338,6 +346,7 @@ export function loadConfig(opts: { cwd?: string; writeDefault?: boolean } = {}):
     mcpServers,
     browser,
     browserHeadless,
+    browserScreenshotEnabled,
     telegram,
     telegramTokenEnv,
     telegramAllowedUsers,
@@ -506,6 +515,7 @@ export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unk
     rawTelegram?: Record<string, unknown> | null;
     browser?: BrowserProvider;
     browserHeadless?: boolean;
+    browserScreenshotEnabled?: boolean;
   } = {};
 
   const hasOwn = (obj: Record<string, unknown>, key: string) =>
@@ -835,6 +845,14 @@ export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unk
     next.browserHeadless = browserHeadlessPick.value;
   }
 
+  const browserScreenshotPick = pick("browserScreenshotEnabled", "browser_screenshot_enabled");
+  if (browserScreenshotPick.found) {
+    if (typeof browserScreenshotPick.value !== "boolean") {
+      throw new Error("browser_screenshot_enabled true/false olmalı");
+    }
+    next.browserScreenshotEnabled = browserScreenshotPick.value;
+  }
+
   // ---- telegram ----
   if (hasOwn(patch, "telegram") && patch.telegram !== undefined) {
     if (!patch.telegram || typeof patch.telegram !== "object" || Array.isArray(patch.telegram)) {
@@ -927,6 +945,9 @@ export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unk
   if (next.rawMcpServers !== undefined) doc.set("mcp_servers", next.rawMcpServers);
   if (next.browser !== undefined) doc.set("browser", next.browser);
   if (next.browserHeadless !== undefined) doc.set("browser_headless", next.browserHeadless);
+  if (next.browserScreenshotEnabled !== undefined) {
+    doc.set("browser_screenshot_enabled", next.browserScreenshotEnabled);
+  }
   if (next.rawTelegram !== undefined) {
     if (next.rawTelegram === null) doc.delete("telegram");
     else doc.set("telegram", next.rawTelegram);
@@ -967,6 +988,9 @@ export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unk
   if (next.mcpServers !== undefined) config.mcpServers = next.mcpServers;
   if (next.browser !== undefined) config.browser = next.browser;
   if (next.browserHeadless !== undefined) config.browserHeadless = next.browserHeadless;
+  if (next.browserScreenshotEnabled !== undefined) {
+    config.browserScreenshotEnabled = next.browserScreenshotEnabled;
+  }
   if (next.telegram !== undefined) {
     config.telegram = next.telegram ?? undefined;
     config.telegramTokenEnv = next.telegramTokenEnv ?? undefined;

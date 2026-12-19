@@ -114,6 +114,8 @@ export interface ServerConfig {
   browser?: "none" | "cloakbrowser";
   /** Tarayıcı headless modda açılsın mı (varsayılan false). */
   browserHeadless?: boolean;
+  /** browser_screenshot tool'u açık mı (varsayılan true). */
+  browserScreenshotEnabled?: boolean;
   /** CLOAKBROWSER_LICENSE_KEY tanımlı mı? Anahtarın kendisi asla dönmez. */
   browserLicenseConfigured?: boolean;
   /** Genel API anahtarı tanımlı mı? Anahtarın kendisi asla dönmez. */
@@ -141,7 +143,8 @@ export interface BotProfileInfo {
   /** Boş/null ise genel onay modu kullanılır. */
   approvalMode: ApprovalMode | null;
   enabled: boolean;
-  tools?: string[];
+  /** Profilin izin verdiği tool listesi. */
+  tools: string[];
 }
 
 export interface BotProfileInput {
@@ -154,6 +157,7 @@ export interface BotProfileInput {
   fallback?: string[];
   approvalMode?: ApprovalMode | null;
   enabled?: boolean;
+  tools?: string[];
 }
 
 export type BotProfileUpdate = Partial<Omit<BotProfileInput, "id">>;
@@ -193,6 +197,7 @@ export interface ConfigUpdate {
   approvalMode?: ApprovalMode;
   browser?: "none" | "cloakbrowser";
   browserHeadless?: boolean;
+  browserScreenshotEnabled?: boolean;
   apiKeyEnv?: string | null;
   models?: ModelUpdate[];
   mcpServers?: McpServerUpdate[];

@@ -64,6 +64,24 @@ const BOT_APPROVAL_LABEL: Record<ApprovalMode, string> = {
   deny: "Reddet",
 };
 
+const ALL_TOOLS = [
+  "read_file",
+  "write_file",
+  "list_files",
+  "terminal",
+  "web_search",
+  "memory",
+  "skill_view",
+  "cron",
+  "settings",
+  "delegate_task",
+  "browser_open",
+  "browser_read",
+  "browser_click",
+  "browser_type",
+  "browser_screenshot",
+] as const;
+
 interface BotDraft {
   name: string;
   avatar: BotProfileInfo["avatar"];
@@ -73,6 +91,7 @@ interface BotDraft {
   fallbackText: string;
   approvalMode: "" | ApprovalMode;
   enabled: boolean;
+  toolsText: string;
 }
 
 function emptyBotDraft(): BotDraft {
@@ -85,6 +104,7 @@ function emptyBotDraft(): BotDraft {
     fallbackText: "",
     approvalMode: "",
     enabled: true,
+    toolsText: "",
   };
 }
 
@@ -181,6 +201,7 @@ interface Snapshot {
   searchUrl: string;
   browser: "none" | "cloakbrowser";
   browserHeadless: boolean;
+  browserScreenshotEnabled: boolean;
   maxTurns: number;
   subagentMaxTurns: number;
   terminalTimeoutMs: number;
@@ -230,6 +251,7 @@ export default function SettingsPanel({
   const [searchUrl, setSearchUrl] = useState("");
   const [browser, setBrowser] = useState<"none" | "cloakbrowser">("none");
   const [browserHeadless, setBrowserHeadless] = useState(false);
+  const [browserScreenshotEnabled, setBrowserScreenshotEnabled] = useState(true);
 
   // Modeller
   const [models, setModels] = useState<ModelDraft[]>([]);
@@ -299,6 +321,7 @@ export default function SettingsPanel({
     searchUrl: (source.searchUrl ?? "").trim(),
     browser: source.browser === "cloakbrowser" ? "cloakbrowser" : "none",
     browserHeadless: source.browserHeadless === true,
+    browserScreenshotEnabled: source.browserScreenshotEnabled !== false,
     maxTurns: source.maxTurns ?? 25,
     subagentMaxTurns: source.subagentMaxTurns ?? 15,
     terminalTimeoutMs: source.terminalTimeoutMs ?? 30000,
@@ -348,6 +371,7 @@ export default function SettingsPanel({
     setSearchUrl(snap.searchUrl);
     setBrowser(snap.browser);
     setBrowserHeadless(snap.browserHeadless);
+    setBrowserScreenshotEnabled(snap.browserScreenshotEnabled);
     setMaxTurns(String(snap.maxTurns));
     setSubagentMaxTurns(String(snap.subagentMaxTurns));
     setTerminalTimeoutMs(String(snap.terminalTimeoutMs));
@@ -718,6 +742,7 @@ export default function SettingsPanel({
       fallbackText: bot.fallback.join(", "),
       approvalMode: bot.approvalMode ?? "",
       enabled: bot.enabled,
+      toolsText: bot.tools?.join(", ") ?? "",
     });
     setBotsError(null);
     setBotsStatus(null);
@@ -757,6 +782,14 @@ export default function SettingsPanel({
       setBotsError(`Bilinmeyen fallback modeli: ${unknownFallback}`);
       return;
     }
+    const tools = [
+      ...new Set(
+        botDraft.toolsText
+          .split(/[\s,]+/)
+          .map((s) => s.trim())
+          .filter(Boolean),
+      ),
+    ];
     const input: BotProfileInput = {
       name,
       avatar: botDraft.avatar,
@@ -766,6 +799,7 @@ export default function SettingsPanel({
       fallback,
       approvalMode: botDraft.approvalMode || null,
       enabled: botDraft.enabled,
+      tools,
     };
     setBotsSaving(true);
     try {
@@ -883,6 +917,9 @@ export default function SettingsPanel({
     }
     if (browser !== snap.browser) patch.browser = browser;
     if (browserHeadless !== snap.browserHeadless) patch.browserHeadless = browserHeadless;
+    if (browserScreenshotEnabled !== snap.browserScreenshotEnabled) {
+      patch.browserScreenshotEnabled = browserScreenshotEnabled;
+    }
     if (turnsNum !== snap.maxTurns) patch.maxTurns = turnsNum;
     if (subTurnsNum !== snap.subagentMaxTurns) patch.subagentMaxTurns = subTurnsNum;
     if (timeoutNum !== snap.terminalTimeoutMs) patch.terminalTimeoutMs = timeoutNum;
@@ -1437,6 +1474,42 @@ export default function SettingsPanel({
                       />
                       <p className="settings-hint">Boşsa genel fallback zinciri kullanılır.</p>
                     </div>
+                    <div className="settings-field">
+                      <label htmlFor="bot-tools" className="settings-sublabel">
+                        İzinli tool'lar
+                      </label>
+                      <div className="tool-checkboxes">
+                        {ALL_TOOLS.map((tool) => (
+                          <label key={tool} className="tool-checkbox-label">
+                            <input
+                              type="checkbox"
+                              checked={botDraft.toolsText
+                                .split(/[\s,]+/)
+                                .map((s) => s.trim())
+                                .includes(tool)}
+                              onChange={(e) => {
+                                const current = botDraft.toolsText
+                                  .split(/[\s,]+/)
+                                  .map((s) => s.trim())
+                                  .filter(Boolean);
+                                const next = e.target.checked
+                                  ? [...current, tool]
+                                  : current.filter((t) => t !== tool);
+                                setBotDraft({
+                                  ...botDraft,
+                                  toolsText: next.join(", "),
+                                });
+                              }}
+                            />
+                            <span>{tool}</span>
+                          </label>
+                        ))}
+                      </div>
+                      <p className="settings-hint">
+                        Tüm mevcut tool'lar listelenir; seçililer profile yazılır. Boşsa varsayılan
+                        tool seti kullanılır.
+                      </p>
+                    </div>
                   </div>
                   <div className="settings-field">
                     <label htmlFor="bot-prompt" className="settings-sublabel">
@@ -1797,6 +1870,30 @@ export default function SettingsPanel({
                     checked={browserHeadless}
                     onChange={(e) => {
                       setBrowserHeadless(e.target.checked);
+                      setSaved(false);
+                    }}
+                  />
+                </div>
+
+                <div className="settings-field settings-toggle-row">
+                  <div className="settings-toggle-copy">
+                    <label htmlFor="settings-browser-screenshot" className="settings-label">
+                      Ekran görüntüsü (screenshot)
+                    </label>
+                    <p className="settings-hint">
+                      Kapalıysa browser_screenshot tool'u modele hiç görünmez; açıksa sayfa
+                      görüntüsü alınıp sohbette gösterilir.
+                    </p>
+                  </div>
+                  <input
+                    id="settings-browser-screenshot"
+                    className="settings-switch"
+                    type="checkbox"
+                    role="switch"
+                    aria-checked={browserScreenshotEnabled}
+                    checked={browserScreenshotEnabled}
+                    onChange={(e) => {
+                      setBrowserScreenshotEnabled(e.target.checked);
                       setSaved(false);
                     }}
                   />

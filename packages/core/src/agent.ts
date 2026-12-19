@@ -26,6 +26,7 @@ import type {
   ProviderEvent,
   SubagentUiEvent,
   ToolCall,
+  ToolContext,
   ToolDef,
   ToolResult,
 } from "./types";
@@ -462,11 +463,27 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
           isError = true;
           summary = "kullanıcı reddetti";
         } else if (needsApproval) {
+          const approvalCtx = {
+            cwd,
+            sessionId,
+            botId: opts.botId ?? null,
+            config,
+            requestApproval: async () => ({ approved: false }),
+          } as ToolContext;
+          let description = describeApproval(name, parsedArgs);
+          if (typeof tool.describe === "function") {
+            try {
+              const custom = await tool.describe(parsedArgs, approvalCtx);
+              if (custom && custom.trim()) description = custom;
+            } catch {
+              /* özel açıklama alınamadıysa genel açıklama kullanılır */
+            }
+          }
           const req: ApprovalRequest = {
             id: `apr_${randomUUID()}`,
             tool: name,
             args: parsedArgs,
-            description: describeApproval(name, parsedArgs),
+            description,
           };
           yield { type: "approval_request", id: req.id, callId: call.id, tool: req.tool, args: req.args, description: req.description };
 

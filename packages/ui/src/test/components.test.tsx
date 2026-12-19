@@ -660,6 +660,49 @@ describe("SettingsPanel", () => {
     expect(saved[0]).toEqual({ browser: "cloakbrowser", browserHeadless: true });
   });
 
+  test("Agent sekmesi screenshot switch'ini gösterir ve kapalıyken kaydeder", async () => {
+    const saved: ConfigUpdate[] = [];
+    render(
+      <SettingsPanel
+        config={{ ...fullConfig, browser: "cloakbrowser", browserScreenshotEnabled: true }}
+        open={true}
+        onClose={() => {}}
+        onSave={async (patch) => {
+          saved.push(patch);
+        }}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Agent" }));
+    const toggle = screen.getByLabelText("Ekran görüntüsü (screenshot)") as HTMLInputElement;
+    expect(toggle.getAttribute("role")).toBe("switch");
+    expect(toggle.checked).toBe(true);
+    expect(screen.getByText(/browser_screenshot tool'u modele hiç görünmez/)).toBeTruthy();
+
+    fireEvent.click(toggle);
+    expect(toggle.checked).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Kaydet" }));
+
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0]).toEqual({ browserScreenshotEnabled: false });
+    await screen.findByText("Ayarlar kaydedildi.");
+  });
+
+  test("screenshot ayarı sunucudan kapalı gelirse switch kapalı görünür", () => {
+    render(
+      <SettingsPanel
+        config={{ ...fullConfig, browser: "cloakbrowser", browserScreenshotEnabled: false }}
+        open={true}
+        onClose={() => {}}
+        onSave={async () => {}}
+      />,
+    );
+    fireEvent.click(screen.getByRole("tab", { name: "Agent" }));
+    expect(
+      (screen.getByLabelText("Ekran görüntüsü (screenshot)") as HTMLInputElement).checked,
+    ).toBe(false);
+  });
+
   test("MCP sekmesi sunucuları gösterir, kaldırır, ekler ve durumu korur", async () => {
     const saved: ConfigUpdate[] = [];
     render(
@@ -1437,6 +1480,7 @@ const botFixtures: BotProfileInfo[] = [
     fallback: [],
     approvalMode: null,
     enabled: true,
+    tools: ["*"],
   },
   {
     id: "kodcu",
@@ -1448,6 +1492,7 @@ const botFixtures: BotProfileInfo[] = [
     fallback: ["model-c"],
     approvalMode: "ask",
     enabled: true,
+    tools: ["read_file", "write_file", "list_files", "terminal", "skill_view", "memory"],
   },
   {
     id: "arastirmaci",
@@ -1459,6 +1504,7 @@ const botFixtures: BotProfileInfo[] = [
     fallback: [],
     approvalMode: null,
     enabled: true,
+    tools: ["web_search", "read_file", "list_files", "skill_view", "browser_open", "browser_read"],
   },
   {
     id: "pasif",
@@ -1470,6 +1516,7 @@ const botFixtures: BotProfileInfo[] = [
     fallback: [],
     approvalMode: null,
     enabled: false,
+    tools: [],
   },
 ];
 
@@ -1619,6 +1666,7 @@ describe("SettingsPanel Botlar sekmesi", () => {
       fallback: ["model-a"],
       approvalMode: "auto",
       enabled: false,
+      tools: ["read_file", "write_file", "list_files", "terminal", "skill_view", "memory"],
     });
     await screen.findByText("Bot güncellendi: Kodcu Yeni");
     expect(screen.getByText("Kodcu Yeni")).toBeTruthy();

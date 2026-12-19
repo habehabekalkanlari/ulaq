@@ -85,6 +85,17 @@ describe("roller (skills/roles)", () => {
     const arastirmaci = roles.find((r) => r.name === "arastirmaci")!;
     expect(arastirmaci.tools).toContain("web_search");
     expect(arastirmaci.tools).not.toContain("write_file");
+    // Araştırmacı sayfa okuyabilir ama tıklama/form doldurma ve terminal yapamaz.
+    expect(arastirmaci.tools).toEqual(
+      expect.arrayContaining(["browser_open", "browser_read"]),
+    );
+    expect(arastirmaci.tools).not.toContain("browser_click");
+    expect(arastirmaci.tools).not.toContain("browser_type");
+    expect(arastirmaci.tools).not.toContain("terminal");
+    expect(arastirmaci.systemPrompt).toContain("browser_open");
+    expect(arastirmaci.systemPrompt).toMatch(/terminal komutu çalıştıramazsın/);
+    // Kullanıcı profili ezilmemeli: rol promptu kullanıcı dosyasından gelir.
+    expect(arastirmaci.path).toBe(join(bundledRolesDir(), "arastirmaci.md"));
 
     expect(formatRoleList(roles)).toContain("elestirmen (read_file");
     expect(existsSync(bundledRolesDir())).toBe(true);

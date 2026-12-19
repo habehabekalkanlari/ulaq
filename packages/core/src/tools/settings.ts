@@ -15,7 +15,8 @@ type SettingKey =
   | "port"
   | "searchUrl"
   | "browser"
-  | "browserHeadless";
+  | "browserHeadless"
+  | "browserScreenshotEnabled";
 
 const FIELD_ALIASES: Record<string, SettingKey> = {
   model: "model",
@@ -41,6 +42,8 @@ const FIELD_ALIASES: Record<string, SettingKey> = {
   browser: "browser",
   browserHeadless: "browserHeadless",
   browser_headless: "browserHeadless",
+  browserScreenshotEnabled: "browserScreenshotEnabled",
+  browser_screenshot_enabled: "browserScreenshotEnabled",
 };
 
 const FIELD_LABELS: Record<SettingKey, { key: string; label: string }> = {
@@ -58,6 +61,7 @@ const FIELD_LABELS: Record<SettingKey, { key: string; label: string }> = {
   searchUrl: { key: "search_url", label: "arama adresi" },
   browser: { key: "browser", label: "tarayıcı" },
   browserHeadless: { key: "browser_headless", label: "tarayıcı headless" },
+  browserScreenshotEnabled: { key: "browser_screenshot_enabled", label: "tarayıcı ekran görüntüsü" },
 };
 
 const FIELD_ORDER: SettingKey[] = [
@@ -75,6 +79,7 @@ const FIELD_ORDER: SettingKey[] = [
   "searchUrl",
   "browser",
   "browserHeadless",
+  "browserScreenshotEnabled",
 ];
 
 const SECRET_FIELD_RE = /(api[_-]?key|token|secret|password|passwd|credential|telegram|mcp|env|models)/i;
@@ -94,6 +99,7 @@ interface SafeSettings {
   searchUrl: string;
   browser: BrowserProvider;
   browserHeadless: boolean;
+  browserScreenshotEnabled: boolean;
 }
 
 function safeSettings(config: UlaqConfig): SafeSettings {
@@ -112,6 +118,7 @@ function safeSettings(config: UlaqConfig): SafeSettings {
     searchUrl: config.searchUrl ?? "",
     browser: config.browser,
     browserHeadless: config.browserHeadless,
+    browserScreenshotEnabled: config.browserScreenshotEnabled,
   };
 }
 
@@ -211,6 +218,10 @@ export function createSettingsTool(): ToolDef {
         browserHeadless: {
           type: "boolean",
           description: "Tarayıcıyı headless aç (browser_headless, varsayılan false)",
+        },
+        browserScreenshotEnabled: {
+          type: "boolean",
+          description: "browser_screenshot tool'u açık mı (browser_screenshot_enabled, varsayılan true)",
         },
       },
     },

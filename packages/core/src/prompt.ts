@@ -31,13 +31,9 @@ export function buildSystemPrompt(input: SystemPromptInput): string {
   ];
   const browserEnabled = config.browser === "cloakbrowser";
   if (browserEnabled) {
-    toolNames.push(
-      "browser_open",
-      "browser_read",
-      "browser_click",
-      "browser_type",
-      "browser_screenshot",
-    );
+    toolNames.push("browser_open", "browser_read", "browser_click", "browser_type");
+    // Ekran görüntüsü ayrı izinle kapatılabilir; kapalıyken tool listede görünmez.
+    if (config.browserScreenshotEnabled !== false) toolNames.push("browser_screenshot");
   }
 
   const parts: string[] = [];

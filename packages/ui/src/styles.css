@@ -1939,6 +1939,58 @@ button:disabled {
   color: var(--text-3);
 }
 
+.tool-checkboxes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.tool-checkbox-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-2);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.tool-checkbox-label:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-3);
+}
+
+.tool-checkbox-label input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.tool-checkbox-label span {
+  font-family: var(--mono);
+  color: var(--text-2);
+}
+
+.settings-subcard .tool-checkboxes {
+  max-height: 200px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.settings-subcard .tool-checkboxes::-webkit-scrollbar {
+  width: 6px;
+}
+
+.settings-subcard .tool-checkboxes::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 3px;
+}
+
 .settings-inline-field {
   display: flex;
   align-items: center;

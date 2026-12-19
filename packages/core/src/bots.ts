@@ -11,6 +11,7 @@ import { parse, stringify } from "yaml";
 import type { ApprovalMode, UlaqConfig } from "./config";
 import { MemoryStore } from "./memory";
 import { loadRoles, type RoleDef } from "./roles";
+import { allToolNames } from "./tools";
 
 /** bot-avatars paketindeki gövde tipleriyle aynı küme. */
 export const BOT_AVATAR_TYPES = ["droid", "mech", "alien", "cat", "hexagon", "ghost"] as const;
@@ -378,6 +379,13 @@ function validateProfileFields(
             "skill_view",
             "memory",
           ];
+
+  // Bilinmeyen tool adı reddedilsin.
+  const knownTools = new Set(allToolNames());
+  const unknownTools = tools.filter((t) => !knownTools.has(t));
+  if (unknownTools.length > 0) {
+    throw new Error(`Bilinmeyen tool: ${unknownTools.join(", ")}. Mevcut tool'lar: ${allToolNames().join(", ")}`);
+  }
 
   return {
     name,

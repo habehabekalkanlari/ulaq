@@ -94,6 +94,12 @@ export interface ToolDef {
   description: string;
   parameters: Record<string, unknown>;
   requiresApproval?: boolean;
+  /**
+   * Onay ekranında gösterilecek insan-okur açıklama. Verilmezse agent'ın
+   * genel açıklaması kullanılır. Tarayıcı tool'ları hedef öğe/sayfa önizlemesi
+   * üretmek için bunu kullanır.
+   */
+  describe?(args: Record<string, any>, ctx: ToolContext): string | Promise<string>;
   execute(args: Record<string, any>, ctx: ToolContext): Promise<ToolResult>;
 }
 
