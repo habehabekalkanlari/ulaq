@@ -54,6 +54,7 @@ export function historyToItems(messages: StoredMessage[]): ChatItem[] {
   const items: ChatItem[] = [];
   let lastAssistant: AssistantItem | null = null;
   let previousKind: ChatItem["kind"] | null = null;
+  let previousBotId: string | null | undefined;
 
   for (const msg of messages) {
     if (msg.role === "user") {
@@ -62,6 +63,7 @@ export function historyToItems(messages: StoredMessage[]): ChatItem[] {
       items.push(item);
       lastAssistant = null;
       previousKind = "user";
+      previousBotId = undefined;
       continue;
     }
     if (msg.role === "assistant") {
@@ -72,17 +74,21 @@ export function historyToItems(messages: StoredMessage[]): ChatItem[] {
         args: parseArgs(tc.function.arguments),
         status: "done",
       }));
+      const botId = msg.bot_id ?? undefined;
       const item: AssistantItem = {
         id: `a-${msg.id}`,
         kind: "assistant",
+        botId,
         text,
         reasoning: msg.reasoning ?? "",
         tools,
-        continuation: previousKind === "assistant",
+        // Aynı botun tool turları ara bloktur; farklı botun cevabı kendi avatarını alır.
+        continuation: previousKind === "assistant" && previousBotId === botId,
       };
       items.push(item);
       lastAssistant = item;
       previousKind = "assistant";
+      previousBotId = botId;
       continue;
     }
     if (msg.role === "tool" && lastAssistant) {

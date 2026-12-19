@@ -171,6 +171,30 @@ describe("historyToItems", () => {
     expect(assistant.tools[0].status).toBe("error");
   });
 
+  test("farklı botların cevapları kendi bloklarında kalır; aynı botun devam turu birleşir", () => {
+    const botMessages: StoredMessage[] = [
+      { ...base, id: 1, role: "user", content: "@kodcu @elestirmen bakın", reasoning: null, tool_calls: null, tool_call_id: null, name: null },
+      { ...base, id: 2, role: "assistant", content: "Kod cevabı", reasoning: null, tool_calls: null, tool_call_id: null, name: null, bot_id: "kodcu" },
+      { ...base, id: 3, role: "assistant", content: "Kod devamı", reasoning: null, tool_calls: null, tool_call_id: null, name: null, bot_id: "kodcu" },
+      { ...base, id: 4, role: "assistant", content: "Eleştiri cevabı", reasoning: null, tool_calls: null, tool_call_id: null, name: null, bot_id: "elestirmen" },
+      { ...base, id: 5, role: "user", content: "selam", reasoning: null, tool_calls: null, tool_call_id: null, name: null },
+      { ...base, id: 6, role: "assistant", content: "Ulaq cevabı", reasoning: null, tool_calls: null, tool_call_id: null, name: null },
+    ];
+    const items = historyToItems(botMessages) as any[];
+    expect(items.map((i) => i.kind)).toEqual([
+      "user",
+      "assistant",
+      "assistant",
+      "assistant",
+      "user",
+      "assistant",
+    ]);
+    expect(items[1]).toMatchObject({ botId: "kodcu", continuation: false });
+    expect(items[2]).toMatchObject({ botId: "kodcu", continuation: true });
+    expect(items[3]).toMatchObject({ botId: "elestirmen", continuation: false });
+    expect(items[5]).toMatchObject({ botId: undefined, continuation: false });
+  });
+
   test("tool mesajı olmadan tool_call varsa bekleyen kart olarak kalır", () => {
     const items = historyToItems([
       { ...base, id: 1, role: "assistant", content: null, reasoning: null, tool_calls: [

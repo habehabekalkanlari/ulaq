@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, mock, test } from "bun:test";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import ArtifactPanel from "../components/ArtifactPanel";
 import Composer from "../components/Composer";
 import MessageList, { SubagentCard, ToolCard } from "../components/Message";
@@ -283,6 +283,83 @@ describe("Sidebar", () => {
       />,
     );
     expect((await screen.findByRole("alert")).textContent).toContain("sunucu hatası");
+  });
+});
+
+describe("Composer mention otomatik tamamlama", () => {
+  const models = [{ id: "a", label: "Model A" }];
+
+  test("@ yazınca aktif botları listeler, pasifleri göstermez; klavye ile seçer", () => {
+    const onSend = mock((_text: string, _images: string[]) => {});
+    render(
+      <Composer
+        models={models}
+        model="a"
+        bots={botFixtures}
+        onModelChange={() => {}}
+        onSend={onSend}
+        onStop={() => {}}
+        streaming={false}
+      />,
+    );
+    const textarea = screen.getByLabelText("Mesaj yaz") as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "@" } });
+    textarea.setSelectionRange(1, 1);
+    fireEvent.click(textarea);
+
+    const menu = screen.getByRole("listbox", { name: "Bot önerileri" });
+    expect(menu).toBeTruthy();
+    const options = within(menu).getAllByRole("option");
+    expect(options.map((o) => o.getAttribute("aria-label"))).toEqual([
+      "Ulaq (@ulaq)",
+      "Kodcu (@kodcu)",
+      "Araştırmacı (@arastirmaci)",
+    ]);
+    expect(within(menu).queryByRole("option", { name: /Pasif Bot/ })).toBeNull();
+
+    // Kodcu'ya inmek için aşağı ok, seçmek için Enter.
+    fireEvent.keyDown(textarea, { key: "ArrowDown" });
+    expect(
+      within(menu).getByRole("option", { name: "Kodcu (@kodcu)" }).getAttribute("aria-selected"),
+    ).toBe("true");
+    fireEvent.keyDown(textarea, { key: "Enter" });
+    expect(textarea.value).toBe("@kodcu ");
+    expect(screen.queryByRole("listbox", { name: "Bot önerileri" })).toBeNull();
+
+    fireEvent.change(textarea, { target: { value: "@kodcu selam" } });
+    fireEvent.click(screen.getByRole("button", { name: "Gönder" }));
+    expect(onSend).toHaveBeenCalledWith("@kodcu selam", []);
+  });
+
+  test("filtre yazınca eşleşen bot kalır, tıklayınca mention eklenir; e-postada menü açılmaz", () => {
+    render(
+      <Composer
+        models={models}
+        model="a"
+        bots={botFixtures}
+        onModelChange={() => {}}
+        onSend={() => {}}
+        onStop={() => {}}
+        streaming={false}
+      />,
+    );
+    const textarea = screen.getByLabelText("Mesaj yaz") as HTMLTextAreaElement;
+
+    fireEvent.change(textarea, { target: { value: "merhaba @kod" } });
+    textarea.setSelectionRange(13, 13);
+    fireEvent.click(textarea);
+    const filteredMenu = screen.getByRole("listbox", { name: "Bot önerileri" });
+    expect(
+      within(filteredMenu).getAllByRole("option").map((o) => o.getAttribute("aria-label")),
+    ).toEqual(["Kodcu (@kodcu)"]);
+    fireEvent.click(within(filteredMenu).getByRole("option", { name: "Kodcu (@kodcu)" }));
+    expect(textarea.value).toBe("merhaba @kodcu ");
+    expect(screen.queryByRole("listbox", { name: "Bot önerileri" })).toBeNull();
+
+    fireEvent.change(textarea, { target: { value: "ali@example.com" } });
+    textarea.setSelectionRange(15, 15);
+    fireEvent.click(textarea);
+    expect(screen.queryByRole("listbox", { name: "Bot önerileri" })).toBeNull();
   });
 });
 
@@ -1152,6 +1229,55 @@ describe("MessageList", () => {
     expect(screen.getByText("web araştırması")).toBeTruthy();
     expect(screen.getByText("çalışıyor")).toBeTruthy();
     expect(screen.getByText("bitti")).toBeTruthy();
+  });
+});
+
+describe("MessageList bot kimliği", () => {
+  test("her bot cevabı kendi avatarı, adı ve bot_id'siyle gösterilir", () => {
+    const items: any[] = [
+      { id: "u1", kind: "user", text: "birlikte bakın", images: [] },
+      {
+        id: "a1",
+        kind: "assistant",
+        botId: "kodcu",
+        text: "Kod cevabı",
+        reasoning: "",
+        tools: [],
+      },
+      {
+        id: "a2",
+        kind: "assistant",
+        botId: "arastirmaci",
+        text: "Araştırma cevabı",
+        reasoning: "",
+        tools: [],
+      },
+    ];
+    render(
+      <MessageList
+        items={items}
+        bots={botFixtures}
+        onApproval={() => {}}
+        onOpenArtifact={() => {}}
+      />,
+    );
+    const replies = document.querySelectorAll(".msg-assistant");
+    expect(replies).toHaveLength(2);
+    expect(replies[0].getAttribute("data-bot-id")).toBe("kodcu");
+    expect(replies[0].getAttribute("aria-label")).toBe("Kodcu cevabı");
+    expect(replies[0].querySelector(".assistant-bot-name")?.textContent).toBe("Kodcu");
+    expect(
+      replies[0].querySelector(".assistant-head .avatar .agent-avatar")?.getAttribute("data-avatar-type"),
+    ).toBe("mech");
+    expect(replies[0].classList.contains("msg-continuation")).toBe(false);
+
+    expect(replies[1].getAttribute("data-bot-id")).toBe("arastirmaci");
+    expect(replies[1].getAttribute("aria-label")).toBe("Araştırmacı cevabı");
+    expect(replies[1].querySelector(".assistant-bot-name")?.textContent).toBe("Araştırmacı");
+    expect(
+      replies[1].querySelector(".assistant-head .avatar .agent-avatar")?.getAttribute("data-avatar-type"),
+    ).toBe("cat");
+    expect(replies[1].classList.contains("msg-continuation")).toBe(false);
   });
 });
 

@@ -28,6 +28,8 @@ export interface ChatMessage {
   tool_calls?: ToolCall[];
   tool_call_id?: string;
   name?: string;
+  /** Mesajı üreten bot profili (yalnızca depolama/UI içindir; sağlayıcıya gönderilmez). */
+  bot_id?: string | null;
 }
 
 export interface Artifact {

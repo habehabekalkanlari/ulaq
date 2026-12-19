@@ -215,6 +215,7 @@ export default function App() {
       const placeholder: AssistantItem = {
         id: placeholderId,
         kind: "assistant",
+        botId: activeBotId,
         text: "",
         reasoning: "",
         tools: [],
@@ -229,6 +230,8 @@ export default function App() {
       const controller = new AbortController();
       controllersRef.current.add(controller);
       let currentAssistantId = placeholderId;
+      let currentBotId = activeBotId;
+      let botStarts = 0;
       const localAssistantIds = new Set<string>([placeholderId]);
 
       const updateCurrent = (fn: (item: AssistantItem) => AssistantItem) => {
@@ -244,6 +247,69 @@ export default function App() {
               case "session":
                 setCurrentId((prev) => prev ?? ev.sessionId);
                 break;
+              case "bot_start": {
+                const botId = typeof ev.botId === "string" ? ev.botId : activeBotId;
+                currentBotId = botId;
+                if (botStarts === 0) {
+                  setItems((prev) =>
+                    updateAssistantById(prev, placeholderId, (it) => ({
+                      ...it,
+                      botId,
+                      botName: typeof ev.botName === "string" ? ev.botName : it.botName,
+                    })),
+                  );
+                } else {
+                  // Önceki botun tamamlanmamış akış imleçlerini kapat.
+                  setItems((prev) =>
+                    prev.map((it) =>
+                      it.kind === "assistant" && localAssistantIds.has(it.id) && it.streaming
+                        ? { ...it, streaming: false }
+                        : it,
+                    ),
+                  );
+                  const nextAssistantId = nextId("a");
+                  localAssistantIds.add(nextAssistantId);
+                  currentAssistantId = nextAssistantId;
+                  setItems((prev) => [
+                    ...prev,
+                    {
+                      id: nextAssistantId,
+                      kind: "assistant",
+                      botId,
+                      botName: typeof ev.botName === "string" ? ev.botName : undefined,
+                      text: "",
+                      reasoning: "",
+                      tools: [],
+                      subagents: [],
+                      streaming: true,
+                    },
+                  ]);
+                }
+                botStarts += 1;
+                break;
+              }
+              case "bot_done": {
+                const targetId = currentAssistantId;
+                setItems((prev) =>
+                  prev.map((it) => {
+                    if (it.kind !== "assistant" || !localAssistantIds.has(it.id)) return it;
+                    if (it.id === targetId) {
+                      return {
+                        ...it,
+                        streaming: false,
+                        note:
+                          ev.stopReason === "max_turns"
+                            ? `Tur bütçesi doldu (${ev.turns} tur).`
+                            : ev.stopReason === "aborted"
+                              ? "Durduruldu."
+                              : it.note,
+                      };
+                    }
+                    return it.streaming ? { ...it, streaming: false } : it;
+                  }),
+                );
+                break;
+              }
               case "turn_start":
                 if (ev.turn > 1) {
                   const continuationId = nextId("a");
@@ -254,6 +320,7 @@ export default function App() {
                     {
                       id: continuationId,
                       kind: "assistant",
+                      botId: currentBotId,
                       text: "",
                       reasoning: "",
                       tools: [],
@@ -559,6 +626,7 @@ export default function App() {
           ) : (
             <MessageList
               items={items}
+              bots={bots}
               onApproval={handleApproval}
               onOpenArtifact={handleOpenArtifact}
             />
@@ -582,6 +650,7 @@ export default function App() {
         <Composer
           models={config?.models ?? []}
           model={model}
+          bots={bots}
           onModelChange={setModel}
           onSend={(text, images) => void handleSend(text, images)}
           onStop={handleStop}

@@ -27,6 +27,8 @@ export interface StoredMessage {
   tool_calls: ChatMessage["tool_calls"] | null;
   tool_call_id: string | null;
   name: string | null;
+  /** Cevabı üreten bot profili; kullanıcı/eski kayıtlar için null. */
+  bot_id: string | null;
   created_at: number;
 }
 
@@ -71,6 +73,7 @@ CREATE TABLE IF NOT EXISTS messages (
   tool_calls TEXT,
   tool_call_id TEXT,
   name TEXT,
+  bot_id TEXT,
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, id);
@@ -97,6 +100,12 @@ export class SessionStore {
     const cols = this.db.query("PRAGMA table_info(sessions)").all() as Array<{ name: string }>;
     if (!cols.some((c) => c.name === "bot_id")) {
       this.db.exec("ALTER TABLE sessions ADD COLUMN bot_id TEXT NOT NULL DEFAULT 'ulaq'");
+    }
+    const messageCols = this.db.query("PRAGMA table_info(messages)").all() as Array<{
+      name: string;
+    }>;
+    if (!messageCols.some((c) => c.name === "bot_id")) {
+      this.db.exec("ALTER TABLE messages ADD COLUMN bot_id TEXT");
     }
   }
 
@@ -184,10 +193,11 @@ export class SessionStore {
           ? msg.content
           : JSON.stringify(msg.content);
     const toolCalls = msg.tool_calls?.length ? JSON.stringify(msg.tool_calls) : null;
+    const botId = msg.bot_id ?? null;
     const res = this.db
       .query(
-        `INSERT INTO messages (session_id, role, content, reasoning, tool_calls, tool_call_id, name, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO messages (session_id, role, content, reasoning, tool_calls, tool_call_id, name, bot_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         sessionId,
@@ -197,6 +207,7 @@ export class SessionStore {
         toolCalls,
         msg.tool_call_id ?? null,
         msg.name ?? null,
+        botId,
         now,
       );
     const id = Number(res.lastInsertRowid);
@@ -218,6 +229,7 @@ export class SessionStore {
       tool_calls: msg.tool_calls ?? null,
       tool_call_id: msg.tool_call_id ?? null,
       name: msg.name ?? null,
+      bot_id: botId,
       created_at: now,
     };
   }
@@ -225,7 +237,7 @@ export class SessionStore {
   getMessages(sessionId: string): StoredMessage[] {
     const rows = this.db
       .query(
-        `SELECT id, session_id, role, content, reasoning, tool_calls, tool_call_id, name, created_at
+        `SELECT id, session_id, role, content, reasoning, tool_calls, tool_call_id, name, bot_id, created_at
          FROM messages WHERE session_id = ? ORDER BY id ASC`,
       )
       .all(sessionId) as any[];
@@ -292,6 +304,7 @@ export class SessionStore {
       tool_calls: r.tool_calls ? JSON.parse(r.tool_calls) : null,
       tool_call_id: r.tool_call_id,
       name: r.name,
+      bot_id: r.bot_id ?? null,
       created_at: r.created_at,
     };
   }

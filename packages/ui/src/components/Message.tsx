@@ -5,6 +5,7 @@ import {
   activityForItem,
   activityLabel,
   AgentAvatar,
+  avatarTypeForProfile,
   StatusOrb,
   toolActivity,
   usePrefersReducedMotion,
@@ -13,6 +14,7 @@ import type {
   ApprovalDecision,
   Artifact,
   AssistantItem,
+  BotProfileInfo,
   ChatItem,
   UiSubagent,
   UiToolCall,
@@ -23,6 +25,7 @@ export interface MessageListProps {
   items: ChatItem[];
   onApproval(tool: UiToolCall, decision: ApprovalDecision): void | Promise<void>;
   onOpenArtifact(artifact: Artifact): void;
+  bots?: BotProfileInfo[];
 }
 
 function UserBubble({ item }: { item: UserItem }) {
@@ -294,28 +297,44 @@ function ReasoningBlock({ text }: { text: string }) {
 
 export function AssistantBlock({
   item,
+  bots,
   onApproval,
   onOpenArtifact,
 }: {
   item: AssistantItem;
+  bots?: BotProfileInfo[];
   onApproval: MessageListProps["onApproval"];
   onOpenArtifact: MessageListProps["onOpenArtifact"];
 }) {
   const activity = activityForItem(item);
+  const botId = item.botId ?? "ulaq";
+  const bot = bots?.find((b) => b.id === botId);
+  const botName = bot?.name ?? item.botName ?? (botId === "ulaq" ? "Ulaq" : botId);
 
   return (
     <article
       className={`msg msg-assistant${item.continuation ? " msg-continuation" : ""}`}
-      aria-label="Ulaq cevabı"
+      aria-label={`${botName} cevabı`}
+      data-bot-id={botId}
     >
       {item.continuation ? (
         <span className="avatar-spacer" aria-hidden="true" />
-      ) : (
-        <span className="avatar" aria-hidden="true">
-          <AgentAvatar type="droid" active={Boolean(item.streaming)} size={24} idleMs={120_000} />
-        </span>
-      )}
+      ) : null}
       <div className="assistant-body">
+        {!item.continuation && (
+          <div className="assistant-head">
+            <span className="avatar" aria-hidden="true">
+              <AgentAvatar
+                role={botId}
+                type={bot ? avatarTypeForProfile(bot.avatar) : undefined}
+                active={Boolean(item.streaming)}
+                size={24}
+                idleMs={120_000}
+              />
+            </span>
+            <span className="assistant-bot-name">{botName}</span>
+          </div>
+        )}
         {activity && (
           <div
             className={`agent-activity agent-activity-${activity}`}
@@ -375,6 +394,7 @@ export default function MessageList({
   items,
   onApproval,
   onOpenArtifact,
+  bots,
 }: MessageListProps) {
   return (
     <div className="messages" role="log" aria-label="Sohbet">
@@ -385,6 +405,7 @@ export default function MessageList({
           <AssistantBlock
             key={item.id}
             item={item}
+            bots={bots}
             onApproval={onApproval}
             onOpenArtifact={onOpenArtifact}
           />

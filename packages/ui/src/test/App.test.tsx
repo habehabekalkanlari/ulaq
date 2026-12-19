@@ -956,6 +956,300 @@ describe("App", () => {
     expect((screen.getByLabelText("Model seç") as HTMLSelectElement).value).toBe("model-a");
   });
 
+  test("grup sohbeti: mention edilen botlar sırayla kendi avatar ve adlarıyla görünür", async () => {
+    state.bots = [
+      {
+        id: "ulaq",
+        name: "Ulaq",
+        avatar: "droid",
+        color: "#e5484d",
+        systemPrompt: "Ana prompt",
+        model: null,
+        fallback: [],
+        approvalMode: null,
+        enabled: true,
+      },
+      {
+        id: "kodcu",
+        name: "Kodcu",
+        avatar: "mech",
+        color: "#c9ccd1",
+        systemPrompt: "Kod promptu",
+        model: "model-b",
+        fallback: [],
+        approvalMode: null,
+        enabled: true,
+      },
+      {
+        id: "elestirmen",
+        name: "Eleştirmen",
+        avatar: "alien",
+        color: "#a1a7b0",
+        systemPrompt: "Eleştiri promptu",
+        model: null,
+        fallback: [],
+        approvalMode: null,
+        enabled: true,
+      },
+      {
+        id: "pasif",
+        name: "Pasif Bot",
+        avatar: "ghost",
+        color: "#9aa0aa",
+        systemPrompt: "",
+        model: null,
+        fallback: [],
+        approvalMode: null,
+        enabled: false,
+      },
+    ];
+    state.scripts.push([
+      { type: "bot_start", botId: "kodcu", botName: "Kodcu", botIndex: 0, botTotal: 2 },
+      { type: "session", sessionId: "grup-1", title: "birlikte bakın" },
+      { type: "turn_start", turn: 1 },
+      { type: "text_delta", text: "Kod cevabı." },
+      { type: "turn_end", turn: 1, finishReason: "stop" },
+      {
+        type: "bot_done",
+        sessionId: "grup-1",
+        text: "Kod cevabı.",
+        turns: 1,
+        stopReason: "complete",
+        botId: "kodcu",
+      },
+      { type: "bot_start", botId: "elestirmen", botName: "Eleştirmen", botIndex: 1, botTotal: 2 },
+      { type: "session", sessionId: "grup-1", title: "birlikte bakın" },
+      { type: "turn_start", turn: 1 },
+      { type: "text_delta", text: "Eleştiri cevabı." },
+      { type: "turn_end", turn: 1, finishReason: "stop" },
+      {
+        type: "bot_done",
+        sessionId: "grup-1",
+        text: "Eleştiri cevabı.",
+        turns: 1,
+        stopReason: "complete",
+        botId: "elestirmen",
+      },
+      {
+        type: "done",
+        sessionId: "grup-1",
+        text: "Eleştiri cevabı.",
+        turns: 2,
+        stopReason: "complete",
+      },
+    ]);
+
+    render(<App />);
+    await screen.findByText("Merhaba. Bugün ne kuralım?");
+    await sendMessage("@kodcu @elestirmen birlikte bakın");
+    await screen.findByText("Eleştiri cevabı.");
+
+    expect(state.chatBodies).toHaveLength(1);
+    expect(state.chatBodies[0]).toMatchObject({
+      sessionId: null,
+      message: "@kodcu @elestirmen birlikte bakın",
+      botId: "ulaq",
+    });
+
+    const replies = document.querySelectorAll(".msg-assistant");
+    expect(replies).toHaveLength(2);
+    expect(replies[0].classList.contains("msg-continuation")).toBe(false);
+    expect(replies[0].getAttribute("data-bot-id")).toBe("kodcu");
+    expect(replies[0].querySelector(".assistant-bot-name")?.textContent).toBe("Kodcu");
+    expect(
+      replies[0]
+        .querySelector(".assistant-head .avatar .agent-avatar")
+        ?.getAttribute("data-avatar-type"),
+    ).toBe("mech");
+    expect(replies[0].textContent).toContain("Kod cevabı.");
+
+    expect(replies[1].classList.contains("msg-continuation")).toBe(false);
+    expect(replies[1].getAttribute("data-bot-id")).toBe("elestirmen");
+    expect(replies[1].querySelector(".assistant-bot-name")?.textContent).toBe("Eleştirmen");
+    expect(
+      replies[1]
+        .querySelector(".assistant-head .avatar .agent-avatar")
+        ?.getAttribute("data-avatar-type"),
+    ).toBe("alien");
+    expect(replies[1].textContent).toContain("Eleştiri cevabı.");
+  });
+
+  test("composer @ otomatik tamamlaması pasif botu dışlar ve mention'ı mesaja ekler", async () => {
+    state.bots = [
+      {
+        id: "ulaq",
+        name: "Ulaq",
+        avatar: "droid",
+        color: "#e5484d",
+        systemPrompt: "Ana prompt",
+        model: null,
+        fallback: [],
+        approvalMode: null,
+        enabled: true,
+      },
+      {
+        id: "kodcu",
+        name: "Kodcu",
+        avatar: "mech",
+        color: "#c9ccd1",
+        systemPrompt: "Kod promptu",
+        model: "model-b",
+        fallback: [],
+        approvalMode: null,
+        enabled: true,
+      },
+      {
+        id: "pasif",
+        name: "Pasif Bot",
+        avatar: "ghost",
+        color: "#9aa0aa",
+        systemPrompt: "",
+        model: null,
+        fallback: [],
+        approvalMode: null,
+        enabled: false,
+      },
+    ];
+    state.scripts.push([
+      { type: "bot_start", botId: "kodcu", botName: "Kodcu", botIndex: 0, botTotal: 1 },
+      { type: "session", sessionId: "mention-1", title: "@kodcu merhaba" },
+      { type: "turn_start", turn: 1 },
+      { type: "text_delta", text: "Kodcu cevabı." },
+      { type: "turn_end", turn: 1, finishReason: "stop" },
+      {
+        type: "done",
+        sessionId: "mention-1",
+        text: "Kodcu cevabı.",
+        turns: 1,
+        stopReason: "complete",
+      },
+    ]);
+
+    render(<App />);
+    await screen.findByText("Merhaba. Bugün ne kuralım?");
+    await screen.findByRole("button", { name: "Bot: Kodcu — boş" });
+
+    const textarea = screen.getByLabelText("Mesaj yaz") as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "@" } });
+    textarea.setSelectionRange(1, 1);
+    fireEvent.click(textarea);
+    const menu = await screen.findByRole("listbox", { name: "Bot önerileri" });
+    expect(within(menu).getAllByRole("option").map((o) => o.getAttribute("aria-label"))).toEqual([
+      "Ulaq (@ulaq)",
+      "Kodcu (@kodcu)",
+    ]);
+    expect(within(menu).queryByRole("option", { name: /Pasif Bot/ })).toBeNull();
+
+    fireEvent.click(within(menu).getByRole("option", { name: "Kodcu (@kodcu)" }));
+    expect(textarea.value).toBe("@kodcu ");
+    fireEvent.change(textarea, { target: { value: "@kodcu merhaba" } });
+    fireEvent.click(screen.getByRole("button", { name: "Gönder" }));
+
+    await screen.findByText("Kodcu cevabı.");
+    expect(state.chatBodies).toHaveLength(1);
+    expect(state.chatBodies[0]).toMatchObject({
+      message: "@kodcu merhaba",
+      botId: "ulaq",
+    });
+    const reply = document.querySelector(".msg-assistant")!;
+    expect(reply.getAttribute("data-bot-id")).toBe("kodcu");
+    expect(reply.querySelector(".assistant-bot-name")?.textContent).toBe("Kodcu");
+  });
+
+  test("geçmişten yüklenen grup oturumunda her bot cevabı kendi kimliğiyle görünür", async () => {
+    state.bots = [
+      {
+        id: "ulaq",
+        name: "Ulaq",
+        avatar: "droid",
+        color: "#e5484d",
+        systemPrompt: "Ana prompt",
+        model: null,
+        fallback: [],
+        approvalMode: null,
+        enabled: true,
+      },
+      {
+        id: "kodcu",
+        name: "Kodcu",
+        avatar: "mech",
+        color: "#c9ccd1",
+        systemPrompt: "Kod promptu",
+        model: "model-b",
+        fallback: [],
+        approvalMode: null,
+        enabled: true,
+      },
+      {
+        id: "elestirmen",
+        name: "Eleştirmen",
+        avatar: "alien",
+        color: "#a1a7b0",
+        systemPrompt: "Eleştiri promptu",
+        model: null,
+        fallback: [],
+        approvalMode: null,
+        enabled: true,
+      },
+    ];
+    state.sessions = [
+      {
+        id: "s-grup",
+        title: "Grup sohbeti",
+        model: "model-a",
+        bot_id: "ulaq",
+        created_at: 1,
+        updated_at: Date.UTC(2026, 11, 18, 10, 0),
+        message_count: 3,
+      },
+    ];
+    const baseMsg = {
+      session_id: "s-grup",
+      reasoning: null,
+      tool_calls: null,
+      tool_call_id: null,
+      name: null,
+      created_at: 1,
+    };
+    state.messagesBySession["s-grup"] = [
+      {
+        ...baseMsg,
+        id: 1,
+        role: "user",
+        content: "@kodcu @elestirmen bakın",
+        bot_id: null,
+      },
+      {
+        ...baseMsg,
+        id: 2,
+        role: "assistant",
+        content: "Kod cevabı.",
+        bot_id: "kodcu",
+      },
+      {
+        ...baseMsg,
+        id: 3,
+        role: "assistant",
+        content: "Eleştiri cevabı.",
+        bot_id: "elestirmen",
+      },
+    ];
+
+    render(<App />);
+    await screen.findByText("Merhaba. Bugün ne kuralım?");
+    fireEvent.click(await screen.findByRole("button", { name: /^Grup sohbeti/ }));
+    await screen.findByText("Kod cevabı.");
+
+    const replies = document.querySelectorAll(".msg-assistant");
+    expect(replies).toHaveLength(2);
+    expect(replies[0].classList.contains("msg-continuation")).toBe(false);
+    expect(replies[0].getAttribute("data-bot-id")).toBe("kodcu");
+    expect(replies[0].querySelector(".assistant-bot-name")?.textContent).toBe("Kodcu");
+    expect(replies[1].classList.contains("msg-continuation")).toBe(false);
+    expect(replies[1].getAttribute("data-bot-id")).toBe("elestirmen");
+    expect(replies[1].querySelector(".assistant-bot-name")?.textContent).toBe("Eleştirmen");
+  });
+
   test("sunucuya bağlanılamazsa hata gösterir ve composer devre dışı kalır", async () => {
     state.configFail = true;
     render(<App />);

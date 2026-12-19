@@ -98,6 +98,8 @@ export interface RunAgentOptions {
   systemPrompt?: string;
   /** Ana sistem promptuna eklenen bot profili talimatı. */
   extraSystemPrompt?: string;
+  /** Bu çalıştırmadaki assistant/tool mesajlarına yazılacak bot profili id'si. */
+  botId?: string;
   /** Ek tool tanımları (ör. MCP sunucularından gelen tool'lar). */
   extraTools?: ToolDef[];
 }
@@ -248,7 +250,13 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
   /** Abort edilen çağrılar için transcript'te eksik tool cevabı bırakmayan sentetik mesaj. */
   const cancelToolCall = (call: ToolCall, name: string): string => {
     const content = "Çağrı iptal edildi (kullanıcı durdurdu); tool çalıştırılmadı.";
-    store.appendMessage(sessionId, { role: "tool", tool_call_id: call.id, name, content });
+    store.appendMessage(sessionId, {
+      role: "tool",
+      tool_call_id: call.id,
+      name,
+      content,
+      bot_id: opts.botId ?? null,
+    });
     messages.push({ role: "tool", tool_call_id: call.id, name, content });
     transcriptParts.push(`Tool ${name} [iptal]: ${content}`);
     return content;
@@ -379,6 +387,7 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
       content: assistantMsg.content,
       reasoning: assistantMsg.reasoning,
       tool_calls: assistantMsg.tool_calls,
+      bot_id: opts.botId ?? null,
     });
     messages.push(assistantMsg);
 
@@ -597,6 +606,7 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
         tool_call_id: call.id,
         name,
         content: output,
+        bot_id: opts.botId ?? null,
       };
       store.appendMessage(sessionId, toolMsg);
       messages.push(toolMsg);

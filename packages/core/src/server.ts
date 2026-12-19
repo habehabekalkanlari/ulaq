@@ -18,9 +18,12 @@ import { CronScheduler, CronStore, cronFilePath } from "./cron";
 import { SkillUsageStore, runCurator } from "./curator";
 import { errorMessage, logError } from "./log";
 import { McpManager, type McpServerStatus } from "./mcp";
+import { parseBotMentions } from "./mentions";
 import { MEMORY_LIMIT, MemoryStore, USER_LIMIT } from "./memory";
 import { SessionStore, contentToText, titleFromText } from "./sessions";
 import { scanSkills } from "./skills";
+import { createDelegateTool } from "./subagent";
+import { createToolRegistry, filterToolsForProfile } from "./tools";
 import type { ApprovalDecision, MessageContent } from "./types";
 
 export interface ServerOptions {
@@ -421,25 +424,35 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
     } else {
       botProfile = botProfile ?? getBot(config, DEFAULT_BOT_ID);
     }
-    const profile = botProfile;
-    const botId = profile?.id ?? DEFAULT_BOT_ID;
+    // Mention varsa sırayla o profiller cevap verir; yoksa oturumun ana botu cevap verir.
+    const mentionedProfiles: BotProfile[] = [];
+    for (const mentionedId of parseBotMentions(text)) {
+      const mentioned = getBot(config, mentionedId);
+      if (!mentioned) return errorJson(`Bilinmeyen bot: ${mentionedId}`, 400);
+      if (!mentioned.enabled) return errorJson(`Bot pasif: ${mentionedId}`, 400);
+      mentionedProfiles.push(mentioned);
+    }
+
     if (!session) {
       session = store.createSession({
         title: titleFromText(text || "Görsel"),
-        model: profile?.model || body.model || config.model,
-        botId,
+        model: botProfile?.model || body.model || config.model,
+        botId: botProfile?.id ?? DEFAULT_BOT_ID,
       });
     } else if (session.title === "Yeni sohbet" && text) {
       store.renameSession(session.id, titleFromText(text));
     }
     const sessionId = session.id;
-    const model =
-      profile?.model || (typeof body.model === "string" && body.model ? body.model : undefined);
-    const fallback = profile && profile.fallback.length > 0 ? profile.fallback : undefined;
-    const botMemory = profile ? botMemoryStore(config.home, profile.id) : memory;
-    const approvalMode = profile?.approvalMode ?? config.approvalMode;
-    const activityId = `act_${randomUUID().slice(0, 8)}`;
-    startActivity(activityId, sessionId, session.title, botId);
+
+    const mainProfile = botProfile ?? getBot(config, DEFAULT_BOT_ID);
+    const responders = mentionedProfiles.length > 0
+      ? mentionedProfiles
+      : mainProfile
+        ? [mainProfile]
+        : [];
+    if (responders.length === 0) return errorJson("Ana bot bulunamadı", 400);
+    const skills = scanSkills(config.skillsDirs);
+    const skillUsage = new SkillUsageStore(join(config.home, "skill-usage.json"));
 
     const abortController = new AbortController();
     const localPending = new Map<string, (d: ApprovalDecision) => void>();
@@ -455,27 +468,32 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
       denyAllLocal();
     });
 
+    let activeActivityId: string | undefined;
     const encoder = new TextEncoder();
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
         const send = (ev: AgentEvent | Record<string, unknown>) => {
           const anyEv = ev as any;
+          const recId = activeActivityId;
           if (anyEv.type === "session") {
-            setActivityStatus(activityId, "running", store.getSession(sessionId)?.title);
+            if (recId) setActivityStatus(recId, "running", store.getSession(sessionId)?.title);
           } else if (anyEv.type === "approval_request") {
-            setActivityStatus(activityId, "waiting_approval");
+            if (recId) setActivityStatus(recId, "waiting_approval");
           } else if (anyEv.type === "approval_resolved") {
-            setActivityStatus(activityId, "running");
+            if (recId) setActivityStatus(recId, "running");
           } else if (anyEv.type === "error") {
-            finishActivity(activityId, "error", String(anyEv.message ?? "hata"));
+            if (recId) finishActivity(recId, "error", String(anyEv.message ?? "hata"));
           } else if (anyEv.type === "done") {
-            const aborted = anyEv.stopReason === "aborted";
-            finishActivity(
-              activityId,
-              aborted ? "error" : "done",
-              aborted ? "durduruldu" : undefined,
-              store.getSession(sessionId)?.title,
-            );
+            if (recId) {
+              const aborted = anyEv.stopReason === "aborted";
+              finishActivity(
+                recId,
+                aborted ? "error" : "done",
+                aborted ? "durduruldu" : undefined,
+                store.getSession(sessionId)?.title,
+              );
+              activeActivityId = undefined;
+            }
           }
           try {
             controller.enqueue(encoder.encode(`data: ${JSON.stringify(ev)}\n\n`));
@@ -485,48 +503,131 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
         };
         try {
           await mcpReady;
-          for await (const ev of runAgent({
-            config,
-            store,
-            sessionId,
-            userMessage: { role: "user", content },
-            model,
-            fallback,
-            memory: botMemory,
-            extraSystemPrompt: profile?.systemPrompt,
-            signal: abortController.signal,
-            autoApprove: body.autoApprove === true || approvalMode === "auto",
-            autoDeny: approvalMode === "deny" && body.autoApprove !== true,
-            approvedTools: allowedForSession(sessionId),
-            extraTools: mcp.toolDefs(),
-            approvalTimeoutMs: opts.approvalTimeoutMs,
-            onApproval: (approval) => {
-              if (approvalMode === "deny" && body.autoApprove !== true) {
-                return Promise.resolve<ApprovalDecision>({ approved: false });
-              }
-              return new Promise<ApprovalDecision>((resolveDecision) => {
-                localPending.set(approval.id, resolveDecision);
-                pendingApprovals.set(approval.id, {
-                  sessionId,
-                  resolve: (d) => {
-                    localPending.delete(approval.id);
-                    resolveDecision(d);
-                  },
+          const total = responders.length;
+          let lastDone: Extract<AgentEvent, { type: "done" }> | undefined;
+          let totalTurns = 0;
+          let anyAborted = false;
+
+          for (let index = 0; index < total; index++) {
+            if (abortController.signal.aborted) {
+              anyAborted = true;
+              break;
+            }
+            const responder = responders[index];
+            const rpModel =
+              responder.model ||
+              (typeof body.model === "string" && body.model ? body.model : undefined);
+            const rpFallback = responder.fallback.length > 0 ? responder.fallback : undefined;
+            const rpMemory = botMemoryStore(config.home, responder.id);
+            const rpApproval = responder.approvalMode ?? config.approvalMode;
+            const actId = `act_${randomUUID().slice(0, 8)}`;
+            activeActivityId = actId;
+            startActivity(
+              actId,
+              sessionId,
+              store.getSession(sessionId)?.title ?? session.title,
+              responder.id,
+            );
+            send({
+              type: "bot_start",
+              botId: responder.id,
+              botName: responder.name,
+              botIndex: index,
+              botTotal: total,
+            });
+            const tools = filterToolsForProfile(
+              [
+                ...createToolRegistry({
+                  memory: rpMemory,
+                  skills,
+                  onSkillUse: (skill) => skillUsage.recordUse(skill),
+                }),
+                createDelegateTool(),
+                ...mcp.toolDefs(),
+              ],
+              responder.tools,
+            );
+
+            for await (const ev of runAgent({
+              config,
+              store,
+              sessionId,
+              userMessage: index === 0 ? { role: "user", content } : undefined,
+              botId: responder.id,
+              model: rpModel,
+              fallback: rpFallback,
+              memory: rpMemory,
+              skills,
+              tools,
+              extraSystemPrompt: responder.systemPrompt,
+              signal: abortController.signal,
+              autoApprove: body.autoApprove === true || rpApproval === "auto",
+              autoDeny: rpApproval === "deny" && body.autoApprove !== true,
+              approvedTools: allowedForSession(sessionId),
+              approvalTimeoutMs: opts.approvalTimeoutMs,
+              onApproval: (approval) => {
+                if (rpApproval === "deny" && body.autoApprove !== true) {
+                  return Promise.resolve<ApprovalDecision>({ approved: false });
+                }
+                return new Promise<ApprovalDecision>((resolveDecision) => {
+                  localPending.set(approval.id, resolveDecision);
+                  pendingApprovals.set(approval.id, {
+                    sessionId,
+                    resolve: (d) => {
+                      localPending.delete(approval.id);
+                      resolveDecision(d);
+                    },
+                  });
                 });
-              });
-            },
-          })) {
-            send(ev);
+              },
+            })) {
+              if (ev.type === "done") {
+                lastDone = ev;
+                totalTurns += ev.turns;
+                if (ev.stopReason === "aborted") anyAborted = true;
+                const aborted = ev.stopReason === "aborted";
+                finishActivity(
+                  actId,
+                  aborted ? "error" : "done",
+                  aborted ? "durduruldu" : undefined,
+                  store.getSession(sessionId)?.title,
+                );
+                activeActivityId = undefined;
+                if (total === 1) {
+                  send(ev);
+                } else {
+                  send({ ...ev, type: "bot_done", botId: responder.id });
+                }
+                continue;
+              }
+              send(ev);
+            }
+            if (abortController.signal.aborted) {
+              anyAborted = true;
+              break;
+            }
+          }
+
+          if (total > 1) {
+            send({
+              type: "done",
+              sessionId,
+              text: lastDone?.text ?? "",
+              turns: totalTurns,
+              stopReason: anyAborted ? "aborted" : (lastDone?.stopReason ?? "complete"),
+            });
           }
         } catch (err) {
           const message = (err as Error).message ?? String(err);
-          finishActivity(activityId, "error", message);
+          if (activeActivityId) finishActivity(activeActivityId, "error", message);
           send({ type: "error", message });
         } finally {
           denyAllLocal();
-          const rec = activities.get(activityId);
-          if (rec && rec.finishedAt === undefined) {
-            finishActivity(activityId, "error", "bağlantı kapandı veya iş durduruldu");
+          if (activeActivityId) {
+            const rec = activities.get(activeActivityId);
+            if (rec && rec.finishedAt === undefined) {
+              finishActivity(activeActivityId, "error", "bağlantı kapandı veya iş durduruldu");
+            }
           }
           try {
             controller.close();
@@ -538,9 +639,11 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
       cancel() {
         abortController.abort();
         denyAllLocal();
-        const rec = activities.get(activityId);
-        if (rec && rec.finishedAt === undefined) {
-          finishActivity(activityId, "error", "bağlantı kapandı veya iş durduruldu");
+        if (activeActivityId) {
+          const rec = activities.get(activeActivityId);
+          if (rec && rec.finishedAt === undefined) {
+            finishActivity(activeActivityId, "error", "bağlantı kapandı veya iş durduruldu");
+          }
         }
       },
     });

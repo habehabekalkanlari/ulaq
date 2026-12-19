@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { BorderBeam } from "border-beam";
-import { MetalRing, usePrefersReducedMotion } from "./effects";
+import { AgentAvatar, MetalRing, avatarTypeForProfile, usePrefersReducedMotion } from "./effects";
+import type { BotProfileInfo } from "../types";
 
 export interface ComposerModel {
   id: string;
@@ -19,6 +20,23 @@ export interface ComposerProps {
   /** Ayarlar paneli açıkken composer çevresindeki beam kapalıdır. */
   settingsOpen?: boolean;
   disabled?: boolean;
+  /** @ mention otomatik tamamlama listesi; pasif botlar gösterilmez. */
+  bots?: BotProfileInfo[];
+}
+
+interface MentionToken {
+  start: number;
+  end: number;
+  query: string;
+}
+
+function mentionTokenAt(text: string, caret: number): MentionToken | null {
+  const end = Math.max(0, Math.min(caret, text.length));
+  const before = text.slice(0, end);
+  const match = /(^|[^\p{L}\p{N}_@])@([a-zA-Z0-9_-]*)$/u.exec(before);
+  if (!match) return null;
+  const query = match[2].toLowerCase();
+  return { start: end - query.length - 1, end, query };
 }
 
 function readAsDataUrl(file: File): Promise<string> {
@@ -40,13 +58,60 @@ export default function Composer({
   approvalPending = false,
   settingsOpen = false,
   disabled,
+  bots = [],
 }: ComposerProps) {
   const reduced = usePrefersReducedMotion();
   const [text, setText] = useState("");
   const [images, setImages] = useState<string[]>([]);
   const [attachError, setAttachError] = useState<string | null>(null);
+  const [caret, setCaret] = useState(0);
+  const [mentionIndex, setMentionIndex] = useState(0);
+  const [mentionDismissed, setMentionDismissed] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+
+  const token = mentionTokenAt(text, caret);
+  const mentionQuery = token?.query ?? null;
+  const mentionSuggestions =
+    token && !mentionDismissed
+      ? bots
+          .filter((bot) => bot.enabled)
+          .filter(
+            (bot) =>
+              !token.query ||
+              bot.id.toLowerCase().startsWith(token.query) ||
+              bot.name.toLocaleLowerCase("tr").includes(token.query),
+          )
+          .slice(0, 8)
+      : [];
+  const mentionOpen = mentionSuggestions.length > 0;
+  const activeMention = mentionOpen
+    ? Math.min(mentionIndex, mentionSuggestions.length - 1)
+    : 0;
+
+  useEffect(() => {
+    setMentionIndex(0);
+  }, [mentionQuery, token?.start]);
+
+  const selectMention = (bot: BotProfileInfo) => {
+    if (!token) return;
+    const before = text.slice(0, token.start);
+    const afterRaw = text.slice(token.end);
+    const after = afterRaw.startsWith(" ") ? afterRaw.slice(1) : afterRaw;
+    const insertion = `@${bot.id} `;
+    const next = before + insertion + after;
+    const nextCaret = before.length + insertion.length;
+    setText(next);
+    setCaret(nextCaret);
+    setMentionDismissed(false);
+    setMentionIndex(0);
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(nextCaret, nextCaret);
+    });
+  };
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -66,6 +131,43 @@ export default function Composer({
     setText("");
     setImages([]);
     setAttachError(null);
+    setCaret(0);
+    setMentionDismissed(false);
+  };
+
+  const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (mentionOpen) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setMentionIndex((i) => (i + 1) % mentionSuggestions.length);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setMentionIndex(
+          (i) => (i - 1 + mentionSuggestions.length) % mentionSuggestions.length,
+        );
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setMentionDismissed(true);
+        return;
+      }
+      if (e.key === "Enter" && !e.shiftKey && !(e.nativeEvent as any)?.isComposing) {
+        e.preventDefault();
+        selectMention(mentionSuggestions[activeMention]);
+        return;
+      }
+    }
+    if (
+      e.key === "Enter" &&
+      !e.shiftKey &&
+      !(e.nativeEvent as any)?.isComposing
+    ) {
+      e.preventDefault();
+      submit();
+    }
   };
 
   const handleFiles = async (fileList: FileList | null) => {
@@ -139,18 +241,50 @@ export default function Composer({
           value={text}
           rows={1}
           disabled={disabled}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
+          onChange={(e) => {
+            const value = e.target.value;
+            const pos = e.target.selectionStart;
+            setText(value);
+            setCaret(typeof pos === "number" && pos >= 0 ? pos : value.length);
+            setMentionDismissed(false);
+          }}
+          onClick={(e) => setCaret(e.currentTarget.selectionStart ?? text.length)}
+          onKeyUp={(e) => {
             if (
-              e.key === "Enter" &&
-              !e.shiftKey &&
-              !(e.nativeEvent as any)?.isComposing
+              !["ArrowDown", "ArrowUp", "Enter", "Escape"].includes(e.key)
             ) {
-              e.preventDefault();
-              submit();
+              setCaret(e.currentTarget.selectionStart ?? text.length);
             }
           }}
+          onKeyDown={handleKeyDown}
         />
+
+        {mentionOpen && (
+          <div className="mention-menu" role="listbox" aria-label="Bot önerileri">
+            {mentionSuggestions.map((bot, index) => (
+              <button
+                key={bot.id}
+                type="button"
+                role="option"
+                aria-selected={index === activeMention}
+                aria-label={`${bot.name} (@${bot.id})`}
+                className={`mention-option${index === activeMention ? " active" : ""}`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => selectMention(bot)}
+              >
+                <AgentAvatar
+                  type={avatarTypeForProfile(bot.avatar)}
+                  active={false}
+                  size={20}
+                  idleMs={0}
+                  label={`${bot.name} avatarı`}
+                />
+                <span className="mention-option-id">@{bot.id}</span>
+                <span className="mention-option-name">{bot.name}</span>
+              </button>
+            ))}
+          </div>
+        )}
 
         {attachError && (
           <div className="attach-error" role="alert">

@@ -44,6 +44,10 @@ export interface AssistantItem {
   subagents?: UiSubagent[];
   note?: string;
   streaming?: boolean;
+  /** Cevabı üreten bot profili; eski kayıtlarda boşsa ulaq kabul edilir. */
+  botId?: string;
+  /** Profil listesinde bulunamazsa kullanılacak yedek bot adı. */
+  botName?: string;
   /** Ana model hata/limit verince yedek modele geçildiğine dair not. */
   fallbackNote?: string;
   /** Bağlam sıkıştırıldığında eklenen bilgi notu (done olayı silmez). */
@@ -304,6 +308,8 @@ export interface StoredMessage {
   tool_calls: ToolCallWire[] | null;
   tool_call_id: string | null;
   name: string | null;
+  /** Cevabı üreten bot profili; eski kayıtlar için yok/null. */
+  bot_id?: string | null;
   created_at: number;
 }
 
