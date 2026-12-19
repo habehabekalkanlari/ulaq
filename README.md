@@ -10,6 +10,9 @@ Skill, hafıza, tool, bot ekibi ve hareketli web arayüzü — hepsi kendi makin
 ![Runtime](https://img.shields.io/badge/runtime-Bun-black)
 ![Local First](https://img.shields.io/badge/local--first-yes-blue)
 
+[Screencast_20261219_153217.webm](https://github.com/user-attachments/assets/c9b2238a-5ad0-49e8-840f-a4aafea48923)
+
+
 
 
 </div>
