@@ -982,4 +982,56 @@ describe("HTTP API", () => {
     const again = await fetch(url + `/api/cron/${job.id}`, { method: "DELETE" });
     expect(again.status).toBe(404);
   });
+
+  test("POST /api/chat: yavaş sağlayıcıda heartbeat gönderir, akış bitince interval durur", async () => {
+    const slowHome = tempDir("ulaq-home-");
+    const slowWork = tempDir("ulaq-cwd-");
+    const slowMock = startMockProvider([{ text: "geç cevap", delayMs: 150 }]);
+    const origSetInterval = globalThis.setInterval;
+    const origClearInterval = globalThis.clearInterval;
+    let heartbeatHandle: ReturnType<typeof setInterval> | undefined;
+    const cleared: unknown[] = [];
+    globalThis.setInterval = ((fn: any, ms?: number, ...args: any[]) => {
+      const handle = origSetInterval(fn, ms, ...args);
+      if (ms === 25) heartbeatHandle = handle;
+      return handle;
+    }) as typeof setInterval;
+    globalThis.clearInterval = ((handle: any) => {
+      cleared.push(handle);
+      return origClearInterval(handle);
+    }) as typeof clearInterval;
+    const slowConfig = testConfig(slowHome.dir, slowWork.dir, {
+      base_url: slowMock.url,
+      models: [{ id: "test-model", label: "Test Model", base_url: slowMock.url, model: "mock-a" }],
+    });
+    const slowApp = startServer({
+      config: slowConfig,
+      port: 0,
+      uiDistDir: join(slowWork.dir, "ui-dist"),
+      heartbeatMs: 25,
+      cron: false,
+      mcp: false,
+    });
+    try {
+      const res = await fetch(slowApp.url + "/api/chat", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ message: "yavaş model selam" }),
+      });
+      expect(res.status).toBe(200);
+      const events = await readSse(res);
+      expect(events.filter((e) => e.type === "heartbeat").length).toBeGreaterThanOrEqual(2);
+      expect(events.some((e) => e.type === "done")).toBe(true);
+      expect(events.some((e) => e.type === "text_delta")).toBe(true);
+      expect(heartbeatHandle).toBeDefined();
+      expect(cleared).toContain(heartbeatHandle);
+    } finally {
+      globalThis.setInterval = origSetInterval;
+      globalThis.clearInterval = origClearInterval;
+      slowApp.stop();
+      slowMock.stop();
+      slowHome.cleanup();
+      slowWork.cleanup();
+    }
+  });
 });

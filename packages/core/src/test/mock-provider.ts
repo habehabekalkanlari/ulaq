@@ -9,6 +9,9 @@ export interface MockProvider {
 
 /**
  * OpenAI uyumlu /v1/chat/completions sağlayıcısını taklit eden gerçek HTTP sunucusu.
+ * Sunucu 0.0.0.0'a bağlanır ve adres olarak 127.0.0.2 verilir: bu adres
+ * isLoopbackBaseUrl() kapsamı dışında olduğu için testler uzak sağlayıcı
+ * yolunu (chat/completions) çalıştırır.
  * SSE parçalarını bilinçli olarak bölerek gönderir (tool call argümanları birden fazla chunk).
  */
 export function startMockProvider(initialTurns: ScriptTurn[]): MockProvider {
@@ -17,7 +20,7 @@ export function startMockProvider(initialTurns: ScriptTurn[]): MockProvider {
   const requests: any[] = [];
 
   const server = Bun.serve({
-    hostname: "127.0.0.1",
+    hostname: "0.0.0.0",
     port: 0,
     async fetch(req) {
       const url = new URL(req.url);
@@ -43,7 +46,8 @@ export function startMockProvider(initialTurns: ScriptTurn[]): MockProvider {
 
       const enc = new TextEncoder();
       const stream = new ReadableStream<Uint8Array>({
-        start(controller) {
+        async start(controller) {
+          if (turn.delayMs) await Bun.sleep(turn.delayMs);
           const send = (obj: unknown) =>
             controller.enqueue(enc.encode(`data: ${JSON.stringify(obj)}\n\n`));
           if (turn.reasoning) {
@@ -102,7 +106,7 @@ export function startMockProvider(initialTurns: ScriptTurn[]): MockProvider {
   });
 
   return {
-    url: `http://127.0.0.1:${server.port}/v1`,
+    url: `http://127.0.0.2:${server.port}/v1`,
     requests,
     stop: () => server.stop(true),
     setTurns(next) {

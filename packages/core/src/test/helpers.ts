@@ -54,6 +54,8 @@ export interface ScriptTurn {
   toolCalls?: ScriptToolCall[];
   finishReason?: string;
   error?: string;
+  /** İlk parçadan önce bekleme süresi (ms); yavaş modeli taklit eder. */
+  delayMs?: number;
 }
 
 export function chunks(s: string, size = 3): string[] {

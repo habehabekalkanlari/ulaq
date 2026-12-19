@@ -38,6 +38,8 @@ export interface ServerOptions {
   cronTickMs?: number;
   /** false ise MCP sunucularına bağlanılmaz (varsayılan: açık). */
   mcp?: boolean;
+  /** Chat SSE akışında heartbeat aralığı (ms); varsayılan 15000. */
+  heartbeatMs?: number;
 }
 
 export interface UlaqServer {
@@ -476,6 +478,13 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
 
     let activeActivityId: string | undefined;
     const encoder = new TextEncoder();
+    let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
+    const stopHeartbeat = () => {
+      if (heartbeatTimer !== undefined) {
+        clearInterval(heartbeatTimer);
+        heartbeatTimer = undefined;
+      }
+    };
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
         const send = (ev: AgentEvent | Record<string, unknown>) => {
@@ -507,6 +516,10 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
             /* istemci kapanmış */
           }
         };
+        const heartbeatMs = opts.heartbeatMs ?? 15_000;
+        heartbeatTimer = setInterval(() => {
+          send({ type: "heartbeat" });
+        }, heartbeatMs);
         try {
           await mcpReady;
           const total = responders.length;
@@ -629,6 +642,7 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
           if (activeActivityId) finishActivity(activeActivityId, "error", message);
           send({ type: "error", message });
         } finally {
+          stopHeartbeat();
           denyAllLocal();
           if (activeActivityId) {
             const rec = activities.get(activeActivityId);
@@ -644,6 +658,7 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
         }
       },
       cancel() {
+        stopHeartbeat();
         abortController.abort();
         denyAllLocal();
         if (activeActivityId) {

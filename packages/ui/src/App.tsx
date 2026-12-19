@@ -508,6 +508,9 @@ export default function App() {
                 }));
                 setError(ev.message);
                 break;
+              case "heartbeat":
+                // Bağlantı canlı tutma sinyali; sessizce yoksay.
+                break;
               default:
                 break;
             }

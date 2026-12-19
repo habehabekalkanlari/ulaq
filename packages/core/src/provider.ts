@@ -1,3 +1,4 @@
+import { createLocalProvider, isLoopbackBaseUrl } from "./local-provider";
 import type { ChatMessage, ProviderEvent } from "./types";
 
 /** buildFallbackChain'in ürettiği model kaydının yapısal tipi (config'e import bağımlılığı kurmamak için). */
@@ -130,6 +131,12 @@ function errorText(json: any, fallback: string): string {
 export async function* streamCompletion(
   req: CompletionRequest,
 ): AsyncGenerator<ProviderEvent> {
+  // Yerel llama-server + tool turu: /completion ucuna gramerli istek at.
+  if (isLoopbackBaseUrl(req.baseUrl) && req.tools.length > 0) {
+    yield* createLocalProvider({ grammar: true, thinking: true })(req);
+    return;
+  }
+
   const url = `${req.baseUrl.replace(/\/+$/, "")}/chat/completions`;
   const body: Record<string, unknown> = {
     model: req.model,
