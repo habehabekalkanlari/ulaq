@@ -73,6 +73,8 @@ export type SubagentUiEvent =
 export interface ToolContext {
   cwd: string;
   sessionId: string;
+  /** Çağrıyı çalıştıran bot profili (tarayıcı context'i bot başına ayrılır). */
+  botId?: string | null;
   config: import("./config").UlaqConfig;
   requestApproval(req: ApprovalRequest): Promise<ApprovalDecision>;
   signal?: AbortSignal;

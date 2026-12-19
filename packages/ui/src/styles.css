@@ -1359,6 +1359,22 @@ button:disabled {
   border-top: none;
 }
 
+.tool-screenshots {
+  padding: 10px 12px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tool-screenshot {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
 .tool-actions {
   padding: 8px 10px;
   border-top: 1px solid var(--border);

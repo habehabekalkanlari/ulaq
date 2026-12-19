@@ -38,6 +38,10 @@ export interface UlaqConfig {
   fallback: string[];
   /** Başlangıçta bağlanılacak MCP sunucuları (stdio). */
   mcpServers: import("./mcp").McpServerConfig[];
+  /** Opsiyonel tarayıcı backend'i; varsayılan "none" (tool'lar görünmez). */
+  browser: BrowserProvider;
+  /** Tarayıcı headless modda açılsın mı (varsayılan false). */
+  browserHeadless: boolean;
   /** Telegram gateway ayarları (token + izinli kullanıcı id'leri). */
   telegram?: import("./telegram").TelegramConfig;
   telegramTokenEnv?: string;
@@ -45,6 +49,8 @@ export interface UlaqConfig {
 }
 
 export type ApprovalMode = "ask" | "auto" | "deny";
+
+export type BrowserProvider = "none" | "cloakbrowser";
 
 export interface ResolvedModel {
   id: string;
@@ -64,6 +70,8 @@ export const DEFAULT_SUBAGENT_MAX_TURNS = 15;
 export const DEFAULT_TERMINAL_TIMEOUT_MS = 30_000;
 export const MAX_TERMINAL_TIMEOUT_MS = 120_000;
 export const DEFAULT_APPROVAL_MODE: ApprovalMode = "ask";
+export const DEFAULT_BROWSER: BrowserProvider = "none";
+export const DEFAULT_BROWSER_HEADLESS = false;
 
 const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -83,6 +91,23 @@ function parsePositiveInt(value: unknown, fallback: number, min: number, max: nu
 function parseApprovalMode(value: unknown): ApprovalMode {
   if (value === "auto" || value === "deny" || value === "ask") return value;
   return DEFAULT_APPROVAL_MODE;
+}
+
+function parseBrowserProvider(value: unknown): BrowserProvider {
+  const v = typeof value === "string" ? value.trim().toLowerCase() : "";
+  if (v === "cloakbrowser" || v === "cloak") return "cloakbrowser";
+  return DEFAULT_BROWSER;
+}
+
+function parseBool(value: unknown, fallback: boolean): boolean {
+  if (typeof value === "boolean") return value;
+  if (typeof value === "number") return value !== 0;
+  if (typeof value === "string") {
+    const v = value.trim().toLowerCase();
+    if (["true", "1", "yes", "on", "evet"].includes(v)) return true;
+    if (["false", "0", "no", "off", "hayir", "hayır"].includes(v)) return false;
+  }
+  return fallback;
 }
 
 /** Proje kökündeki .env dosyasını (varsa) mevcut ortam değişkenlerini ezmeden yükler. */
@@ -169,6 +194,10 @@ learning: true
 #   token: \${ULAQ_TELEGRAM_TOKEN}
 #   allowed_users: [123456789]
 # search_url: http://localhost:8888   # isteğe bağlı SearXNG adresi
+# Tarayıcı aracı (opsiyonel): none | cloakbrowser (varsayılan none)
+# Lisans anahtarı CLOAKBROWSER_LICENSE_KEY ortam değişkeninden okunur, dosyaya yazılmaz.
+# browser: none
+# browser_headless: false
 `;
 }
 
@@ -256,6 +285,8 @@ export function loadConfig(opts: { cwd?: string; writeDefault?: boolean } = {}):
     ? raw.fallback.map((x: any) => String(x ?? "").trim()).filter(Boolean)
     : [];
   const mcpServers = parseMcpServers(raw.mcp_servers);
+  const browser = parseBrowserProvider(raw.browser);
+  const browserHeadless = parseBool(raw.browser_headless, DEFAULT_BROWSER_HEADLESS);
 
   let telegram: import("./telegram").TelegramConfig | undefined;
   let telegramTokenEnv: string | undefined;
@@ -305,6 +336,8 @@ export function loadConfig(opts: { cwd?: string; writeDefault?: boolean } = {}):
     compactionThreshold,
     fallback,
     mcpServers,
+    browser,
+    browserHeadless,
     telegram,
     telegramTokenEnv,
     telegramAllowedUsers,
@@ -471,6 +504,8 @@ export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unk
     telegramTokenEnv?: string | null;
     telegramAllowedUsers?: string[];
     rawTelegram?: Record<string, unknown> | null;
+    browser?: BrowserProvider;
+    browserHeadless?: boolean;
   } = {};
 
   const hasOwn = (obj: Record<string, unknown>, key: string) =>
@@ -784,6 +819,22 @@ export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unk
     next.rawMcpServers = rawList;
   }
 
+  const browserPick = pick("browser");
+  if (browserPick.found) {
+    if (browserPick.value !== "none" && browserPick.value !== "cloakbrowser") {
+      throw new Error("browser none veya cloakbrowser olmalı");
+    }
+    next.browser = browserPick.value;
+  }
+
+  const browserHeadlessPick = pick("browserHeadless", "browser_headless");
+  if (browserHeadlessPick.found) {
+    if (typeof browserHeadlessPick.value !== "boolean") {
+      throw new Error("browser_headless true/false olmalı");
+    }
+    next.browserHeadless = browserHeadlessPick.value;
+  }
+
   // ---- telegram ----
   if (hasOwn(patch, "telegram") && patch.telegram !== undefined) {
     if (!patch.telegram || typeof patch.telegram !== "object" || Array.isArray(patch.telegram)) {
@@ -874,6 +925,8 @@ export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unk
     else doc.set("api_key", `\${${next.apiKeyEnv}}`);
   }
   if (next.rawMcpServers !== undefined) doc.set("mcp_servers", next.rawMcpServers);
+  if (next.browser !== undefined) doc.set("browser", next.browser);
+  if (next.browserHeadless !== undefined) doc.set("browser_headless", next.browserHeadless);
   if (next.rawTelegram !== undefined) {
     if (next.rawTelegram === null) doc.delete("telegram");
     else doc.set("telegram", next.rawTelegram);
@@ -912,6 +965,8 @@ export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unk
     }
   }
   if (next.mcpServers !== undefined) config.mcpServers = next.mcpServers;
+  if (next.browser !== undefined) config.browser = next.browser;
+  if (next.browserHeadless !== undefined) config.browserHeadless = next.browserHeadless;
   if (next.telegram !== undefined) {
     config.telegram = next.telegram ?? undefined;
     config.telegramTokenEnv = next.telegramTokenEnv ?? undefined;

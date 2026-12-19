@@ -14,6 +14,7 @@ import {
   type BotProfile,
 } from "./bots";
 import { loadConfig, publicModels, resolveModel, saveConfigSettings, ulaqHome, type UlaqConfig } from "./config";
+import { getBrowserManager } from "./browser";
 import { CronScheduler, CronStore, cronFilePath } from "./cron";
 import { SkillUsageStore, runCurator } from "./curator";
 import { errorMessage, logError } from "./log";
@@ -114,6 +115,7 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
   const uiDistDir = opts.uiDistDir ?? resolve(import.meta.dir, "../../ui/dist");
   const pendingApprovals = new Map<string, PendingApproval>();
   const sessionAllowlists = new Map<string, Set<string>>();
+  const browserManager = getBrowserManager(config);
   const activities = new Map<string, ActivityRecord>();
 
   const startActivity = (
@@ -240,6 +242,9 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
       subagentMaxTurns: config.subagentMaxTurns,
       terminalTimeoutMs: config.terminalTimeoutMs,
       approvalMode: config.approvalMode,
+      browser: config.browser,
+      browserHeadless: config.browserHeadless,
+      browserLicenseConfigured: Boolean((process.env.CLOAKBROWSER_LICENSE_KEY ?? "").trim()),
       apiKeyConfigured: Boolean(config.api_key),
       apiKeyEnv: config.apiKeyEnv,
       mcpServers: config.mcpServers.map((srv) => ({
@@ -540,6 +545,7 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
                 ...createToolRegistry({
                   memory: rpMemory,
                   skills,
+                  config,
                   onSkillUse: (skill) => skillUsage.recordUse(skill),
                 }),
                 createDelegateTool(),
@@ -856,6 +862,7 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
         const ok = store.deleteSession(id);
         if (!ok) return errorJson("Oturum bulunamadı", 404);
         sessionAllowlists.delete(id);
+        await browserManager.closeSession(id);
         return json({ ok: true });
       }
     }
@@ -864,6 +871,30 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
       const q = url.searchParams.get("q") ?? "";
       const limit = Math.min(50, Math.max(1, Number(url.searchParams.get("limit") ?? 20) || 20));
       return json({ query: q, results: store.search(q, limit) });
+    }
+
+    const screenshotMatch = /^\/api\/screenshots\/([^/]+)$/.exec(path);
+    if (screenshotMatch && req.method === "GET") {
+      let name = "";
+      try {
+        name = decodeURIComponent(screenshotMatch[1]);
+      } catch {
+        return errorJson("Bulunamadı", 404);
+      }
+      if (!/^[A-Za-z0-9._-]+$/.test(name) || name.includes("..")) {
+        return errorJson("Bulunamadı", 404);
+      }
+      const file = join(config.home, "screenshots", name);
+      if (!existsSync(file) || statSync(file).isDirectory()) {
+        return errorJson("Bulunamadı", 404);
+      }
+      return new Response(Bun.file(file), {
+        headers: {
+          "content-type": MIME[extname(file).toLowerCase()] ?? "application/octet-stream",
+          "cache-control": "no-store",
+          ...CORS_HEADERS,
+        },
+      });
     }
 
     if (path === "/api/chat" && req.method === "POST") {
@@ -1039,6 +1070,7 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
     stop() {
       scheduler.stop();
       mcp.close();
+      void browserManager.closeAll();
       for (const p of pendingApprovals.values()) p.resolve({ approved: false });
       pendingApprovals.clear();
       server.stop(true);

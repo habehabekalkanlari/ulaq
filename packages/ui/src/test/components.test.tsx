@@ -631,6 +631,35 @@ describe("SettingsPanel", () => {
     });
   });
 
+  test("Agent sekmesi tarayıcı backend'ini ve headless ayarını kaydeder", async () => {
+    const saved: ConfigUpdate[] = [];
+    render(
+      <SettingsPanel
+        config={fullConfig}
+        open={true}
+        onClose={() => {}}
+        onSave={async (patch) => {
+          saved.push(patch);
+        }}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Agent" }));
+    expect((screen.getByLabelText("Tarayıcı (browser)") as HTMLSelectElement).value).toBe("none");
+    expect(
+      (screen.getByLabelText("Tarayıcı headless") as HTMLInputElement).checked,
+    ).toBe(false);
+    fireEvent.change(screen.getByLabelText("Tarayıcı (browser)"), {
+      target: { value: "cloakbrowser" },
+    });
+    fireEvent.click(screen.getByLabelText("Tarayıcı headless"));
+    expect(screen.getByText(/CLOAKBROWSER_LICENSE_KEY/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Kaydet" }));
+
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0]).toEqual({ browser: "cloakbrowser", browserHeadless: true });
+  });
+
   test("MCP sekmesi sunucuları gösterir, kaldırır, ekler ve durumu korur", async () => {
     const saved: ConfigUpdate[] = [];
     render(
@@ -1043,6 +1072,20 @@ describe("ToolCard", () => {
       content: "# Selam",
       kind: "file",
     });
+  });
+
+  test("browser_screenshot çıktısındaki ekran görüntüsünü mesajda gösterir", () => {
+    const tool: UiToolCall = {
+      id: "shot-1",
+      name: "browser_screenshot",
+      args: { full_page: false },
+      status: "done",
+      output:
+        "Ekran görüntüsü kaydedildi: /tmp/.ulaq/screenshots/browser-1.png\nscreenshot: /api/screenshots/browser-1.png",
+    };
+    render(<ToolCard tool={tool} onApproval={() => {}} onOpenArtifact={() => {}} />);
+    const img = screen.getByRole("img", { name: "Tarayıcı ekran görüntüsü" });
+    expect(img.getAttribute("src")).toBe("/api/screenshots/browser-1.png");
   });
 });
 

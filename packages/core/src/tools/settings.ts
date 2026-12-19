@@ -1,4 +1,4 @@
-import { publicModels, saveConfigSettings, type ApprovalMode, type UlaqConfig } from "../config";
+import { publicModels, saveConfigSettings, type ApprovalMode, type BrowserProvider, type UlaqConfig } from "../config";
 import type { ToolContext, ToolDef, ToolResult } from "../types";
 
 type SettingKey =
@@ -13,7 +13,9 @@ type SettingKey =
   | "terminalTimeoutMs"
   | "baseUrl"
   | "port"
-  | "searchUrl";
+  | "searchUrl"
+  | "browser"
+  | "browserHeadless";
 
 const FIELD_ALIASES: Record<string, SettingKey> = {
   model: "model",
@@ -36,6 +38,9 @@ const FIELD_ALIASES: Record<string, SettingKey> = {
   port: "port",
   searchUrl: "searchUrl",
   search_url: "searchUrl",
+  browser: "browser",
+  browserHeadless: "browserHeadless",
+  browser_headless: "browserHeadless",
 };
 
 const FIELD_LABELS: Record<SettingKey, { key: string; label: string }> = {
@@ -51,6 +56,8 @@ const FIELD_LABELS: Record<SettingKey, { key: string; label: string }> = {
   baseUrl: { key: "base_url", label: "sağlayıcı adresi" },
   port: { key: "port", label: "port" },
   searchUrl: { key: "search_url", label: "arama adresi" },
+  browser: { key: "browser", label: "tarayıcı" },
+  browserHeadless: { key: "browser_headless", label: "tarayıcı headless" },
 };
 
 const FIELD_ORDER: SettingKey[] = [
@@ -66,6 +73,8 @@ const FIELD_ORDER: SettingKey[] = [
   "baseUrl",
   "port",
   "searchUrl",
+  "browser",
+  "browserHeadless",
 ];
 
 const SECRET_FIELD_RE = /(api[_-]?key|token|secret|password|passwd|credential|telegram|mcp|env|models)/i;
@@ -83,6 +92,8 @@ interface SafeSettings {
   baseUrl: string;
   port: number;
   searchUrl: string;
+  browser: BrowserProvider;
+  browserHeadless: boolean;
 }
 
 function safeSettings(config: UlaqConfig): SafeSettings {
@@ -99,6 +110,8 @@ function safeSettings(config: UlaqConfig): SafeSettings {
     baseUrl: config.base_url,
     port: config.port,
     searchUrl: config.searchUrl ?? "",
+    browser: config.browser,
+    browserHeadless: config.browserHeadless,
   };
 }
 
@@ -190,6 +203,15 @@ export function createSettingsTool(): ToolDef {
         baseUrl: { type: "string", description: "Sağlayıcı base_url adresi (http/https)" },
         port: { type: "number", description: "Sunucu portu (0-65535)" },
         searchUrl: { type: "string", description: "SearXNG arama adresi; boş metin temizler" },
+        browser: {
+          type: "string",
+          enum: ["none", "cloakbrowser"],
+          description: "Tarayıcı backend'i (browser): none veya cloakbrowser",
+        },
+        browserHeadless: {
+          type: "boolean",
+          description: "Tarayıcıyı headless aç (browser_headless, varsayılan false)",
+        },
       },
     },
     async execute(args, ctx: ToolContext): Promise<ToolResult> {

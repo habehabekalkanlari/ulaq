@@ -35,6 +35,8 @@ export function testConfig(home: string, cwd: string, overrides: Partial<UlaqCon
     compactionThreshold: 0.75,
     fallback: [],
     mcpServers: [],
+    browser: "none",
+    browserHeadless: false,
     ...overrides,
   };
 }

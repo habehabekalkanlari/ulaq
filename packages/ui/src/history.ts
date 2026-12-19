@@ -117,6 +117,12 @@ export function historyToItems(messages: StoredMessage[]): ChatItem[] {
   return items;
 }
 
+export function screenshotsForTool(tool: Pick<UiToolCall, "output">): string[] {
+  const output = tool.output ?? "";
+  const found = output.match(/\/api\/screenshots\/[A-Za-z0-9._-]+/g) ?? [];
+  return [...new Set(found)];
+}
+
 export function summarizeArgs(args: Record<string, unknown>): string {
   if (!args || Object.keys(args).length === 0) return "";
   if (typeof args.command === "string") return args.command;

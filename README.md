@@ -71,6 +71,8 @@ learning: true               # tur sonrası arka plan öğrenme incelemesi (fals
 #   token: ${ULAQ_TELEGRAM_TOKEN}
 #   allowed_users: [123456789]
 # search_url: http://localhost:8888   # opsiyonel SearXNG (yoksa DuckDuckGo HTML)
+# browser: none                  # opsiyonel tarayıcı aracı: none | cloakbrowser
+# browser_headless: false        # tarayıcı penceresi görünmez olsun mu
 ```
 
 `api_key` koda gömülmez. `config.yaml` içinde `${DEGISKEN}` olarak referans edilir ve
@@ -194,7 +196,21 @@ Sohbet içi komutlar: `/help`, `/new`, `/sessions`, `/session <id>`, `/search <s
   bileşeniyle loglanır, `/api/config` yanıtındaki `mcp` durumlarında `ok: false` olarak
   görünür ve atlanır. MCP tool'ları chat ve cron prompt görevlerinde kullanılabilir.
 
-### 6. Telegram gateway (`telegram.ts`)
+### 6. Tarayıcı aracı (`browser.ts`)
+
+- Opsiyoneldir; `config.yaml` içinde `browser: cloakbrowser` seçilene kadar tool'lar modele
+  görünmez (varsayılan `none`).
+- Araçlar: `browser_open` (onaysız), `browser_read`, `browser_click`, `browser_type`
+  (`ask` modunda onay ister), `browser_screenshot`.
+- Lisans anahtarı yalnızca `CLOAKBROWSER_LICENSE_KEY` ortam değişkeninden okunur; config
+  dosyasına ve arayüze yazılmaz. Anahtar yoksa anlaşılır bir hata döner.
+- CloakBrowser `humanize: true` ile açılır; `headless` ayarı `browser_headless` alanından
+  gelir (varsayılan `false`).
+- Her bot/oturum için ayrı tarayıcı context'i tutulur; oturum kapanınca context kapatılır.
+- Ekran görüntüleri `~/.ulaq/screenshots/` altına kaydedilir ve mesajda gösterilir.
+- Paket kurulu değilse `bun add cloakbrowser` çalıştırın.
+
+### 7. Telegram gateway (`telegram.ts`)
 
 - `config.yaml` içinde `telegram.token` (`${ULAQ_TELEGRAM_TOKEN}`) ve
   `telegram.allowed_users` (kullanıcı id listesi) gerekir. `ulaq gateway` ile başlar.

@@ -13,6 +13,7 @@ export * from "./subagent";
 export * from "./cron";
 export * from "./context";
 export * from "./mcp";
+export * from "./browser";
 export * from "./telegram";
 export * from "./prompt";
 export * from "./sessions";

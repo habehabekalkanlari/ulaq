@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { BorderBeam } from "border-beam";
-import { artifactForTool, statusLabel, summarizeArgs } from "../history";
+import { artifactForTool, screenshotsForTool, statusLabel, summarizeArgs } from "../history";
 import {
   activityForItem,
   activityLabel,
@@ -74,6 +74,7 @@ export function ToolCard({ tool, onApproval, onOpenArtifact }: ToolCardProps) {
   const orbState = toolActivity(tool);
   const [expanded, setExpanded] = useState(isError);
   const artifact = artifactForTool(tool);
+  const screenshots = screenshotsForTool(tool);
   const argSummary = summarizeArgs(tool.args);
   const hasArgs = Boolean(tool.args && Object.keys(tool.args).length > 0);
   const canExpand =
@@ -165,6 +166,19 @@ export function ToolCard({ tool, onApproval, onOpenArtifact }: ToolCardProps) {
             </div>
           </div>
         </BorderBeam>
+      )}
+
+      {screenshots.length > 0 && tool.status === "done" && (
+        <div className="tool-screenshots">
+          {screenshots.map((src) => (
+            <img
+              key={src}
+              className="tool-screenshot"
+              src={src}
+              alt="Tarayıcı ekran görüntüsü"
+            />
+          ))}
+        </div>
       )}
 
       {artifact && tool.status === "done" && (

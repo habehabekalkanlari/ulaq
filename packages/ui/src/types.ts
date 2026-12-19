@@ -110,6 +110,12 @@ export interface ServerConfig {
   subagentMaxTurns?: number;
   terminalTimeoutMs?: number;
   approvalMode?: ApprovalMode;
+  /** Tarayıcı backend'i: none (kapalı) veya cloakbrowser. */
+  browser?: "none" | "cloakbrowser";
+  /** Tarayıcı headless modda açılsın mı (varsayılan false). */
+  browserHeadless?: boolean;
+  /** CLOAKBROWSER_LICENSE_KEY tanımlı mı? Anahtarın kendisi asla dönmez. */
+  browserLicenseConfigured?: boolean;
   /** Genel API anahtarı tanımlı mı? Anahtarın kendisi asla dönmez. */
   apiKeyConfigured?: boolean;
   apiKeyEnv?: string;
@@ -185,6 +191,8 @@ export interface ConfigUpdate {
   subagentMaxTurns?: number;
   terminalTimeoutMs?: number;
   approvalMode?: ApprovalMode;
+  browser?: "none" | "cloakbrowser";
+  browserHeadless?: boolean;
   apiKeyEnv?: string | null;
   models?: ModelUpdate[];
   mcpServers?: McpServerUpdate[];

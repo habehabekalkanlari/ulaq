@@ -8,6 +8,7 @@ import { streamCompletion, type ProviderFn } from "./provider";
 import { loadRoles, type RoleDef } from "./roles";
 import { SessionStore } from "./sessions";
 import { scanSkills, type SkillEntry } from "./skills";
+import { getBrowserManager } from "./browser";
 import { createToolRegistry } from "./tools";
 import type { SubagentUiEvent, ToolDef, ToolResult } from "./types";
 
@@ -121,6 +122,7 @@ export async function runSubagent(opts: RunSubagentOptions): Promise<RunSubagent
   const baseTools = createToolRegistry({
     memory,
     skills,
+    config,
     onSkillUse: (skill) => new SkillUsageStore(`${config.home}/skill-usage.json`).recordUse(skill),
   });
   const tools = baseTools.filter(
@@ -228,6 +230,13 @@ export async function runSubagent(opts: RunSubagentOptions): Promise<RunSubagent
     emit?.({ type: "subagent_done", id, role: role.name, ok: false, summary, turns, error });
     return { id, role: role.name, ok: false, summary, text: "", turns, toolCalls, error };
   } finally {
+    if (config.browser === "cloakbrowser") {
+      try {
+        await getBrowserManager(config).closeSession(session.id);
+      } catch {
+        /* tarayıcı context'i zaten kapanmış olabilir */
+      }
+    }
     store.close();
   }
 }

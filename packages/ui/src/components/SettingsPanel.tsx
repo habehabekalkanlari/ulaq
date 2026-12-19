@@ -179,6 +179,8 @@ interface Snapshot {
   compactionThreshold: number;
   learning: boolean;
   searchUrl: string;
+  browser: "none" | "cloakbrowser";
+  browserHeadless: boolean;
   maxTurns: number;
   subagentMaxTurns: number;
   terminalTimeoutMs: number;
@@ -226,6 +228,8 @@ export default function SettingsPanel({
   const [terminalTimeoutMs, setTerminalTimeoutMs] = useState("30000");
   const [approvalMode, setApprovalMode] = useState<ApprovalMode>("ask");
   const [searchUrl, setSearchUrl] = useState("");
+  const [browser, setBrowser] = useState<"none" | "cloakbrowser">("none");
+  const [browserHeadless, setBrowserHeadless] = useState(false);
 
   // Modeller
   const [models, setModels] = useState<ModelDraft[]>([]);
@@ -293,6 +297,8 @@ export default function SettingsPanel({
     compactionThreshold: source.compactionThreshold ?? 0.75,
     learning: source.learning !== false,
     searchUrl: (source.searchUrl ?? "").trim(),
+    browser: source.browser === "cloakbrowser" ? "cloakbrowser" : "none",
+    browserHeadless: source.browserHeadless === true,
     maxTurns: source.maxTurns ?? 25,
     subagentMaxTurns: source.subagentMaxTurns ?? 15,
     terminalTimeoutMs: source.terminalTimeoutMs ?? 30000,
@@ -340,6 +346,8 @@ export default function SettingsPanel({
     setCompactionThreshold(String(snap.compactionThreshold));
     setLearning(snap.learning);
     setSearchUrl(snap.searchUrl);
+    setBrowser(snap.browser);
+    setBrowserHeadless(snap.browserHeadless);
     setMaxTurns(String(snap.maxTurns));
     setSubagentMaxTurns(String(snap.subagentMaxTurns));
     setTerminalTimeoutMs(String(snap.terminalTimeoutMs));
@@ -873,6 +881,8 @@ export default function SettingsPanel({
     if (searchUrl.trim().replace(/\/+$/, "") !== snap.searchUrl) {
       patch.searchUrl = searchUrl.trim() ? searchUrl.trim().replace(/\/+$/, "") : null;
     }
+    if (browser !== snap.browser) patch.browser = browser;
+    if (browserHeadless !== snap.browserHeadless) patch.browserHeadless = browserHeadless;
     if (turnsNum !== snap.maxTurns) patch.maxTurns = turnsNum;
     if (subTurnsNum !== snap.subagentMaxTurns) patch.subagentMaxTurns = subTurnsNum;
     if (timeoutNum !== snap.terminalTimeoutMs) patch.terminalTimeoutMs = timeoutNum;
@@ -1745,6 +1755,51 @@ export default function SettingsPanel({
                     }}
                   />
                   <p className="settings-hint">Boşsa DuckDuckGo HTML kullanılır.</p>
+                </div>
+
+                <div className="settings-field">
+                  <label htmlFor="settings-browser" className="settings-label">
+                    Tarayıcı (browser)
+                  </label>
+                  <select
+                    id="settings-browser"
+                    className="settings-select"
+                    value={browser}
+                    onChange={(e) => {
+                      setBrowser(e.target.value === "cloakbrowser" ? "cloakbrowser" : "none");
+                      setSaved(false);
+                    }}
+                  >
+                    <option value="none">Yok (none)</option>
+                    <option value="cloakbrowser">CloakBrowser (cloakbrowser)</option>
+                  </select>
+                  <p className="settings-hint">
+                    Seçili değilse tarayıcı tool'ları modele görünmez. Lisans anahtarı
+                    CLOAKBROWSER_LICENSE_KEY ortam değişkeninden okunur; repoya yazılmaz.
+                  </p>
+                </div>
+
+                <div className="settings-field settings-toggle-row">
+                  <div className="settings-toggle-copy">
+                    <label htmlFor="settings-browser-headless" className="settings-label">
+                      Tarayıcı headless
+                    </label>
+                    <p className="settings-hint">
+                      Kapalıysa tarayıcı görünür pencerede açılır (varsayılan).
+                    </p>
+                  </div>
+                  <input
+                    id="settings-browser-headless"
+                    className="settings-switch"
+                    type="checkbox"
+                    role="switch"
+                    aria-checked={browserHeadless}
+                    checked={browserHeadless}
+                    onChange={(e) => {
+                      setBrowserHeadless(e.target.checked);
+                      setSaved(false);
+                    }}
+                  />
                 </div>
 
                 <div className="settings-field settings-readonly">

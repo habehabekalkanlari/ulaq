@@ -119,6 +119,10 @@ function parseArgs(raw: string): Record<string, unknown> | null {
 
 export function describeApproval(name: string, args: Record<string, unknown>): string {
   if (name === "terminal") return `Run command: ${String(args.command ?? "")}`;
+  if (name === "browser_click") return `Tarayıcıda tıkla: ${String(args.selector ?? "")}`;
+  if (name === "browser_type") {
+    return `Tarayıcıda yaz: ${String(args.selector ?? "")} = ${String(args.text ?? "").slice(0, 120)}`;
+  }
   return `Run tool ${name} with ${JSON.stringify(args).slice(0, 200)}`;
 }
 
@@ -141,6 +145,7 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
       ...createToolRegistry({
         memory,
         skills,
+        config,
         onSkillUse: (skill) => skillUsage.recordUse(skill),
       }),
       createDelegateTool(),
@@ -543,6 +548,7 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
             const promise = tool.execute(parsedArgs, {
               cwd,
               sessionId,
+              botId: opts.botId ?? null,
               config,
               signal: opts.signal,
               requestApproval: async () => ({ approved: false }),
