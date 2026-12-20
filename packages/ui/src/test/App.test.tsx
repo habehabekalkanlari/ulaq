@@ -632,6 +632,57 @@ describe("App", () => {
     );
   });
 
+  test("çıktı paneli açılıp kapanır; terminal çıktısını ve renklendirilmiş git diff'i gösterir", async () => {
+    state.scripts.push([
+      { type: "session", sessionId: "s-cikti" },
+      { type: "turn_start", turn: 1 },
+      {
+        type: "tool_call_start",
+        id: "c1",
+        name: "terminal",
+        args: { command: "echo merhaba" },
+        requiresApproval: false,
+      },
+      {
+        type: "tool_result",
+        id: "c1",
+        name: "terminal",
+        output: "exit_code: 0\nstdout:\nmerhaba",
+        isError: false,
+        summary: "$ echo merhaba → çıkış 0",
+        diff: "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-eski satir\n+yeni satir\n",
+      },
+      { type: "turn_end", turn: 1, finishReason: "tool_calls" },
+      { type: "text_delta", text: "Komut tamam." },
+      { type: "done", sessionId: "s-cikti", text: "Komut tamam.", turns: 2, stopReason: "complete" },
+    ]);
+    render(<App />);
+    await screen.findByText("Merhaba. Bugün ne kuralım?");
+    // Kapalıyken panel yok, mevcut arayüz normal çalışır.
+    expect(screen.queryByRole("complementary", { name: "Çıktı paneli" })).toBeNull();
+    await sendMessage("komut çalıştır");
+    await screen.findByText("Komut tamam.");
+
+    fireEvent.click(screen.getByRole("button", { name: "Çıktı panelini aç" }));
+    const panel = await screen.findByRole("complementary", { name: "Çıktı paneli" });
+    expect(within(panel).getByText("$ echo merhaba")).toBeTruthy();
+    expect(within(panel).getByText(/exit_code: 0/)).toBeTruthy();
+
+    const add = panel.querySelector(".diff-add");
+    expect(add?.textContent).toBe("+yeni satir");
+    const del = panel.querySelector(".diff-del");
+    expect(del?.textContent).toBe("-eski satir");
+    expect(panel.querySelector(".diff-hunk")?.textContent).toContain("@@ -1 +1 @@");
+    expect(panel.querySelector(".diff-meta")?.textContent).toContain("diff --git");
+    expect(panel.querySelector(".diff-file")?.textContent).toContain("--- a/a.txt");
+
+    fireEvent.click(within(panel).getByRole("button", { name: "Paneli kapat" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("complementary", { name: "Çıktı paneli" })).toBeNull(),
+    );
+    expect(screen.getByRole("button", { name: "Gönder" })).toBeTruthy();
+  });
+
   test("model_fallback olayı hangi modele geçildiğini gösterir ve done sonrası kalır", async () => {
     state.scripts.push([
       { type: "session", sessionId: "s-fb" },

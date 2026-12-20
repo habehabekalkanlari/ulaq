@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { BorderBeam } from "border-beam";
-import type { ActivityInfo, BotProfileInfo, SearchResult, SessionSummary } from "../types";
+import type {
+  ActivityInfo,
+  BotProfileInfo,
+  BotStatus,
+  PendingApprovalInfo,
+  SearchResult,
+  SessionSummary,
+} from "../types";
 import {
   AgentAvatar,
   avatarShadingFor,
@@ -27,6 +34,12 @@ export interface SidebarProps {
   onSelectBot?: (id: string) => void;
   /** İstemci tarafında şu an yanıt üreten botlar. */
   busyBotIds?: string[];
+  /** Sunucudan gelen canlı bot durumları (botId → durum). */
+  botStatuses?: Record<string, BotStatus>;
+  /** Onay bekleyen işlerin tek listesi. */
+  pendingApprovals?: PendingApprovalInfo[];
+  /** Onay listesinden onay/red kararı. */
+  onApprovalDecision?: (id: string, approved: boolean, remember?: boolean) => void | Promise<void>;
   /** Bot avatarının uykuya geçmeden önceki boş süre (ms); varsayılan 60s. */
   botIdleMs?: number;
   /** Aktivite sekmesi için canlı iş listesi kaynağı. */
@@ -60,6 +73,22 @@ const ACTIVITY_LABEL: Record<ActivityInfo["status"], string> = {
   waiting_approval: "onay bekliyor",
 };
 
+export const BOT_STATUS_LABEL: Record<BotStatus, string> = {
+  calisiyor: "çalışıyor",
+  onay_bekliyor: "onay bekliyor",
+  bitti: "bitti",
+  hata: "hata",
+  bosta: "boş",
+  yarim_kaldi: "yarım kaldı",
+};
+
+const ACTIVITY_TO_BOT_STATUS: Record<ActivityInfo["status"], BotStatus> = {
+  running: "calisiyor",
+  done: "bitti",
+  error: "hata",
+  waiting_approval: "onay_bekliyor",
+};
+
 function formatWhen(ms: number): string {
   const d = new Date(ms);
   const now = new Date();
@@ -76,35 +105,50 @@ function BotRow({
   bot,
   selected,
   working,
+  state,
   idleMs,
   onSelect,
 }: {
   bot: BotProfileInfo;
   selected: boolean;
   working: boolean;
+  state: BotStatus;
   idleMs: number;
   onSelect?: (id: string) => void;
 }) {
   const hidden = useTabHidden();
-  const idle = useIdleSleep(working, bot.enabled ? idleMs : 0);
-  const status = !bot.enabled ? "pasif" : working ? "çalışıyor" : idle ? "uyuyor" : "boş";
-  const dataStatus = !bot.enabled ? "disabled" : working ? "working" : idle ? "sleeping" : "idle";
+  const active = bot.enabled && (state === "calisiyor" || state === "onay_bekliyor");
+  const idle = useIdleSleep(active || working, bot.enabled ? idleMs : 0);
+  const status = !bot.enabled ? "pasif" : BOT_STATUS_LABEL[state];
+  const dataStatus = !bot.enabled
+    ? "disabled"
+    : state === "calisiyor" || working
+      ? "working"
+      : state === "onay_bekliyor"
+        ? "waiting_approval"
+        : idle
+          ? "sleeping"
+          : "idle";
+  const awaiting = bot.enabled && state === "onay_bekliyor";
   return (
     <button
       type="button"
-      className={`bot-item${selected ? " active" : ""}${bot.enabled ? "" : " disabled"}`}
+      className={`bot-item${selected ? " active" : ""}${bot.enabled ? "" : " disabled"}${
+        awaiting ? " awaiting-approval" : ""
+      }`}
       aria-label={`Bot: ${bot.name} — ${status}`}
       aria-pressed={selected}
       disabled={!bot.enabled}
       data-bot-id={bot.id}
       data-bot-status={dataStatus}
+      data-bot-state={bot.enabled ? state : "disabled"}
       onClick={() => onSelect?.(bot.id)}
     >
       <AgentAvatar
         type={avatarTypeForProfile(bot.avatar)}
         shading={avatarShadingFor(bot.shading)}
         color={bot.color}
-        active={working && bot.enabled}
+        active={active}
         idleMs={bot.enabled ? idleMs : 0}
         size={24}
         label={`${bot.name} avatarı`}
@@ -114,8 +158,9 @@ function BotRow({
         <span className="bot-item-status">{status}</span>
       </span>
       <span
-        className="bot-color-dot"
-        style={{ backgroundColor: bot.color }}
+        className={`bot-color-dot bot-status-dot bot-status-${bot.enabled ? state : "bosta"}`}
+        data-bot-state={bot.enabled ? state : "disabled"}
+        title={status}
         aria-hidden="true"
       />
       {selected && (
@@ -159,6 +204,9 @@ export default function Sidebar({
   activeBotId,
   onSelectBot,
   busyBotIds,
+  botStatuses,
+  pendingApprovals,
+  onApprovalDecision,
   botIdleMs = 60_000,
   loadActivity,
   activityPollMs = 1500,
@@ -283,12 +331,62 @@ export default function Sidebar({
     ? sessions.filter((s) => (s.bot_id ?? "ulaq") === activeBotId)
     : sessions;
   const workingBots = new Set<string>(busyBotIds ?? []);
-  for (const a of [...activities, ...botActivities]) {
-    if (a.status !== "running" && a.status !== "waiting_approval") continue;
+  const awaitingBots = new Set<string>();
+  const finishedStatusByBot = new Map<string, BotStatus>();
+  const resolveActivityBot = (a: ActivityInfo): string | undefined => {
     const session = sessions.find((s) => s.id === a.sessionId);
-    const botId = session ? (session.bot_id ?? "ulaq") : a.botId;
-    if (botId) workingBots.add(botId);
+    return session ? (session.bot_id ?? "ulaq") : a.botId;
+  };
+  const allActivities = [...activities, ...botActivities];
+  for (const p of pendingApprovals ?? []) {
+    if (p.botId) awaitingBots.add(p.botId);
   }
+  for (const a of allActivities) {
+    const botId = resolveActivityBot(a);
+    if (!botId) continue;
+    const state = a.jobStatus ?? ACTIVITY_TO_BOT_STATUS[a.status];
+    if (state === "onay_bekliyor") {
+      awaitingBots.add(botId);
+      continue;
+    }
+    if (state === "calisiyor") {
+      workingBots.add(botId);
+      continue;
+    }
+    if (!finishedStatusByBot.has(botId)) finishedStatusByBot.set(botId, state);
+  }
+  // Explicit sunucu durumu varsa en günceli odur.
+  for (const [botId, state] of Object.entries(botStatuses ?? {})) {
+    if (state === "onay_bekliyor") {
+      awaitingBots.add(botId);
+      workingBots.delete(botId);
+    } else if (state === "calisiyor") {
+      workingBots.add(botId);
+      awaitingBots.delete(botId);
+    } else {
+      awaitingBots.delete(botId);
+      workingBots.delete(botId);
+      if (state === "bitti" || state === "hata" || state === "yarim_kaldi") {
+        finishedStatusByBot.set(botId, state);
+      } else if (state === "bosta") {
+        finishedStatusByBot.delete(botId);
+      }
+    }
+  }
+  const botState = (bot: BotProfileInfo): BotStatus => {
+    if (!bot.enabled) return "bosta";
+    if (awaitingBots.has(bot.id)) return "onay_bekliyor";
+    if (workingBots.has(bot.id)) return "calisiyor";
+    return finishedStatusByBot.get(bot.id) ?? "bosta";
+  };
+  const orderedBots = (bots ?? [])
+    .map((bot, index) => ({ bot, index, state: botState(bot) }))
+    .sort((a, b) => {
+      const rank = (s: BotStatus) => (s === "onay_bekliyor" ? 0 : s === "calisiyor" ? 1 : 2);
+      const diff = rank(a.state) - rank(b.state);
+      return diff !== 0 ? diff : a.index - b.index;
+    });
+  const approvals = pendingApprovals ?? [];
 
   return (
     <aside className={`sidebar${open ? " open" : ""}`} aria-label="Sohbet geçmişi">
@@ -318,7 +416,7 @@ export default function Sidebar({
       {bots && bots.length > 0 && (
         <div className="bot-list" aria-label="Botlar">
           <LiquidAvatarGroup>
-            {bots.map((bot) => {
+            {orderedBots.map(({ bot, state }) => {
               const selected = activeBotId === bot.id;
               return (
                 <LiquidItem
@@ -332,6 +430,7 @@ export default function Sidebar({
                     bot={bot}
                     selected={selected}
                     working={workingBots.has(bot.id)}
+                    state={state}
                     idleMs={botIdleMs}
                     onSelect={onSelectBot}
                   />
@@ -339,6 +438,55 @@ export default function Sidebar({
               );
             })}
           </LiquidAvatarGroup>
+        </div>
+      )}
+
+      {approvals.length > 0 && (
+        <div className="approval-queue" aria-label="Onay bekleyen işler">
+          <div className="approval-queue-head">
+            <span>Onay bekleyen işler</span>
+            <span className="approval-count">{approvals.length}</span>
+          </div>
+          {approvals.map((approval) => {
+            const botName =
+              bots?.find((b) => b.id === approval.botId)?.name ??
+              approval.botName ??
+              approval.botId ??
+              "Bot";
+            const label = approval.description || approval.tool;
+            return (
+              <div
+                key={approval.id}
+                className="approval-item"
+                data-approval-id={approval.id}
+              >
+                <div className="approval-copy">
+                  <span className="approval-bot">{botName}</span>
+                  <span className="approval-desc" title={label}>
+                    {`${botName} · ${label}`}
+                  </span>
+                </div>
+                <div className="approval-actions">
+                  <button
+                    type="button"
+                    className="approval-btn approval-approve"
+                    aria-label={`Onayla: ${label}`}
+                    onClick={() => void onApprovalDecision?.(approval.id, true)}
+                  >
+                    Onayla
+                  </button>
+                  <button
+                    type="button"
+                    className="approval-btn approval-deny"
+                    aria-label={`Reddet: ${label}`}
+                    onClick={() => void onApprovalDecision?.(approval.id, false)}
+                  >
+                    Reddet
+                  </button>
+                </div>
+              </div>
+            );
+          })}
         </div>
       )}
 
@@ -389,18 +537,19 @@ export default function Sidebar({
                 a.status === "running" || a.status === "waiting_approval"
                   ? Math.max(0, now - a.startedAt)
                   : a.durationMs ?? Math.max(0, (a.finishedAt ?? now) - a.startedAt);
+              const state = a.jobStatus ?? ACTIVITY_TO_BOT_STATUS[a.status];
               return (
                 <button
                   key={a.id}
                   type="button"
-                  className={`activity-item activity-${a.status}`}
+                  className={`activity-item activity-${a.status} activity-state-${state}`}
                   aria-label={`Aktivite: ${a.title}`}
                   onClick={() => onSelect(a.sessionId)}
                 >
                   <span className="activity-head">
                     <span className="activity-title">{a.title}</span>
-                    <span className={`activity-status ${a.status}`}>
-                      {ACTIVITY_LABEL[a.status]}
+                    <span className={`activity-status ${a.status} bot-status-${state}`}>
+                      {BOT_STATUS_LABEL[state]}
                     </span>
                   </span>
                   <span className="activity-meta">

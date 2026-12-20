@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
@@ -17,6 +18,7 @@ import { loadConfig, publicModels, resolveModel, saveConfigSettings, ulaqHome, t
 import { getBrowserManager } from "./browser";
 import { CronScheduler, CronStore, cronFilePath } from "./cron";
 import { SkillUsageStore, runCurator } from "./curator";
+import { JobStore, type BotStatus, type JobRecord, type JobOutputRecord, type JobStatus } from "./jobs";
 import { errorMessage, logError } from "./log";
 import { McpManager, type McpServerStatus } from "./mcp";
 import { parseBotMentions } from "./mentions";
@@ -32,6 +34,7 @@ import type { ApprovalDecision, MessageContent } from "./types";
 export interface ServerOptions {
   config?: UlaqConfig;
   store?: SessionStore;
+  jobs?: JobStore;
   port?: number;
   uiDistDir?: string;
   approvalTimeoutMs?: number;
@@ -51,6 +54,7 @@ export interface UlaqServer {
   url: string;
   port: number;
   store: SessionStore;
+  jobs: JobStore;
   scheduler: CronScheduler;
   mcp: McpManager;
   /** MCP bağlantılarının tamamlanması (başarısız sunucular hata olarak durur). */
@@ -91,30 +95,69 @@ function errorJson(message: string, status: number): Response {
   return json({ error: message }, status);
 }
 
-interface PendingApproval {
+/** Çalışma klasöründeki izlenen dosya değişikliklerini düz git diff olarak döndürür. */
+export function collectGitDiff(cwd: string): string {
+  try {
+    const res = spawnSync(
+      "git",
+      ["-C", cwd, "diff", "--no-color", "--no-ext-diff"],
+      { encoding: "utf8", timeout: 5000, maxBuffer: 2_000_000 },
+    );
+    if (res.status !== 0) return "";
+    return res.stdout ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export type PendingApprovalInfo = {
+  id: string;
   sessionId: string;
+  botId?: string;
+  botName?: string;
+  jobId?: string;
+  tool: string;
+  args: Record<string, unknown>;
+  description: string;
+  title?: string;
+  createdAt: number;
+};
+
+interface PendingApproval extends PendingApprovalInfo {
   resolve: (d: ApprovalDecision) => void;
 }
 
 export type ActivityStatus = "running" | "done" | "error" | "waiting_approval";
+
+export type { BotStatus, JobStatus } from "./jobs";
 
 export interface ActivityRecord {
   id: string;
   sessionId: string;
   botId?: string;
   title: string;
+  task?: string;
   status: ActivityStatus;
+  /** Türkçe iş/bot durumu (yeni arayüz ve kalıcı kayıtlar için). */
+  jobStatus?: BotStatus;
+  botStatus?: BotStatus;
   startedAt: number;
   finishedAt?: number;
   durationMs?: number;
   error?: string;
+  outputSummary?: string;
 }
-
-const MAX_ACTIVITY_RECORDS = 40;
 
 export function startServer(opts: ServerOptions = {}): UlaqServer {
   const config = opts.config ?? loadConfig();
-  const store = opts.store ?? new SessionStore(join(config.home, "ulaq.db"));
+  const dbPath = join(config.home, "ulaq.db");
+  const store = opts.store ?? new SessionStore(dbPath);
+  const sharedDb = (store as any).db;
+  const jobs =
+    opts.jobs ??
+    (sharedDb ? new JobStore(sharedDb, { ownsDb: false }) : new JobStore(dbPath, { ownsDb: true }));
+  // Önceki çalışmadan yarıda kalan işler yarim_kaldi olarak işaretlenir; otomatik başlatılmaz.
+  jobs.recoverInterrupted();
   const memory = new MemoryStore(config.home);
   // İlk açılışta varsayılan bot profillerini oluştur.
   listBots(config);
@@ -122,70 +165,85 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
   const pendingApprovals = new Map<string, PendingApproval>();
   const sessionAllowlists = new Map<string, Set<string>>();
   const browserManager = getBrowserManager(config);
-  const activities = new Map<string, ActivityRecord>();
   const voiceBridges = new Set<LiveVoiceBridge>();
+  const eventClients = new Map<
+    ReadableStreamDefaultController<Uint8Array>,
+    ReturnType<typeof setInterval> | undefined
+  >();
+  const sseEncoder = new TextEncoder();
 
-  const startActivity = (
-    id: string,
-    sessionId: string,
-    title: string,
-    botId?: string,
+  const sendEventTo = (
+    controller: ReadableStreamDefaultController<Uint8Array>,
+    payload: Record<string, unknown>,
   ): void => {
-    const startedAt = Date.now();
-    activities.set(id, {
-      id,
-      sessionId,
-      botId,
-      title,
-      status: "running",
-      startedAt,
-      durationMs: 0,
-    });
-    // Yalnızca bitmiş eski kayıtları buda; çalışanlar her zaman kalır.
-    if (activities.size > MAX_ACTIVITY_RECORDS * 2) {
-      const finished = [...activities.values()]
-        .filter((a) => a.finishedAt !== undefined)
-        .sort((a, b) => (a.finishedAt ?? 0) - (b.finishedAt ?? 0));
-      for (const old of finished.slice(0, Math.max(0, activities.size - MAX_ACTIVITY_RECORDS))) {
-        activities.delete(old.id);
-      }
+    try {
+      controller.enqueue(sseEncoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
+    } catch {
+      eventClients.delete(controller);
     }
   };
 
-  const setActivityStatus = (id: string, status: ActivityStatus, title?: string): void => {
-    const rec = activities.get(id);
-    if (!rec || rec.finishedAt !== undefined) return;
-    rec.status = status;
-    if (title) rec.title = title;
+  const broadcast = (payload: Record<string, unknown>): void => {
+    for (const controller of [...eventClients.keys()]) {
+      sendEventTo(controller, payload);
+    }
   };
 
-  const finishActivity = (
-    id: string,
-    status: "done" | "error",
-    error?: string,
-    title?: string,
-  ): void => {
-    const rec = activities.get(id);
-    if (!rec) return;
-    if (rec.finishedAt !== undefined) return;
-    const now = Date.now();
-    rec.status = status;
-    rec.finishedAt = now;
-    rec.durationMs = Math.max(0, now - rec.startedAt);
-    if (error) rec.error = error;
-    if (title) rec.title = title;
+  const activityStatusFromJob = (status: JobStatus): ActivityStatus => {
+    switch (status) {
+      case "calisiyor":
+        return "running";
+      case "onay_bekliyor":
+        return "waiting_approval";
+      case "bitti":
+        return "done";
+      case "hata":
+      case "yarim_kaldi":
+        return "error";
+    }
+  };
+
+  const jobStatusFromActivity = (status: ActivityStatus): JobStatus => {
+    switch (status) {
+      case "running":
+        return "calisiyor";
+      case "waiting_approval":
+        return "onay_bekliyor";
+      case "done":
+        return "bitti";
+      case "error":
+        return "hata";
+    }
+  };
+
+  const toActivityRecord = (job: JobRecord): ActivityRecord => {
+    const liveTitle = (job.sessionId ? store.getSession(job.sessionId)?.title : undefined) ?? job.task;
+    const legacyStatus = activityStatusFromJob(job.status);
+    const finishedAt = job.finishedAt ?? undefined;
+    return {
+      id: job.id,
+      sessionId: job.sessionId ?? "",
+      botId: job.bot,
+      title: liveTitle,
+      task: job.task,
+      status: legacyStatus,
+      jobStatus: job.status,
+      botStatus: job.status,
+      startedAt: job.startedAt,
+      finishedAt,
+      durationMs:
+        finishedAt !== undefined ? Math.max(0, finishedAt - job.startedAt) : Math.max(0, Date.now() - job.startedAt),
+      error:
+        job.error ??
+        (job.status === "yarim_kaldi" ? "Sunucu yeniden başlatıldığı için iş yarım kaldı" : undefined),
+      outputSummary: job.outputSummary ?? undefined,
+    };
   };
 
   const listActivities = (): ActivityRecord[] => {
-    const list = [...activities.values()].map((rec) => {
-      const liveTitle = store.getSession(rec.sessionId)?.title;
-      return {
-        ...rec,
-        title: liveTitle ?? rec.title,
-        durationMs: rec.finishedAt !== undefined ? rec.durationMs ?? 0 : Math.max(0, Date.now() - rec.startedAt),
-      };
-    });
-    const rank = (s: ActivityStatus) => (s === "waiting_approval" ? 0 : s === "running" ? 1 : 2);
+    const list = jobs.listJobs(100).map(toActivityRecord);
+    const rank = (s: ActivityStatus) =>
+      s === "waiting_approval" ? 0 : s === "running" ? 1 : 2;
     return list.sort((a, b) => {
       const r = rank(a.status) - rank(b.status);
       if (r !== 0) return r;
@@ -194,6 +252,84 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
       }
       return b.startedAt - a.startedAt;
     });
+  };
+
+  const botStatusFor = (botId: string): BotStatus => jobs.botStatus(botId);
+
+  const botStatusMap = (): Record<string, BotStatus> => {
+    const ids = listBots(config).map((b) => b.id);
+    for (const rec of jobs.listJobs(500)) {
+      if (!ids.includes(rec.bot)) ids.push(rec.bot);
+    }
+    return jobs.botStatuses(ids);
+  };
+
+  const notifyJob = (job: JobRecord): void => {
+    const activity = toActivityRecord(job);
+    broadcast({ type: "job_update", job: activity });
+    broadcast({
+      type: "bot_status",
+      botId: job.bot,
+      status: jobs.botStatus(job.bot),
+      job: activity,
+    });
+  };
+
+  const listPendingApprovals = (): PendingApprovalInfo[] =>
+    [...pendingApprovals.values()]
+      .map(({ resolve: _resolve, ...info }) => info)
+      .sort((a, b) => a.createdAt - b.createdAt);
+
+  const removePendingApproval = (id: string): PendingApproval | undefined => {
+    const pending = pendingApprovals.get(id);
+    if (!pending) return undefined;
+    pendingApprovals.delete(id);
+    broadcast({ type: "approval_removed", id });
+    return pending;
+  };
+
+  const startActivity = (
+    id: string,
+    sessionId: string,
+    title: string,
+    botId?: string,
+    task?: string,
+  ): void => {
+    const job = jobs.createJob({
+      id,
+      bot: botId ?? DEFAULT_BOT_ID,
+      sessionId,
+      task: task ?? title,
+      status: "calisiyor",
+      startedAt: Date.now(),
+    });
+    notifyJob(job);
+  };
+
+  const setActivityStatus = (id: string, status: ActivityStatus, _title?: string): void => {
+    const current = jobs.getJob(id);
+    if (!current) return;
+    const next = jobStatusFromActivity(status);
+    if (current.status === next) return;
+    const updated = jobs.setStatus(id, next);
+    if (updated) notifyJob(updated);
+  };
+
+  const finishActivity = (
+    id: string,
+    status: "done" | "error",
+    error?: string,
+    _title?: string,
+    outputSummary?: string,
+  ): void => {
+    const current = jobs.getJob(id);
+    if (!current || current.finishedAt !== null) return;
+    const updated = jobs.setStatus(id, status === "done" ? "bitti" : "hata", {
+      error: error ?? null,
+      outputSummary: outputSummary ?? current.outputSummary,
+      finishedAt: Date.now(),
+    });
+    if (updated) notifyJob(updated);
   };
 
   // MCP sunucularına bağlan (uyumsuz/başlamayan sunucular loglanır ve atlanır)
@@ -221,9 +357,8 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
   };
 
   const resolveApproval = (id: string, decision: ApprovalDecision): boolean => {
-    const pending = pendingApprovals.get(id);
+    const pending = removePendingApproval(id);
     if (!pending) return false;
-    pendingApprovals.delete(id);
     pending.resolve(decision);
     return true;
   };
@@ -478,7 +613,7 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
     const localPending = new Map<string, (d: ApprovalDecision) => void>();
     const denyAllLocal = () => {
       for (const [id, resolve] of localPending) {
-        pendingApprovals.delete(id);
+        removePendingApproval(id);
         resolve({ approved: false });
       }
       localPending.clear();
@@ -489,6 +624,7 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
     });
 
     let activeActivityId: string | undefined;
+    const toolCallMeta = new Map<string, { name: string; args: Record<string, unknown> }>();
     const encoder = new TextEncoder();
     let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
     const stopHeartbeat = () => {
@@ -502,22 +638,67 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
         const send = (ev: AgentEvent | Record<string, unknown>) => {
           const anyEv = ev as any;
           const recId = activeActivityId;
-          if (anyEv.type === "session") {
+          if (anyEv.type === "tool_call_start") {
+            const callId = typeof anyEv.id === "string" ? anyEv.id : "";
+            if (callId) {
+              toolCallMeta.set(callId, {
+                name: typeof anyEv.name === "string" ? anyEv.name : "",
+                args:
+                  anyEv.args && typeof anyEv.args === "object" && !Array.isArray(anyEv.args)
+                    ? (anyEv.args as Record<string, unknown>)
+                    : {},
+              });
+            }
+          } else if (anyEv.type === "tool_result") {
+            const callId = typeof anyEv.id === "string" ? anyEv.id : "";
+            const meta = toolCallMeta.get(callId);
+            const toolName = String(anyEv.name ?? meta?.name ?? "");
+            if (recId && toolName === "terminal") {
+              const job = jobs.getJob(recId);
+              if (job) {
+                const command =
+                  typeof meta?.args?.command === "string" ? meta.args.command : null;
+                const record = jobs.addOutput({
+                  jobId: recId,
+                  bot: job.bot,
+                  sessionId: job.sessionId,
+                  tool: toolName,
+                  command,
+                  output: typeof anyEv.output === "string" ? anyEv.output : String(anyEv.output ?? ""),
+                  isError: Boolean(anyEv.isError),
+                  createdAt: Date.now(),
+                });
+                broadcast({ type: "output_added", output: record, botId: job.bot });
+              }
+            }
+            if (recId && (toolName === "terminal" || toolName === "write_file")) {
+              const diff = collectGitDiff(config.cwd);
+              if (diff) anyEv.diff = diff;
+            }
+          } else if (anyEv.type === "session") {
             if (recId) setActivityStatus(recId, "running", store.getSession(sessionId)?.title);
           } else if (anyEv.type === "approval_request") {
             if (recId) setActivityStatus(recId, "waiting_approval");
           } else if (anyEv.type === "approval_resolved") {
+            if (typeof anyEv.id === "string") removePendingApproval(anyEv.id);
             if (recId) setActivityStatus(recId, "running");
           } else if (anyEv.type === "error") {
             if (recId) finishActivity(recId, "error", String(anyEv.message ?? "hata"));
           } else if (anyEv.type === "done") {
             if (recId) {
               const aborted = anyEv.stopReason === "aborted";
+              const summary =
+                typeof anyEv.text === "string" && anyEv.text.trim()
+                  ? anyEv.text.trim().slice(0, 500)
+                  : aborted
+                    ? "durduruldu"
+                    : undefined;
               finishActivity(
                 recId,
                 aborted ? "error" : "done",
                 aborted ? "durduruldu" : undefined,
                 store.getSession(sessionId)?.title,
+                summary,
               );
               activeActivityId = undefined;
             }
@@ -558,6 +739,7 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
               sessionId,
               store.getSession(sessionId)?.title ?? session.title,
               responder.id,
+              text || store.getSession(sessionId)?.title || session.title,
             );
             send({
               type: "bot_start",
@@ -602,14 +784,27 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
                   return Promise.resolve<ApprovalDecision>({ approved: false });
                 }
                 return new Promise<ApprovalDecision>((resolveDecision) => {
+                  const info: PendingApprovalInfo = {
+                    id: approval.id,
+                    sessionId,
+                    botId: responder.id,
+                    botName: responder.name,
+                    jobId: actId,
+                    tool: approval.tool,
+                    args: approval.args,
+                    description: approval.description,
+                    title: text || store.getSession(sessionId)?.title || session.title,
+                    createdAt: Date.now(),
+                  };
                   localPending.set(approval.id, resolveDecision);
                   pendingApprovals.set(approval.id, {
-                    sessionId,
+                    ...info,
                     resolve: (d) => {
                       localPending.delete(approval.id);
                       resolveDecision(d);
                     },
                   });
+                  broadcast({ type: "approval_added", approval: info });
                 });
               },
             })) {
@@ -618,11 +813,18 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
                 totalTurns += ev.turns;
                 if (ev.stopReason === "aborted") anyAborted = true;
                 const aborted = ev.stopReason === "aborted";
+                const summary =
+                  typeof ev.text === "string" && ev.text.trim()
+                    ? ev.text.trim().slice(0, 500)
+                    : aborted
+                      ? "durduruldu"
+                      : undefined;
                 finishActivity(
                   actId,
                   aborted ? "error" : "done",
                   aborted ? "durduruldu" : undefined,
                   store.getSession(sessionId)?.title,
+                  summary,
                 );
                 activeActivityId = undefined;
                 if (total === 1) {
@@ -657,8 +859,8 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
           stopHeartbeat();
           denyAllLocal();
           if (activeActivityId) {
-            const rec = activities.get(activeActivityId);
-            if (rec && rec.finishedAt === undefined) {
+            const rec = jobs.getJob(activeActivityId);
+            if (rec && rec.finishedAt === null) {
               finishActivity(activeActivityId, "error", "bağlantı kapandı veya iş durduruldu");
             }
           }
@@ -674,8 +876,8 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
         abortController.abort();
         denyAllLocal();
         if (activeActivityId) {
-          const rec = activities.get(activeActivityId);
-          if (rec && rec.finishedAt === undefined) {
+          const rec = jobs.getJob(activeActivityId);
+          if (rec && rec.finishedAt === null) {
             finishActivity(activeActivityId, "error", "bağlantı kapandı veya iş durduruldu");
           }
         }
@@ -786,12 +988,129 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
       return json({ defaultModel: config.model, models: publicModels(config) });
     }
 
+    if (path === "/api/events" && req.method === "GET") {
+      let controllerRef: ReadableStreamDefaultController<Uint8Array> | undefined;
+      let heartbeat: ReturnType<typeof setInterval> | undefined;
+      const cleanup = () => {
+        if (heartbeat !== undefined) clearInterval(heartbeat);
+        heartbeat = undefined;
+        if (controllerRef) {
+          eventClients.delete(controllerRef);
+          controllerRef = undefined;
+        }
+      };
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controllerRef = controller;
+          eventClients.set(controller, undefined);
+          sendEventTo(controller, {
+            type: "snapshot",
+            bots: botStatusMap(),
+            approvals: listPendingApprovals(),
+            activities: listActivities(),
+          });
+          heartbeat = setInterval(() => {
+            try {
+              controller.enqueue(sseEncoder.encode(`data: ${JSON.stringify({ type: "heartbeat" })}\n\n`));
+            } catch {
+              cleanup();
+            }
+          }, 15_000);
+          heartbeat.unref?.();
+          eventClients.set(controller, heartbeat);
+          req.signal.addEventListener("abort", cleanup, { once: true });
+        },
+        cancel() {
+          cleanup();
+        },
+      });
+      return new Response(stream, {
+        headers: {
+          "content-type": "text/event-stream; charset=utf-8",
+          "cache-control": "no-cache, no-transform",
+          connection: "keep-alive",
+          "x-accel-buffering": "no",
+          ...CORS_HEADERS,
+        },
+      });
+    }
+
+    if (path === "/api/approvals" && req.method === "GET") {
+      return json({ approvals: listPendingApprovals() });
+    }
+
+    if (path === "/api/bot-status" && req.method === "GET") {
+      const statuses = botStatusMap();
+      return json({ statuses, bots: statuses });
+    }
+
     if (path === "/api/activity" && req.method === "GET") {
-      return json({ activities: listActivities() });
+      return json({ activities: listActivities(), bots: botStatusMap() });
+    }
+
+    if (path === "/api/jobs" && req.method === "GET") {
+      const limit = Math.min(500, Math.max(1, Number(url.searchParams.get("limit") ?? 200) || 200));
+      const list = jobs.listJobs(limit);
+      const records = list.map(toActivityRecord);
+      return json({
+        jobs: list.map((job) => ({
+          id: job.id,
+          bot: job.bot,
+          botId: job.bot,
+          sessionId: job.sessionId,
+          task: job.task,
+          gorev: job.task,
+          status: job.status,
+          durum: job.status,
+          startedAt: job.startedAt,
+          baslangic: job.startedAt,
+          finishedAt: job.finishedAt,
+          bitis: job.finishedAt,
+          outputSummary: job.outputSummary ?? "",
+          ciktiOzeti: job.outputSummary ?? "",
+          error: job.error,
+          botStatus: jobs.botStatus(job.bot),
+        })),
+        activities: records,
+        bots: botStatusMap(),
+      });
+    }
+
+    if (path === "/api/outputs" && req.method === "GET") {
+      const bot = (url.searchParams.get("botId") ?? url.searchParams.get("bot") ?? "").trim();
+      const sessionId = (url.searchParams.get("sessionId") ?? "").trim();
+      const limit = Math.min(
+        500,
+        Math.max(1, Number(url.searchParams.get("limit") ?? 100) || 100),
+      );
+      return json({
+        outputs: jobs.listOutputs({
+          bot: bot || undefined,
+          sessionId: sessionId || undefined,
+          limit,
+        }),
+      });
+    }
+
+    if (path === "/api/diff" && req.method === "GET") {
+      let cwd = config.cwd;
+      const rel = (url.searchParams.get("cwd") ?? "").trim();
+      if (rel) {
+        const root = resolve(config.cwd);
+        const candidate = resolve(root, rel);
+        if (candidate === root || candidate.startsWith(root + sep)) cwd = candidate;
+      }
+      return json({ diff: collectGitDiff(cwd), cwd });
     }
 
     if (path === "/api/bots" && req.method === "GET") {
-      return json({ bots: listBots(config) });
+      const statuses = botStatusMap();
+      return json({
+        bots: listBots(config).map((bot) => ({
+          ...bot,
+          status: statuses[bot.id] ?? "bosta",
+        })),
+      });
     }
 
     if (path === "/api/bots" && req.method === "POST") {
@@ -1271,6 +1590,7 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
     url: `http://127.0.0.1:${server.port}`,
     port: server.port ?? opts.port ?? config.port,
     store,
+    jobs,
     scheduler,
     mcp,
     mcpReady,
@@ -1282,8 +1602,18 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
       voiceBridges.clear();
       for (const p of pendingApprovals.values()) p.resolve({ approved: false });
       pendingApprovals.clear();
+      for (const [controller, heartbeat] of eventClients) {
+        if (heartbeat !== undefined) clearInterval(heartbeat);
+        try {
+          controller.close();
+        } catch {
+          /* zaten kapalı */
+        }
+      }
+      eventClients.clear();
       server.stop(true);
       store.close();
+      jobs.close();
     },
   };
 }

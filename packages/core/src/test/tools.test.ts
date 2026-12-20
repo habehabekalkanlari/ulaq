@@ -412,7 +412,23 @@ describe("createToolRegistry", () => {
     });
     const names = registry.map((t) => t.name).sort();
     expect(names).toEqual(
-      ["list_files", "memory", "read_file", "skill_view", "terminal", "web_search", "write_file", "cron", "settings"].sort(),
+      [
+        "list_files",
+        "memory",
+        "read_file",
+        "skill_view",
+        "terminal",
+        "web_search",
+        "write_file",
+        "cron",
+        "settings",
+        "get_weather",
+        "media_control",
+        "get_currency",
+        "get_time",
+        "get_system_status",
+        "quick_note",
+      ].sort(),
     );
     const terminal = registry.find((t) => t.name === "terminal")!;
     expect(terminal.requiresApproval).toBe(true);

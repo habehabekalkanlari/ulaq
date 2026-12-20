@@ -11,6 +11,8 @@ import { weatherTool } from "./weather";
 import { mediaTool } from "./media";
 import { currencyTool } from "./currency";
 import { timeTool } from "./time";
+import { systemStatusTool } from "./system";
+import { quickNoteTool } from "./notes";
 
 export interface ToolRegistryOptions {
   memory: MemoryStore;
@@ -30,6 +32,8 @@ export function createToolRegistry(opts: ToolRegistryOptions): ToolDef[] {
     mediaTool,
     currencyTool,
     timeTool,
+    systemStatusTool,
+    quickNoteTool,
     createMemoryTool(opts.memory),
     createSkillViewTool(opts.skills, opts.onSkillUse),
     createCronTool(),
@@ -59,6 +63,8 @@ export function allToolNames(): string[] {
     "media_control",
     "get_currency",
     "get_time",
+    "get_system_status",
+    "quick_note",
     "memory",
     "skill_view",
     "cron",
@@ -83,6 +89,8 @@ export { weatherTool } from "./weather";
 export { mediaTool } from "./media";
 export { currencyTool } from "./currency";
 export { timeTool } from "./time";
+export { systemStatusTool } from "./system";
+export { quickNoteTool } from "./notes";
 export { createSettingsTool } from "./settings";
 export {
   createBrowserTools,

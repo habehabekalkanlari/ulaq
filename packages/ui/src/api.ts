@@ -4,6 +4,7 @@ import type {
   BotProfileInfo,
   BotProfileInput,
   BotProfileUpdate,
+  BotStatus,
   ChatMessagePart,
   ConfigUpdate,
   CronJobInfo,
@@ -11,6 +12,8 @@ import type {
   MemoryData,
   ModelTestInput,
   ModelTestResult,
+  OutputRecord,
+  PendingApprovalInfo,
   SearchResult,
   ServerConfig,
   SessionRow,
@@ -130,6 +133,63 @@ export async function streamChat(
   if (buffer.trim()) await handleLine(buffer);
 }
 
+export interface LiveEvent {
+  type: string;
+  [key: string]: any;
+}
+
+/**
+ * GET /api/events SSE akışını tüketir (bot durumu, onay kuyruğu, iş güncellemeleri).
+ * Sunucu eski sürümse (404) sessizce döner.
+ */
+export async function streamEvents(
+  onEvent: (ev: LiveEvent) => void | Promise<void>,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  let res: Response;
+  try {
+    res = await fetch(API_BASE + "/api/events", {
+      headers: { accept: "text/event-stream" },
+      signal,
+    });
+  } catch (err) {
+    if ((err as Error).name === "AbortError") return false;
+    throw err;
+  }
+  if (!res.ok || !res.body) return false;
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  const handleLine = async (raw: string) => {
+    const line = raw.trim();
+    if (!line.startsWith("data:")) return;
+    const data = line.slice(5).trim();
+    if (!data) return;
+    try {
+      await onEvent(JSON.parse(data));
+    } catch {
+      /* bozuk olay yoksayılır */
+    }
+  };
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let idx: number;
+      while ((idx = buffer.indexOf("\n")) >= 0) {
+        const line = buffer.slice(0, idx);
+        buffer = buffer.slice(idx + 1);
+        await handleLine(line);
+      }
+    }
+    if (buffer.trim()) await handleLine(buffer);
+  } catch (err) {
+    if ((err as Error).name !== "AbortError") throw err;
+  }
+  return true;
+}
+
 export const api = {
   getConfig: () => request<ServerConfig>("/api/config"),
 
@@ -217,6 +277,32 @@ export const api = {
 
   async listActivity(): Promise<ActivityInfo[]> {
     return (await request<{ activities: ActivityInfo[] }>("/api/activity")).activities;
+  },
+
+  async listApprovals(): Promise<PendingApprovalInfo[]> {
+    const data = await request<{ approvals: PendingApprovalInfo[] }>("/api/approvals");
+    return data.approvals ?? [];
+  },
+
+  async listBotStatuses(): Promise<Record<string, BotStatus>> {
+    const data = await request<{ statuses: Record<string, BotStatus> }>("/api/bot-status");
+    return data.statuses ?? {};
+  },
+
+  async listOutputs(botId?: string, sessionId?: string): Promise<OutputRecord[]> {
+    const params = new URLSearchParams();
+    if (botId) params.set("botId", botId);
+    if (sessionId) params.set("sessionId", sessionId);
+    const query = params.toString();
+    const data = await request<{ outputs: OutputRecord[] }>(
+      `/api/outputs${query ? `?${query}` : ""}`,
+    );
+    return data.outputs ?? [];
+  },
+
+  async getDiff(): Promise<string> {
+    const data = await request<{ diff: string }>("/api/diff");
+    return data.diff ?? "";
   },
 
   async listSessions(botId?: string): Promise<SessionSummary[]> {

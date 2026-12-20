@@ -173,6 +173,8 @@ export interface BotProfileInfo {
   enabled: boolean;
   /** Profilin izin verdiği tool listesi. */
   tools: string[];
+  /** Sunucudan gelen canlı bot durumu (varsa). */
+  status?: BotStatus;
 }
 
 export interface BotProfileInput {
@@ -295,6 +297,27 @@ export interface ModelTestResult {
   error?: string;
 }
 
+export type BotStatus =
+  | "calisiyor"
+  | "onay_bekliyor"
+  | "bitti"
+  | "hata"
+  | "bosta"
+  | "yarim_kaldi";
+
+export interface PendingApprovalInfo {
+  id: string;
+  sessionId: string;
+  botId?: string;
+  botName?: string;
+  jobId?: string;
+  tool: string;
+  args: Record<string, unknown>;
+  description: string;
+  title?: string;
+  createdAt: number;
+}
+
 export type ActivityStatus = "running" | "done" | "error" | "waiting_approval";
 
 export interface ActivityInfo {
@@ -302,11 +325,28 @@ export interface ActivityInfo {
   sessionId: string;
   botId?: string;
   title: string;
+  task?: string;
   status: ActivityStatus;
+  jobStatus?: BotStatus;
+  botStatus?: BotStatus;
   startedAt: number;
   finishedAt?: number;
   durationMs?: number;
   error?: string;
+  outputSummary?: string;
+}
+
+/** Kalıcı komut çıktısı (terminal aracının çalıştırdığı komut ve çıktısı). */
+export interface OutputRecord {
+  id: number | string;
+  jobId: string;
+  bot: string;
+  sessionId: string | null;
+  tool: string;
+  command: string | null;
+  output: string;
+  isError: boolean;
+  createdAt: number;
 }
 
 export interface SessionSummary {

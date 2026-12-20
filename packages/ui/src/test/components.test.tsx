@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, mock, test } from "bun:test";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import ArtifactPanel from "../components/ArtifactPanel";
+import OutputPanel, { classifyDiffLine } from "../components/OutputPanel";
 import Composer from "../components/Composer";
 import MessageList, { SubagentCard, ToolCard } from "../components/Message";
 import SettingsPanel from "../components/SettingsPanel";
@@ -954,6 +955,106 @@ describe("Suggestions", () => {
   });
 });
 
+describe("OutputPanel", () => {
+  test("kapalıyken hiçbir şey çizmez", () => {
+    render(
+      <OutputPanel
+        open={false}
+        botId="ulaq"
+        botName="Ulaq"
+        outputs={[]}
+        diff=""
+        onClose={() => {}}
+      />,
+    );
+    expect(screen.queryByRole("complementary", { name: "Çıktı paneli" })).toBeNull();
+  });
+
+  test("classifyDiffLine satır türlerini ayırır", () => {
+    expect(classifyDiffLine("diff --git a/x b/x")).toBe("meta");
+    expect(classifyDiffLine("index 123..456")).toBe("meta");
+    expect(classifyDiffLine("--- a/x")).toBe("file");
+    expect(classifyDiffLine("+++ b/x")).toBe("file");
+    expect(classifyDiffLine("@@ -1,2 +1,3 @@")).toBe("hunk");
+    expect(classifyDiffLine("+eklendi")).toBe("add");
+    expect(classifyDiffLine("-silindi")).toBe("del");
+    expect(classifyDiffLine(" bağlam")).toBe("context");
+    expect(classifyDiffLine("\\ No newline at end of file")).toBe("meta");
+  });
+
+  test("seçili botun komut çıktılarını ve renklendirilmiş diff'i gösterir", () => {
+    const onClose = mock(() => {});
+    const onRefresh = mock(() => {});
+    render(
+      <OutputPanel
+        open={true}
+        botId="kodcu"
+        botName="Kodcu"
+        outputs={[
+          {
+            id: 1,
+            jobId: "j1",
+            bot: "kodcu",
+            sessionId: "s1",
+            tool: "terminal",
+            command: "npm test",
+            output: "exit_code: 0\nstdout:\n2 pass",
+            isError: false,
+            createdAt: 10,
+          },
+          {
+            id: 2,
+            jobId: "j1",
+            bot: "kodcu",
+            sessionId: "s1",
+            tool: "terminal",
+            command: "yanlis",
+            output: "exit_code: 1",
+            isError: true,
+            createdAt: 20,
+          },
+        ]}
+        diff={"diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-eski\n+yeni\n"}
+        onRefresh={onRefresh}
+        onClose={onClose}
+      />,
+    );
+    const panel = screen.getByRole("complementary", { name: "Çıktı paneli" });
+    expect(within(panel).getByText("Kodcu çıktıları")).toBeTruthy();
+    expect(within(panel).getByText("$ npm test")).toBeTruthy();
+    expect(within(panel).getByText(/2 pass/)).toBeTruthy();
+    expect(within(panel).getByText("$ yanlis")).toBeTruthy();
+    expect(within(panel).getByText("hata")).toBeTruthy();
+
+    const add = panel.querySelector(".diff-add");
+    const del = panel.querySelector(".diff-del");
+    expect(add?.textContent).toBe("+yeni");
+    expect(del?.textContent).toBe("-eski");
+    expect(panel.querySelectorAll(".diff-hunk").length).toBe(1);
+    expect(panel.querySelectorAll(".diff-meta").length).toBe(1);
+
+    fireEvent.click(within(panel).getByRole("button", { name: "Çıktıları yenile" }));
+    expect(onRefresh).toHaveBeenCalled();
+    fireEvent.click(within(panel).getByRole("button", { name: "Paneli kapat" }));
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  test("çıktı yokken boş durumu gösterir, diff yoksa diff bölümü çizilmez", () => {
+    render(
+      <OutputPanel
+        open={true}
+        botId="ulaq"
+        botName="Ulaq"
+        outputs={[]}
+        diff=""
+        onClose={() => {}}
+      />,
+    );
+    expect(screen.getByText("Henüz komut çıktısı yok.")).toBeTruthy();
+    expect(screen.queryByText("Değişiklikler (git diff)")).toBeNull();
+  });
+});
+
 describe("ArtifactPanel", () => {
   test("artifact yokken hiçbir şey göstermez", () => {
     const { container } = render(<ArtifactPanel artifact={null} onClose={() => {}} />);
@@ -1560,6 +1661,71 @@ describe("Sidebar bot listesi", () => {
     }) as HTMLButtonElement;
     expect(passive.disabled).toBe(true);
     expect(passive.getAttribute("data-bot-status")).toBe("disabled");
+  });
+
+  test("renkli durum noktası gösterir, onay bekleyen botu üste alır ve onay kuyruğundan karar verir", () => {
+    const onApprovalDecision = mock((_id: string, _approved: boolean) => {});
+    const botSessions: SessionSummary[] = [
+      { ...sessions[0], id: "s-ulaq", title: "Ana sohbet", bot_id: "ulaq" },
+      { ...sessions[1], id: "s-kod", title: "Kod sohbeti", bot_id: "kodcu" },
+    ];
+    render(
+      <Sidebar
+        sessions={botSessions}
+        currentId={null}
+        open={true}
+        connected={true}
+        onSelect={() => {}}
+        onNew={() => {}}
+        onDelete={() => {}}
+        bots={botFixtures}
+        activeBotId="ulaq"
+        onSelectBot={() => {}}
+        botStatuses={{ ulaq: "bosta", kodcu: "calisiyor", arastirmaci: "onay_bekliyor" }}
+        pendingApprovals={[
+          {
+            id: "apr-1",
+            sessionId: "s-kod",
+            botId: "kodcu",
+            botName: "Kodcu",
+            tool: "terminal",
+            args: { command: "rm -rf tmp" },
+            description: "Run command: rm -rf tmp",
+            title: "temizlik",
+            createdAt: 1,
+          },
+        ]}
+        onApprovalDecision={onApprovalDecision}
+      />,
+    );
+
+    const awaiting = screen.getByRole("button", { name: "Bot: Araştırmacı — onay bekliyor" });
+    expect(awaiting.getAttribute("data-bot-state")).toBe("onay_bekliyor");
+    expect(awaiting.className).toContain("awaiting-approval");
+    const awaitingDot = awaiting.querySelector(".bot-status-dot");
+    expect(awaitingDot?.className).toContain("bot-status-onay_bekliyor");
+
+    const working = screen.getByRole("button", { name: "Bot: Kodcu — çalışıyor" });
+    expect(working.getAttribute("data-bot-state")).toBe("calisiyor");
+    expect(working.querySelector(".bot-status-dot")?.className).toContain(
+      "bot-status-calisiyor",
+    );
+    expect(screen.getByRole("button", { name: "Bot: Ulaq — boş" })).toBeTruthy();
+
+    // Onay bekleyen bot diğerlerinin önünde listelenir.
+    const botButtons = screen
+      .getAllByRole("button", { name: /^Bot: / })
+      .map((el) => el.getAttribute("data-bot-id"));
+    expect(botButtons.indexOf("arastirmaci")).toBeLessThan(botButtons.indexOf("kodcu"));
+    expect(botButtons.indexOf("arastirmaci")).toBeLessThan(botButtons.indexOf("ulaq"));
+
+    const queue = screen.getByLabelText("Onay bekleyen işler");
+    expect(queue.textContent).toContain("Onay bekleyen işler");
+    expect(queue.textContent).toContain("Run command: rm -rf tmp");
+    fireEvent.click(screen.getByRole("button", { name: "Onayla: Run command: rm -rf tmp" }));
+    expect(onApprovalDecision).toHaveBeenCalledWith("apr-1", true);
+    fireEvent.click(screen.getByRole("button", { name: "Reddet: Run command: rm -rf tmp" }));
+    expect(onApprovalDecision).toHaveBeenCalledWith("apr-1", false);
   });
 });
 

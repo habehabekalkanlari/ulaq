@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, streamChat } from "./api";
+import { api, streamChat, streamEvents } from "./api";
 import { historyToItems } from "./history";
 import ArtifactPanel from "./components/ArtifactPanel";
+import OutputPanel from "./components/OutputPanel";
 import Composer from "./components/Composer";
 import {
   BrandMark,
@@ -19,8 +20,11 @@ import type {
   Artifact,
   AssistantItem,
   BotProfileInfo,
+  BotStatus,
   ChatItem,
   ConfigUpdate,
+  OutputRecord,
+  PendingApprovalInfo,
   ServerConfig,
   SessionSummary,
   UiToolCall,
@@ -47,12 +51,17 @@ export default function App() {
   const [config, setConfig] = useState<ServerConfig | null>(null);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [bots, setBots] = useState<BotProfileInfo[]>([]);
+  const [botStatuses, setBotStatuses] = useState<Record<string, BotStatus>>({});
+  const [pendingApprovals, setPendingApprovals] = useState<PendingApprovalInfo[]>([]);
   const [activeBotId, setActiveBotId] = useState("ulaq");
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [items, setItems] = useState<ChatItem[]>([]);
   const [model, setModel] = useState("");
   const [streaming, setStreaming] = useState(false);
   const [artifact, setArtifact] = useState<Artifact | null>(null);
+  const [outputPanelOpen, setOutputPanelOpen] = useState(false);
+  const [outputs, setOutputs] = useState<OutputRecord[]>([]);
+  const [diff, setDiff] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -100,6 +109,84 @@ export default function App() {
       /* eski sunucu veya bot ucu yoksa varsayılan ulaq ile devam et */
     }
   }, [applyBots]);
+
+  const refreshLiveState = useCallback(async () => {
+    try {
+      const approvals = await api.listApprovals();
+      setPendingApprovals(approvals);
+    } catch {
+      /* eski sunucu onay listesi sunmuyorsa sessizce geç */
+    }
+    try {
+      const statuses = await api.listBotStatuses();
+      setBotStatuses(statuses);
+    } catch {
+      /* eski sunucu durum ucu yoksa sessizce geç */
+    }
+  }, []);
+
+  // Sunucu olay akışı: bot durumları ve onay kuyruğu anlık güncellenir.
+  useEffect(() => {
+    const controller = new AbortController();
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    const handle = (ev: any) => {
+      switch (ev.type) {
+        case "snapshot":
+          if (ev.bots && typeof ev.bots === "object") setBotStatuses(ev.bots);
+          if (Array.isArray(ev.approvals)) setPendingApprovals(ev.approvals);
+          break;
+        case "bot_status":
+          if (typeof ev.botId === "string" && typeof ev.status === "string") {
+            setBotStatuses((prev) => ({ ...prev, [ev.botId]: ev.status as BotStatus }));
+          }
+          break;
+        case "approval_added":
+          if (ev.approval && typeof ev.approval.id === "string") {
+            setPendingApprovals((prev) =>
+              prev.some((p) => p.id === ev.approval.id) ? prev : [...prev, ev.approval],
+            );
+          }
+          break;
+        case "approval_removed":
+          if (typeof ev.id === "string") {
+            setPendingApprovals((prev) => prev.filter((p) => p.id !== ev.id));
+          }
+          break;
+        case "heartbeat":
+        case "job_update":
+          break;
+        default:
+          break;
+      }
+    };
+    const connect = async () => {
+      while (!controller.signal.aborted) {
+        let connected = false;
+        try {
+          connected = await streamEvents(handle, controller.signal);
+        } catch {
+          connected = false;
+        }
+        if (controller.signal.aborted || !connected) break;
+        await new Promise<void>((resolve) => {
+          retryTimer = setTimeout(resolve, 1500);
+          controller.signal.addEventListener(
+            "abort",
+            () => {
+              if (retryTimer) clearTimeout(retryTimer);
+              resolve();
+            },
+            { once: true },
+          );
+        });
+      }
+    };
+    void connect();
+    return () => {
+      controller.abort();
+      if (retryTimer) clearTimeout(retryTimer);
+    };
+  }, []);
 
   const ensureVoiceAssistant = useCallback(
     (botId: string): string => {
@@ -314,7 +401,7 @@ export default function App() {
         if (cancelled) return;
         setConfig(cfg);
         setModel(cfg.defaultModel);
-        await Promise.all([refreshSessions(), refreshBots()]);
+        await Promise.all([refreshSessions(), refreshBots(), refreshLiveState()]);
       } catch (err) {
         if (!cancelled) {
           setError(
@@ -326,7 +413,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [refreshSessions, refreshBots]);
+  }, [refreshSessions, refreshBots, refreshLiveState]);
 
   // Aktif botun profili model seçtiyse composer seçicisini de o modele getir.
   useEffect(() => {
@@ -465,7 +552,9 @@ export default function App() {
       controllersRef.current.add(controller);
       let currentAssistantId = placeholderId;
       let currentBotId = activeBotId;
+      let streamSessionId = currentId;
       let botStarts = 0;
+      const toolCallMeta = new Map<string, { name: string; args: Record<string, unknown> }>();
       const localAssistantIds = new Set<string>([placeholderId]);
 
       const updateCurrent = (fn: (item: AssistantItem) => AssistantItem) => {
@@ -479,11 +568,13 @@ export default function App() {
           async (ev) => {
             switch (ev.type) {
               case "session":
+                streamSessionId = ev.sessionId;
                 setCurrentId((prev) => prev ?? ev.sessionId);
                 break;
               case "bot_start": {
                 const botId = typeof ev.botId === "string" ? ev.botId : activeBotId;
                 currentBotId = botId;
+                setBotStatuses((prev) => ({ ...prev, [botId]: "calisiyor" }));
                 if (botStarts === 0) {
                   setItems((prev) =>
                     updateAssistantById(prev, placeholderId, (it) => ({
@@ -524,6 +615,11 @@ export default function App() {
               }
               case "bot_done": {
                 const targetId = currentAssistantId;
+                const doneBotId = typeof ev.botId === "string" ? ev.botId : currentBotId;
+                setBotStatuses((prev) => ({
+                  ...prev,
+                  [doneBotId]: ev.stopReason === "aborted" ? "hata" : "bitti",
+                }));
                 setItems((prev) =>
                   prev.map((it) => {
                     if (it.kind !== "assistant" || !localAssistantIds.has(it.id)) return it;
@@ -575,6 +671,15 @@ export default function App() {
                 }));
                 break;
               case "tool_call_start":
+                if (typeof ev.id === "string") {
+                  toolCallMeta.set(ev.id, {
+                    name: typeof ev.name === "string" ? ev.name : "",
+                    args:
+                      ev.args && typeof ev.args === "object" && !Array.isArray(ev.args)
+                        ? ev.args
+                        : {},
+                  });
+                }
                 updateCurrent((it) => ({
                   ...it,
                   tools: [
@@ -589,6 +694,26 @@ export default function App() {
                 }));
                 break;
               case "approval_request":
+                setBotStatuses((prev) => ({ ...prev, [currentBotId]: "onay_bekliyor" }));
+                setPendingApprovals((prev) =>
+                  prev.some((p) => p.id === ev.id)
+                    ? prev
+                    : [
+                        ...prev,
+                        {
+                          id: ev.id,
+                          sessionId: streamSessionId ?? "",
+                          botId: currentBotId,
+                          botName:
+                            bots.find((b) => b.id === currentBotId)?.name ?? currentBotId,
+                          tool: ev.tool,
+                          args: ev.args ?? {},
+                          description: ev.description,
+                          title: ev.description,
+                          createdAt: Date.now(),
+                        },
+                      ],
+                );
                 updateCurrent((it) => {
                   const tools = [...it.tools];
                   let idx = tools.findIndex((t) => t.id === ev.callId);
@@ -607,6 +732,8 @@ export default function App() {
                 });
                 break;
               case "approval_resolved":
+                setPendingApprovals((prev) => prev.filter((p) => p.id !== ev.id));
+                setBotStatuses((prev) => ({ ...prev, [currentBotId]: "calisiyor" }));
                 updateCurrent((it) => ({
                   ...it,
                   tools: it.tools.map((t) =>
@@ -617,6 +744,30 @@ export default function App() {
                 }));
                 break;
               case "tool_result":
+                if (ev.name === "terminal") {
+                  const meta = typeof ev.id === "string" ? toolCallMeta.get(ev.id) : undefined;
+                  const command =
+                    typeof meta?.args?.command === "string" ? meta.args.command : null;
+                  const now = Date.now();
+                  setOutputs((prev) => [
+                    ...prev,
+                    {
+                      id: `local-${now}-${prev.length}`,
+                      jobId: "",
+                      bot: currentBotId,
+                      sessionId: streamSessionId ?? null,
+                      tool: "terminal",
+                      command,
+                      output:
+                        typeof ev.output === "string"
+                          ? ev.output
+                          : String(ev.output ?? ""),
+                      isError: Boolean(ev.isError),
+                      createdAt: now,
+                    },
+                  ]);
+                }
+                if (typeof ev.diff === "string" && ev.diff) setDiff(ev.diff);
                 updateCurrent((it) => ({
                   ...it,
                   tools: it.tools.map((t) => {
@@ -693,6 +844,10 @@ export default function App() {
                 }));
                 break;
               case "done":
+                setBotStatuses((prev) => ({
+                  ...prev,
+                  [currentBotId]: ev.stopReason === "aborted" ? "hata" : "bitti",
+                }));
                 updateCurrent((it) => ({
                   ...it,
                   streaming: false,
@@ -706,6 +861,7 @@ export default function App() {
                 void refreshSessions();
                 break;
               case "error":
+                setBotStatuses((prev) => ({ ...prev, [currentBotId]: "hata" }));
                 updateCurrent((it) => ({
                   ...it,
                   streaming: false,
@@ -744,7 +900,7 @@ export default function App() {
         );
       }
     },
-    [streaming, hasPendingApproval, currentId, model, activeBotId, refreshSessions],
+    [streaming, hasPendingApproval, currentId, model, activeBotId, bots, refreshSessions],
   );
 
   const handleStop = useCallback(() => {
@@ -767,10 +923,9 @@ export default function App() {
     );
   }, []);
 
-  const handleApproval = useCallback(
-    async (tool: UiToolCall, decision: ApprovalDecision) => {
-      if (!tool.approvalId) return;
-      const approvalId = tool.approvalId;
+  const applyApprovalToState = useCallback(
+    (approvalId: string, approved: boolean) => {
+      setPendingApprovals((prev) => prev.filter((p) => p.id !== approvalId));
       setItems((prev) =>
         prev.map((it) =>
           it.kind === "assistant"
@@ -778,22 +933,51 @@ export default function App() {
                 ...it,
                 tools: it.tools.map((t) =>
                   t.approvalId === approvalId
-                    ? { ...t, status: decision.approved ? "running" : "denied" }
+                    ? { ...t, status: approved ? "running" : "denied" }
                     : t,
                 ),
               }
             : it,
         ),
       );
+    },
+    [],
+  );
+
+  const handleApproval = useCallback(
+    async (tool: UiToolCall, decision: ApprovalDecision) => {
+      if (!tool.approvalId) return;
+      const approvalId = tool.approvalId;
+      applyApprovalToState(approvalId, decision.approved);
       // Sesli oturumdaysa onay yanıtı WebSocket üzerinden gider.
       if (voiceRef.current?.respondApproval(approvalId, decision)) return;
       try {
         await api.approve(approvalId, decision);
       } catch (err) {
         setError(`Onay gönderilemedi: ${(err as Error).message}`);
+        void refreshLiveState();
       }
     },
-    [],
+    [applyApprovalToState, refreshLiveState],
+  );
+
+  const handleApprovalDecision = useCallback(
+    async (approvalId: string, approved: boolean, remember?: boolean) => {
+      const decision: ApprovalDecision = { approved, remember };
+      const pending = pendingApprovals.find((p) => p.id === approvalId);
+      applyApprovalToState(approvalId, approved);
+      if (pending?.botId) {
+        setBotStatuses((prev) => ({ ...prev, [pending.botId!]: "calisiyor" }));
+      }
+      if (voiceRef.current?.respondApproval(approvalId, decision)) return;
+      try {
+        await api.approve(approvalId, decision);
+      } catch (err) {
+        setError(`Onay gönderilemedi: ${(err as Error).message}`);
+        void refreshLiveState();
+      }
+    },
+    [pendingApprovals, applyApprovalToState, refreshLiveState],
   );
 
   const handleToggleMic = useCallback(() => {
@@ -809,6 +993,24 @@ export default function App() {
   const handleOpenArtifact = useCallback((artifact: Artifact) => {
     setArtifact(artifact);
   }, []);
+
+  const refreshOutputs = useCallback(async (botId: string) => {
+    try {
+      setOutputs(await api.listOutputs(botId));
+    } catch {
+      /* eski sunucu çıktı ucu sunmuyorsa sessizce geç */
+    }
+    try {
+      setDiff(await api.getDiff());
+    } catch {
+      /* eski sunucu diff ucu sunmuyorsa sessizce geç */
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!outputPanelOpen) return;
+    void refreshOutputs(activeBotId);
+  }, [outputPanelOpen, activeBotId, refreshOutputs]);
 
   const handleSearch = useCallback((q: string) => api.search(q), []);
   const loadActivity = useCallback(() => api.listActivity(), []);
@@ -833,6 +1035,9 @@ export default function App() {
           activeBotId={activeBotId}
           onSelectBot={handleSelectBot}
           busyBotIds={streaming ? [activeBotId] : []}
+          botStatuses={botStatuses}
+          pendingApprovals={pendingApprovals}
+          onApprovalDecision={handleApprovalDecision}
           onClose={() => setSidebarOpen(false)}
         />
 
@@ -855,6 +1060,16 @@ export default function App() {
               <span className={`status-dot ${connected ? "ok" : "err"}`} aria-hidden="true" />
               <span>{connected ? "Core bağlı" : "Core bağlantısı yok"}</span>
             </div>
+            <button
+              type="button"
+              className="icon-btn output-toggle"
+              aria-label={outputPanelOpen ? "Çıktı panelini kapat" : "Çıktı panelini aç"}
+              aria-pressed={outputPanelOpen}
+              title="Çıktı paneli"
+              onClick={() => setOutputPanelOpen((v) => !v)}
+            >
+              ▤
+            </button>
             <button
               type="button"
               className="icon-btn settings-btn"
@@ -919,6 +1134,16 @@ export default function App() {
             micError={null}
           />
         </main>
+
+        <OutputPanel
+          open={outputPanelOpen}
+          botId={activeBotId}
+          botName={bots.find((b) => b.id === activeBotId)?.name ?? activeBotId}
+          outputs={outputs.filter((o) => !o.bot || o.bot === activeBotId)}
+          diff={diff}
+          onRefresh={() => void refreshOutputs(activeBotId)}
+          onClose={() => setOutputPanelOpen(false)}
+        />
 
         <ArtifactPanel artifact={artifact} onClose={() => setArtifact(null)} />
 
