@@ -11,7 +11,14 @@ import {
 import { join } from "node:path";
 import { HELP_TEXT, parseArgs, type ParsedArgs } from "./args";
 import { ApiError, UlaqClient } from "./client";
+import {
+  durumCommand,
+  onaylaCommand,
+  reddetCommand,
+  runBotCommand,
+} from "./commands";
 import { runCronCli } from "./cron-cli";
+import { resolveServerAddress } from "./server-url";
 import { LineReader } from "./line-reader";
 import {
   firstLine,
@@ -101,6 +108,8 @@ async function ensureServer(
   serverFlag?: string,
 ): Promise<{ client: UlaqClient; local?: UlaqServer }> {
   if (serverFlag) return { client: new UlaqClient(serverFlag) };
+  const envUrl = process.env.ULAQ_URL?.trim();
+  if (envUrl) return { client: new UlaqClient(envUrl.replace(/\/+$/, "")) };
   const port = portOverride ?? config.port;
   if (port > 0) {
     const probe = new UlaqClient(`http://127.0.0.1:${port}`);
@@ -435,6 +444,55 @@ async function main(): Promise<void> {
       console.error(`Hata: ${describeError(err)}`);
       process.exitCode = 1;
     }
+    return;
+  }
+
+  if (
+    args.command === "durum" ||
+    args.command === "run" ||
+    args.command === "onayla" ||
+    args.command === "reddet"
+  ) {
+    const url = resolveServerAddress(config, args.flags);
+    const client = new UlaqClient(url);
+    if (args.command === "durum") {
+      process.exitCode = await durumCommand(client);
+      return;
+    }
+    if (args.command === "onayla") {
+      const id = args.rest[0]?.trim();
+      if (!id) {
+        console.error("Kullanım: ulaq onayla <id>");
+        process.exitCode = 1;
+        return;
+      }
+      process.exitCode = await onaylaCommand(client, id, { remember: args.flags.remember });
+      return;
+    }
+    if (args.command === "reddet") {
+      const id = args.rest[0]?.trim();
+      if (!id) {
+        console.error("Kullanım: ulaq reddet <id>");
+        process.exitCode = 1;
+        return;
+      }
+      process.exitCode = await reddetCommand(client, id);
+      return;
+    }
+    const bot = args.rest[0]?.trim();
+    const task = args.rest.slice(1).join(" ").trim();
+    if (!bot || !task) {
+      console.error('Kullanım: ulaq run <bot> "<görev>"');
+      process.exitCode = 1;
+      return;
+    }
+    process.exitCode = await runBotCommand(client, {
+      bot,
+      task,
+      autoApprove: args.flags.yes,
+      model: args.flags.model,
+      sessionId: args.flags.session,
+    });
     return;
   }
 

@@ -1,9 +1,13 @@
 import { useState } from "react";
-import type { Artifact } from "../types";
+import { buildHandoffMessage } from "../handoff";
+import type { Artifact, BotProfileInfo } from "../types";
+import SendToBotButton from "./SendToBotButton";
 
 export interface ArtifactPanelProps {
   artifact: Artifact | null;
   onClose(): void;
+  bots?: BotProfileInfo[];
+  onSendToBot?: (botId: string, draft: string) => void;
 }
 
 function fileName(path: string): string {
@@ -11,7 +15,12 @@ function fileName(path: string): string {
   return parts[parts.length - 1] || path;
 }
 
-export default function ArtifactPanel({ artifact, onClose }: ArtifactPanelProps) {
+export default function ArtifactPanel({
+  artifact,
+  onClose,
+  bots = [],
+  onSendToBot,
+}: ArtifactPanelProps) {
   const [copied, setCopied] = useState(false);
   if (!artifact) return null;
 
@@ -35,6 +44,19 @@ export default function ArtifactPanel({ artifact, onClose }: ArtifactPanelProps)
           </span>
         </div>
         <div className="artifact-actions">
+          <SendToBotButton
+            bots={bots}
+            onSend={(botId) =>
+              onSendToBot?.(
+                botId,
+                buildHandoffMessage({
+                  kind: "file",
+                  source: artifact.path,
+                  content: artifact.content,
+                }),
+              )
+            }
+          />
           <button type="button" className="btn-secondary" onClick={() => void copy()}>
             {copied ? "Kopyalandı" : "Kopyala"}
           </button>

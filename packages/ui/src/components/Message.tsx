@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { BorderBeam } from "border-beam";
+import { buildHandoffMessage } from "../handoff";
 import { artifactForTool, screenshotsForTool, statusLabel, summarizeArgs } from "../history";
 import {
   activityForItem,
@@ -12,6 +13,7 @@ import {
   toolActivity,
   useTabHidden,
 } from "./effects";
+import SendToBotButton from "./SendToBotButton";
 import type {
   ApprovalDecision,
   Artifact,
@@ -30,9 +32,19 @@ export interface MessageListProps {
   bots?: BotProfileInfo[];
   /** Ses dinlenirken ana orb "listening" gösterir. */
   listening?: boolean;
+  /** Mesajı başka bir botun sohbetine hazır taslak olarak gönderir. */
+  onSendToBot?: (botId: string, draft: string) => void;
 }
 
-function UserBubble({ item }: { item: UserItem }) {
+function UserBubble({
+  item,
+  bots,
+  onSendToBot,
+}: {
+  item: UserItem;
+  bots?: BotProfileInfo[];
+  onSendToBot?: (botId: string, draft: string) => void;
+}) {
   return (
     <article className="msg msg-user" aria-label="Senin mesajın">
       <div className="user-bubble">
@@ -42,6 +54,25 @@ function UserBubble({ item }: { item: UserItem }) {
             {item.images.map((src, i) => (
               <img key={i} src={src} alt="Eklenen görsel" />
             ))}
+          </div>
+        )}
+        {item.text.trim() && (
+          <div className="msg-handoff">
+            <SendToBotButton
+              bots={bots ?? []}
+              label="Bota gönder"
+              className="btn-secondary msg-handoff-btn"
+              onSend={(botId) =>
+                onSendToBot?.(
+                  botId,
+                  buildHandoffMessage({
+                    kind: "message",
+                    source: "Kullanıcı",
+                    content: item.text,
+                  }),
+                )
+              }
+            />
           </div>
         )}
       </div>
@@ -322,12 +353,14 @@ export function AssistantBlock({
   onApproval,
   onOpenArtifact,
   listening = false,
+  onSendToBot,
 }: {
   item: AssistantItem;
   bots?: BotProfileInfo[];
   onApproval: MessageListProps["onApproval"];
   onOpenArtifact: MessageListProps["onOpenArtifact"];
   listening?: boolean;
+  onSendToBot?: (botId: string, draft: string) => void;
 }) {
   const activity = activityForItem(item, listening);
   const botId = item.botId ?? "ulaq";
@@ -390,6 +423,25 @@ export function AssistantBlock({
             )}
           </div>
         )}
+        {item.text.trim() && !item.streaming && (
+          <div className="msg-handoff">
+            <SendToBotButton
+              bots={bots ?? []}
+              label="Bota gönder"
+              className="btn-secondary msg-handoff-btn"
+              onSend={(botId) =>
+                onSendToBot?.(
+                  botId,
+                  buildHandoffMessage({
+                    kind: "message",
+                    source: botName,
+                    content: item.text,
+                  }),
+                )
+              }
+            />
+          </div>
+        )}
         {(item.subagents ?? []).length > 0 && (
           <div className="subagents" aria-label="Alt agentlar">
             {(item.subagents ?? []).map((s) => (
@@ -421,12 +473,13 @@ export default function MessageList({
   onOpenArtifact,
   bots,
   listening = false,
+  onSendToBot,
 }: MessageListProps) {
   return (
     <div className="messages" role="log" aria-label="Sohbet">
       {items.map((item) =>
         item.kind === "user" ? (
-          <UserBubble key={item.id} item={item} />
+          <UserBubble key={item.id} item={item} bots={bots} onSendToBot={onSendToBot} />
         ) : (
           <AssistantBlock
             key={item.id}
@@ -435,6 +488,7 @@ export default function MessageList({
             onApproval={onApproval}
             onOpenArtifact={onOpenArtifact}
             listening={listening}
+            onSendToBot={onSendToBot}
           />
         ),
       )}

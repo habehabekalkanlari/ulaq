@@ -3,6 +3,7 @@ import { api, streamChat, streamEvents } from "./api";
 import { historyToItems } from "./history";
 import ArtifactPanel from "./components/ArtifactPanel";
 import OutputPanel from "./components/OutputPanel";
+import SearchPalette from "./components/SearchPalette";
 import Composer from "./components/Composer";
 import {
   BrandMark,
@@ -23,7 +24,10 @@ import type {
   BotStatus,
   ChatItem,
   ConfigUpdate,
+  GroupedSearchHit,
+  JobSearchHit,
   OutputRecord,
+  OutputSearchHit,
   PendingApprovalInfo,
   ServerConfig,
   SessionSummary,
@@ -62,9 +66,21 @@ export default function App() {
   const [outputPanelOpen, setOutputPanelOpen] = useState(false);
   const [outputs, setOutputs] = useState<OutputRecord[]>([]);
   const [diff, setDiff] = useState("");
+  const [outputFocus, setOutputFocus] = useState<{
+    job?: JobSearchHit | null;
+    output?: OutputSearchHit | null;
+  }>({});
   const [error, setError] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [composerDraft, setComposerDraft] = useState<{
+    id: number;
+    botId: string;
+    text: string;
+  } | null>(null);
+  const draftSeqRef = useRef(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState("general");
   const [botWave, setBotWave] = useState(0);
   const [settingsWave, setSettingsWave] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
@@ -79,6 +95,18 @@ export default function App() {
     const timer = setTimeout(() => setToast(null), 4200);
     return () => clearTimeout(timer);
   }, [toast]);
+
+  // Ctrl+K (ve macOS'ta ⌘K) her yerden arama paletini açar/kapatır.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setSearchOpen((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   const abortAllStreams = useCallback(() => {
     for (const controller of controllersRef.current) controller.abort();
@@ -454,7 +482,21 @@ export default function App() {
     [abortAllStreams, stopVoiceSession],
   );
 
+  const handleSendToBot = useCallback(
+    (botId: string, draft: string) => {
+      handleSelectBot(botId);
+      setSearchOpen(false);
+      setOutputPanelOpen(false);
+      draftSeqRef.current += 1;
+      setComposerDraft({ id: draftSeqRef.current, botId, text: draft });
+      const name = bots.find((b) => b.id === botId)?.name ?? botId;
+      setToast(`${name} sohbetine hazırlandı; mesajı gözden geçirip gönderin.`);
+    },
+    [bots, handleSelectBot],
+  );
+
   const openSettings = useCallback(() => {
+    setSettingsTab("general");
     setSettingsOpen(true);
     // Ayarlar açılırken yatay dalga.
     setSettingsWave((n) => n + 1);
@@ -1012,6 +1054,38 @@ export default function App() {
     void refreshOutputs(activeBotId);
   }, [outputPanelOpen, activeBotId, refreshOutputs]);
 
+  const handleSearchHit = useCallback(
+    (hit: GroupedSearchHit) => {
+      setSearchOpen(false);
+      if (hit.type === "chat") {
+        void handleSelect(hit.sessionId);
+        return;
+      }
+      if (hit.type === "memory") {
+        setSettingsTab("memory");
+        setSettingsOpen(true);
+        return;
+      }
+      stopVoiceSession();
+      setActiveBotId(hit.botId);
+      if (hit.type === "job") {
+        setOutputFocus({ job: hit, output: null });
+      } else {
+        setOutputFocus({ job: null, output: hit });
+      }
+      setOutputPanelOpen(true);
+      void refreshOutputs(hit.botId);
+    },
+    [handleSelect, refreshOutputs, stopVoiceSession],
+  );
+
+  const toggleOutputPanel = useCallback(() => {
+    setOutputPanelOpen((prev) => {
+      if (!prev) setOutputFocus({});
+      return !prev;
+    });
+  }, []);
+
   const handleSearch = useCallback((q: string) => api.search(q), []);
   const loadActivity = useCallback(() => api.listActivity(), []);
 
@@ -1062,11 +1136,20 @@ export default function App() {
             </div>
             <button
               type="button"
+              className="icon-btn search-open-btn"
+              aria-label="Her yerde ara (Ctrl+K)"
+              title="Ara (Ctrl+K)"
+              onClick={() => setSearchOpen(true)}
+            >
+              ⌕
+            </button>
+            <button
+              type="button"
               className="icon-btn output-toggle"
               aria-label={outputPanelOpen ? "Çıktı panelini kapat" : "Çıktı panelini aç"}
               aria-pressed={outputPanelOpen}
               title="Çıktı paneli"
-              onClick={() => setOutputPanelOpen((v) => !v)}
+              onClick={toggleOutputPanel}
             >
               ▤
             </button>
@@ -1098,6 +1181,7 @@ export default function App() {
                   onApproval={handleApproval}
                   onOpenArtifact={handleOpenArtifact}
                   listening={voice.active}
+                  onSendToBot={handleSendToBot}
                 />
               )}
             </WaveTransition>
@@ -1132,6 +1216,7 @@ export default function App() {
             onToggleMic={handleToggleMic}
             voiceStream={voice.stream}
             micError={null}
+            draft={composerDraft}
           />
         </main>
 
@@ -1141,11 +1226,23 @@ export default function App() {
           botName={bots.find((b) => b.id === activeBotId)?.name ?? activeBotId}
           outputs={outputs.filter((o) => !o.bot || o.bot === activeBotId)}
           diff={diff}
+          bots={bots}
+          onSendToBot={handleSendToBot}
+          focusedJob={outputFocus.job ?? null}
+          focusedOutput={outputFocus.output ?? null}
           onRefresh={() => void refreshOutputs(activeBotId)}
-          onClose={() => setOutputPanelOpen(false)}
+          onClose={() => {
+            setOutputPanelOpen(false);
+            setOutputFocus({});
+          }}
         />
 
-        <ArtifactPanel artifact={artifact} onClose={() => setArtifact(null)} />
+        <ArtifactPanel
+          artifact={artifact}
+          bots={bots}
+          onSendToBot={handleSendToBot}
+          onClose={() => setArtifact(null)}
+        />
 
         {config && (
           <WaveTransition
@@ -1159,9 +1256,16 @@ export default function App() {
               onClose={() => setSettingsOpen(false)}
               onSave={handleSaveSettings}
               onBotsChange={applyBots}
+              initialTab={settingsTab}
             />
           </WaveTransition>
         )}
+
+        <SearchPalette
+          open={searchOpen}
+          onClose={() => setSearchOpen(false)}
+          onSelect={handleSearchHit}
+        />
 
         {toast && (
           <div className="toast" role="status" aria-live="polite">

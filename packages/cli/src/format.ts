@@ -1,4 +1,5 @@
-import type { SearchResult, SessionSummary } from "@ulaq/core";
+import type { BotStatus, PendingApprovalInfo, SearchResult, SessionSummary } from "@ulaq/core";
+import type { BotStatusInfo } from "./client";
 
 export function maskKey(key: string | undefined | null): string {
   if (!key) return "(boş)";
@@ -62,4 +63,54 @@ export function parseApprovalAnswer(answer: string): { approved: boolean; rememb
   if (["e", "evet", "y", "yes"].includes(a)) return { approved: true };
   if (["t", "tümü", "hepsi", "a", "always"].includes(a)) return { approved: true, remember: true };
   return { approved: false };
+}
+
+
+export const BOT_STATUS_LABELS: Record<BotStatus, string> = {
+  calisiyor: "çalışıyor",
+  onay_bekliyor: "onay bekliyor",
+  bitti: "bitti",
+  hata: "hata",
+  bosta: "boşta",
+  yarim_kaldi: "yarım kaldı",
+};
+
+export function formatBotStatusLabel(status: string | undefined): string {
+  if (!status) return BOT_STATUS_LABELS.bosta;
+  return BOT_STATUS_LABELS[status as BotStatus] ?? status;
+}
+
+export function formatBotStatuses(
+  bots: BotStatusInfo[],
+  approvals: PendingApprovalInfo[],
+): string {
+  const lines: string[] = [];
+  if (bots.length === 0) {
+    lines.push("Tanımlı bot yok.");
+  } else {
+    lines.push("Bot durumu:");
+    const width = Math.max(...bots.map((b) => b.id.length), 4);
+    for (const bot of bots) {
+      const state = formatBotStatusLabel(bot.status);
+      const passive = bot.enabled === false ? " (pasif)" : "";
+      lines.push(`  ${bot.id.padEnd(width)}  ${bot.name} — ${state}${passive}`);
+    }
+  }
+  if (approvals.length === 0) {
+    lines.push("", "Bekleyen onay yok.");
+  } else {
+    lines.push("", `Bekleyen onaylar (${approvals.length}):`);
+    for (const approval of approvals) {
+      const botLabel = approval.botName
+        ? `${approval.botName}${approval.botId ? ` (${approval.botId})` : ""}`
+        : approval.botId ?? "?";
+      const time = approval.createdAt ? ` · ${formatDate(approval.createdAt)}` : "";
+      const detail = firstLine(approval.description || approval.title || "", 160);
+      lines.push(
+        `  ${approval.id}  ${botLabel} · ${approval.tool}${detail ? ` — ${detail}` : ""}${time}`,
+      );
+      lines.push(`    onayla: ulaq onayla ${approval.id}   reddet: ulaq reddet ${approval.id}`);
+    }
+  }
+  return lines.join("\n");
 }

@@ -8,7 +8,11 @@ export interface ParsedArgs {
     | "help"
     | "version"
     | "cron"
-    | "gateway";
+    | "gateway"
+    | "durum"
+    | "run"
+    | "onayla"
+    | "reddet";
   rest: string[];
   flags: {
     yes: boolean;
@@ -17,6 +21,7 @@ export interface ParsedArgs {
     model?: string;
     session?: string;
     server?: string;
+    remember?: boolean;
   };
   error?: string;
 }
@@ -31,6 +36,10 @@ const COMMANDS = new Set([
   "version",
   "cron",
   "gateway",
+  "durum",
+  "run",
+  "onayla",
+  "reddet",
 ]);
 
 export function parseArgs(argv: string[]): ParsedArgs {
@@ -54,6 +63,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
       flags.yes = true;
     } else if (arg === "--once" || arg === "-1") {
       flags.once = true;
+    } else if (arg === "--hatirla" || arg === "--remember") {
+      flags.remember = true;
     } else if (arg === "--help" || arg === "-h") {
       if (!command) command = "help";
     } else if (arg === "--version" || arg === "-v") {
@@ -109,6 +120,10 @@ Kullanım:
   ulaq cron add <zamanlama> --script "..." Script modu: tokensız komut
   ulaq cron remove <id>                    Zamanlanmış görevi kaldır
   ulaq gateway                             Telegram gateway'ini başlat (config: telegram.token + allowed_users)
+  ulaq durum                               Bot durumlarını ve bekleyen onayları göster
+  ulaq run <bot> "<görev>"                 Botla tek seferlik görev çalıştır (çalışan sunucuya bağlanır)
+  ulaq onayla <id>                         Bekleyen onay isteğini onayla (--hatirla: oturum boyunca hatırla)
+  ulaq reddet <id>                         Bekleyen onay isteğini reddet
   ulaq help                                Bu yardımı göster
 
 Seçenekler:
@@ -118,6 +133,10 @@ Seçenekler:
   -s, --session <id>   Mevcut oturuma devam et
   -p, --port <port>    Sunucu portu (varsayılan 4317)
   --server <url>       Çalışan bir sunucuya bağlan
+  --hatirla            onayla komutunda bu oturum için de hatırla
+
+Sunucu adresi: --server, yoksa ULAQ_URL ortam değişkeni, yoksa
+http://127.0.0.1:<port> (config.yaml portu, varsayılan 4317).
 
 Sohbet içi komutlar:
   /help  /new  /sessions  /session <id>  /search <sorgu>  /model [id]  /auto  /exit

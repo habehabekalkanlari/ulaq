@@ -17,6 +17,8 @@ interface TestState {
   configUpdates: any[];
   config: any;
   configFail: boolean;
+  searchResponse: any;
+  outputs: any[];
 }
 
 let state: TestState;
@@ -78,7 +80,10 @@ function installFetch() {
       return jsonResponse({ sessions: state.sessions });
     }
     if (url.startsWith("/api/search")) {
-      return jsonResponse({ results: [] });
+      return jsonResponse(state.searchResponse ?? { results: [] });
+    }
+    if (url.startsWith("/api/outputs") && state.outputs.length > 0) {
+      return jsonResponse({ outputs: state.outputs });
     }
     if (url.startsWith("/api/approvals/") && method === "POST") {
       const id = url.split("/").pop() ?? "";
@@ -205,6 +210,8 @@ beforeEach(() => {
     configUpdates: [],
     config: JSON.parse(JSON.stringify(baseConfig)),
     configFail: false,
+    searchResponse: null,
+    outputs: [],
   };
   installFetch();
 });
@@ -1309,4 +1316,160 @@ describe("App", () => {
     expect((screen.getByLabelText("Mesaj yaz") as HTMLTextAreaElement).disabled).toBe(true);
     expect(screen.getAllByText("Core bağlantısı yok").length).toBeGreaterThanOrEqual(1);
   });
+
+  test("Ctrl+K arama paleti açılır; gruplu sonuçtan iş seçilince çıktı paneli kaydı gösterir", async () => {
+    state.searchResponse = {
+      query: "kedi",
+      engine: "fts5",
+      results: [],
+      groups: {
+        chats: [],
+        jobs: [
+          {
+            type: "job",
+            id: "job:j1",
+            title: "Kedinin işi",
+            snippet: "kedi işi özeti",
+            date: Date.UTC(2026, 0, 2, 3, 4),
+            botId: "ulaq",
+            botName: "Ulaq",
+            jobId: "j1",
+            sessionId: null,
+            task: "Kedinin işi",
+            status: "bitti",
+            startedAt: Date.UTC(2026, 0, 2, 3, 4),
+            finishedAt: null,
+            outputSummary: null,
+            error: null,
+          },
+        ],
+        outputs: [],
+        memory: [],
+      },
+    };
+    render(<App />);
+    await screen.findByText("Merhaba. Bugün ne kuralım?");
+
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const input = await screen.findByLabelText("Her yerde ara");
+    expect(screen.getByRole("dialog", { name: "Arama paleti" })).toBeTruthy();
+    fireEvent.change(input, { target: { value: "kedi" } });
+    await screen.findByText("Kedinin işi");
+    fireEvent.click(screen.getByRole("button", { name: /Kedinin işi/ }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Arama paleti" })).toBeNull());
+    const panel = screen.getByLabelText("Çıktı paneli");
+    expect(within(panel).getByText("Kedinin işi")).toBeTruthy();
+    expect(within(panel).getByText(/kedi işi özeti/)).toBeTruthy();
+  });
+
+  test("Ctrl+K arama sonucundan sohbet seçilince o oturum açılır", async () => {
+    state.searchResponse = {
+      query: "eski",
+      engine: "fts5",
+      results: [],
+      groups: {
+        chats: [
+          {
+            type: "chat",
+            id: "chat:eski-1:1",
+            title: "Eski sohbet",
+            snippet: "eski mesaj içeriği",
+            date: Date.UTC(2026, 0, 2, 3, 4),
+            botId: "ulaq",
+            botName: "Ulaq",
+            sessionId: "eski-1",
+            sessionTitle: "Eski sohbet",
+            messageId: 1,
+            role: "user",
+          },
+        ],
+        jobs: [],
+        outputs: [],
+        memory: [],
+      },
+    };
+    const baseMsg = {
+      session_id: "eski-1",
+      reasoning: null,
+      tool_calls: null,
+      tool_call_id: null,
+      name: null,
+      created_at: 1,
+    };
+    state.messagesBySession["eski-1"] = [
+      { ...baseMsg, id: 1, role: "user", content: "eski mesaj içeriği", bot_id: null },
+      { ...baseMsg, id: 2, role: "assistant", content: "eski cevap", bot_id: "ulaq" },
+    ];
+    render(<App />);
+    await screen.findByText("Merhaba. Bugün ne kuralım?");
+
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    fireEvent.change(await screen.findByLabelText("Her yerde ara"), {
+      target: { value: "eski" },
+    });
+    await screen.findByText("Eski sohbet", { selector: ".search-palette-title" });
+    const dialog = screen.getByRole("dialog", { name: "Arama paleti" });
+    fireEvent.click(within(dialog).getByRole("button", { name: /Eski sohbet/ }));
+    await screen.findByText("eski cevap");
+  });
+
+  test("çıktı panelinden Bota gönder botu değiştirir ve taslağı kutuya yazar, göndermez", async () => {
+    state.bots = [
+      {
+        id: "ulaq",
+        name: "Ulaq",
+        avatar: "droid",
+        color: "#e5484d",
+        systemPrompt: "",
+        model: null,
+        fallback: [],
+        approvalMode: null,
+        enabled: true,
+      },
+      {
+        id: "kodcu",
+        name: "Kodcu",
+        avatar: "mech",
+        color: "#c9ccd1",
+        systemPrompt: "",
+        model: null,
+        fallback: [],
+        approvalMode: null,
+        enabled: true,
+      },
+    ];
+    state.outputs = [
+      {
+        id: 1,
+        jobId: "j1",
+        bot: "ulaq",
+        sessionId: null,
+        tool: "terminal",
+        command: "echo merhaba",
+        output: "merhaba dünya",
+        isError: false,
+        createdAt: Date.UTC(2026, 0, 2, 3, 4),
+      },
+    ];
+    render(<App />);
+    await screen.findByText("Merhaba. Bugün ne kuralım?");
+    await screen.findByRole("button", { name: "Bot: Kodcu — boş" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Çıktı panelini aç" }));
+    const panel = await screen.findByLabelText("Çıktı paneli");
+    await within(panel).findByText("$ echo merhaba");
+
+    fireEvent.click(within(panel).getByRole("button", { name: "Bota gönder" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /Kodcu/ }));
+
+    await waitFor(() => {
+      const textarea = screen.getByLabelText("Mesaj yaz") as HTMLTextAreaElement;
+      expect(textarea.value).toContain("Komut çıktısı: echo merhaba");
+      expect(textarea.value).toContain("merhaba dünya");
+    });
+    expect(state.chatBodies).toHaveLength(0);
+    await screen.findByText(/Kodcu sohbetine hazırlandı/);
+  });
+
 });

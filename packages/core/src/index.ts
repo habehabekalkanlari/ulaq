@@ -18,6 +18,7 @@ export * from "./telegram";
 export * from "./prompt";
 export * from "./sessions";
 export * from "./jobs";
+export * from "./search";
 export * from "./agent";
 export * from "./tools";
 export * from "./voice";

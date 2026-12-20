@@ -39,6 +39,8 @@ export interface ComposerProps {
   voiceStream?: MediaStream | null;
   /** Mikrofon hatası; composer içinde uyarı olarak gösterilir. */
   micError?: string | null;
+  /** "Bota gönder" ile hazırlanan taslak; otomatik gönderilmez. */
+  draft?: { id: number; botId?: string; text: string } | null;
 }
 
 interface MentionToken {
@@ -80,6 +82,7 @@ export default function Composer({
   onToggleMic,
   voiceStream = null,
   micError = null,
+  draft = null,
 }: ComposerProps) {
   const hidden = useTabHidden();
   const [text, setText] = useState("");
@@ -114,6 +117,22 @@ export default function Composer({
   useEffect(() => {
     setMentionIndex(0);
   }, [mentionQuery, token?.start]);
+
+  // Dışarıdan hazırlanan taslak mesaj kutusuna yazılır; gönderim kullanıcıya kalır.
+  useEffect(() => {
+    if (!draft) return;
+    setText(draft.text);
+    setCaret(draft.text.length);
+    setAttachError(null);
+    setMentionDismissed(false);
+    setPlusOpen(false);
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(draft.text.length, draft.text.length);
+    });
+  }, [draft]);
 
   const selectMention = (bot: BotProfileInfo) => {
     if (!token) return;

@@ -402,6 +402,85 @@ export interface SearchResult {
   role: string;
   snippet: string;
   created_at: number;
+  bot_id?: string;
+}
+
+export interface ChatSearchHit {
+  type: "chat";
+  id: string;
+  title: string;
+  snippet: string;
+  date: number;
+  botId: string;
+  botName: string;
+  sessionId: string;
+  sessionTitle: string;
+  messageId: number;
+  role: string;
+}
+
+export interface JobSearchHit {
+  type: "job";
+  id: string;
+  title: string;
+  snippet: string;
+  date: number;
+  botId: string;
+  botName: string;
+  jobId: string;
+  sessionId: string | null;
+  task: string;
+  status: BotStatus | string;
+  startedAt: number;
+  finishedAt: number | null;
+  outputSummary: string | null;
+  error: string | null;
+}
+
+export interface OutputSearchHit {
+  type: "output";
+  id: string;
+  title: string;
+  snippet: string;
+  date: number;
+  botId: string;
+  botName: string;
+  outputId: number;
+  jobId: string;
+  sessionId: string | null;
+  tool: string;
+  command: string | null;
+  output: string;
+  isError: boolean;
+  createdAt: number;
+}
+
+export interface MemorySearchHit {
+  type: "memory";
+  id: string;
+  title: string;
+  snippet: string;
+  date: number;
+  botId: string;
+  botName: string;
+  memoryKind: "memory" | "user";
+  fileName: string;
+}
+
+export type GroupedSearchHit = ChatSearchHit | JobSearchHit | OutputSearchHit | MemorySearchHit;
+
+export interface SearchGroups {
+  chats: ChatSearchHit[];
+  jobs: JobSearchHit[];
+  outputs: OutputSearchHit[];
+  memory: MemorySearchHit[];
+}
+
+export interface GroupedSearchResponse {
+  query: string;
+  engine: "fts5" | "like";
+  results: SearchResult[];
+  groups: SearchGroups;
 }
 
 export interface ApprovalDecision {

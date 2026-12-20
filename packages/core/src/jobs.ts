@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
+import { makeSnippet } from "./sessions";
 
 export type JobStatus =
   | "calisiyor"
@@ -64,6 +65,36 @@ export interface AddOutputInput {
   createdAt?: number;
 }
 
+export interface JobSearchHit {
+  job: JobRecord;
+  snippet: string;
+}
+
+export interface OutputSearchHit {
+  output: JobOutputRecord;
+  snippet: string;
+}
+
+function escapeLikeToken(token: string): string {
+  return token.replace(/[\\%_]/g, (c) => `\\${c}`);
+}
+
+function firstMatchingSnippet(fields: Array<string | null | undefined>, query: string): string {
+  const lowerQuery = query.toLocaleLowerCase("tr");
+  const tokens = lowerQuery.match(/[\p{L}\p{N}_]+/gu) ?? [];
+  for (const field of fields) {
+    if (!field) continue;
+    const lower = field.toLocaleLowerCase("tr");
+    if (lower.includes(lowerQuery) || tokens.some((t) => lower.includes(t))) {
+      return makeSnippet(field, query);
+    }
+  }
+  for (const field of fields) {
+    if (field && field.trim()) return makeSnippet(field, query);
+  }
+  return "";
+}
+
 /** İzin verilen iş durumu geçişleri. Biten işler tekrar açılmaz. */
 export const JOB_STATUS_TRANSITIONS: Record<JobStatus, readonly JobStatus[]> = {
   calisiyor: ["calisiyor", "onay_bekliyor", "bitti", "hata", "yarim_kaldi"],
@@ -122,6 +153,24 @@ CREATE TABLE IF NOT EXISTS job_outputs (
 CREATE INDEX IF NOT EXISTS idx_job_outputs_bot ON job_outputs(bot, created_at DESC);
 `;
 
+const FTS_SCHEMA = `
+CREATE VIRTUAL TABLE IF NOT EXISTS jobs_fts USING fts5(
+  task,
+  output_summary,
+  error,
+  bot,
+  job_id UNINDEXED
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS job_outputs_fts USING fts5(
+  command,
+  output,
+  tool,
+  bot,
+  output_id UNINDEXED,
+  job_id UNINDEXED
+);
+`;
+
 function mapJob(row: any): JobRecord {
   return {
     id: row.id,
@@ -156,6 +205,8 @@ function mapOutput(row: any): JobOutputRecord {
  */
 export class JobStore {
   readonly db: Database;
+  /** FTS5 sanal tabloları kullanılabilir mi (yoksa LIKE yedeği kullanılır). */
+  ftsAvailable = false;
   private readonly ownsDb: boolean;
   private lastTs = 0;
 
@@ -176,6 +227,85 @@ export class JobStore {
       }
     }
     this.db.exec(SCHEMA);
+    try {
+      this.db.exec(FTS_SCHEMA);
+      this.ftsAvailable = true;
+      this.backfillFts();
+    } catch {
+      this.ftsAvailable = false;
+    }
+  }
+
+  private backfillFts(): void {
+    if (!this.ftsAvailable) return;
+    try {
+      const jobCount = (this.db.query("SELECT COUNT(*) AS c FROM jobs").get() as any).c as number;
+      const jobFtsCount = (this.db.query("SELECT COUNT(*) AS c FROM jobs_fts").get() as any)
+        .c as number;
+      if (jobCount !== jobFtsCount) this.rebuildJobsFts();
+      const outCount = (this.db.query("SELECT COUNT(*) AS c FROM job_outputs").get() as any)
+        .c as number;
+      const outFtsCount = (this.db.query("SELECT COUNT(*) AS c FROM job_outputs_fts").get() as any)
+        .c as number;
+      if (outCount !== outFtsCount) this.rebuildOutputsFts();
+    } catch {
+      /* indeks onarılamadı; LIKE yedeği kullanılır */
+    }
+  }
+
+  private rebuildJobsFts(): void {
+    if (!this.ftsAvailable) return;
+    this.db.exec(`
+      DELETE FROM jobs_fts;
+      INSERT INTO jobs_fts (task, output_summary, error, bot, job_id)
+      SELECT task, COALESCE(output_summary, ''), COALESCE(error, ''), bot, id FROM jobs
+    `);
+  }
+
+  private rebuildOutputsFts(): void {
+    if (!this.ftsAvailable) return;
+    this.db.exec(`
+      DELETE FROM job_outputs_fts;
+      INSERT INTO job_outputs_fts (command, output, tool, bot, output_id, job_id)
+      SELECT COALESCE(command, ''), output, tool, bot, id, job_id FROM job_outputs
+    `);
+  }
+
+  private indexJob(id: string): void {
+    if (!this.ftsAvailable) return;
+    const job = this.getJob(id);
+    if (!job) return;
+    try {
+      this.db.query("DELETE FROM jobs_fts WHERE job_id = ?").run(id);
+      this.db
+        .query("INSERT INTO jobs_fts (task, output_summary, error, bot, job_id) VALUES (?, ?, ?, ?, ?)")
+        .run(job.task, job.outputSummary ?? "", job.error ?? "", job.bot, job.id);
+    } catch {
+      /* FTS güncellenemedi */
+    }
+  }
+
+  private indexOutput(id: number): void {
+    if (!this.ftsAvailable) return;
+    const row = this.db.query("SELECT * FROM job_outputs WHERE id = ?").get(id) as any;
+    if (!row) return;
+    try {
+      this.db.query("DELETE FROM job_outputs_fts WHERE output_id = ?").run(String(id));
+      this.db
+        .query(
+          "INSERT INTO job_outputs_fts (command, output, tool, bot, output_id, job_id) VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .run(
+          row.command ?? "",
+          row.output ?? "",
+          row.tool ?? "",
+          row.bot ?? "",
+          String(row.id),
+          row.job_id,
+        );
+    } catch {
+      /* FTS güncellenemedi */
+    }
   }
 
   private nextTimestamp(): number {
@@ -204,6 +334,7 @@ export class JobStore {
         input.outputSummary ?? null,
         input.error ?? null,
       );
+    this.indexJob(id);
     return this.getJob(id)!;
   }
 
@@ -239,6 +370,7 @@ export class JobStore {
         `UPDATE jobs SET status = ?, finished_at = ?, output_summary = ?, error = ? WHERE id = ?`,
       )
       .run(status, finishedAt, outputSummary, error, id);
+    this.indexJob(id);
     return this.getJob(id);
   }
 
@@ -258,6 +390,7 @@ export class JobStore {
          WHERE status IN ('calisiyor', 'onay_bekliyor')`,
       )
       .run(now);
+    if (res.changes > 0) this.rebuildJobsFts();
     return res.changes;
   }
 
@@ -278,10 +411,140 @@ export class JobStore {
         input.isError ? 1 : 0,
         createdAt,
       );
-    const row = this.db
-      .query("SELECT * FROM job_outputs WHERE id = ?")
-      .get(Number(res.lastInsertRowid)) as any;
+    const insertedId = Number(res.lastInsertRowid);
+    this.indexOutput(insertedId);
+    const row = this.db.query("SELECT * FROM job_outputs WHERE id = ?").get(insertedId) as any;
     return mapOutput(row);
+  }
+
+  /** İşlerde (görev, çıktı özeti, hata, bot) arar: FTS5 varsa FTS5, yoksa LIKE. */
+  searchJobs(query: string, limit = 20): JobSearchHit[] {
+    const tokens = query.match(/[\p{L}\p{N}_]+/gu) ?? [];
+    if (tokens.length === 0) return [];
+    if (this.ftsAvailable) {
+      const ftsQuery = tokens
+        .map((t) => {
+          const quoted = t.replace(/"/g, '""');
+          return `(${["task", "output_summary", "error", "bot"]
+            .map((col) => `${col}:"${quoted}"*`)
+            .join(" OR ")})`;
+        })
+        .join(" AND ");
+      try {
+        const rows = this.db
+          .query(
+            `SELECT j.*, snippet(jobs_fts, -1, '<mark>', '</mark>', '…', 12) AS snip
+             FROM jobs_fts f
+             JOIN jobs j ON j.id = f.job_id
+             WHERE jobs_fts MATCH ?
+             ORDER BY j.started_at DESC
+             LIMIT ?`,
+          )
+          .all(ftsQuery, limit) as any[];
+        if (rows.length > 0) {
+          return rows.map((r) => ({
+            job: mapJob(r),
+            snippet: r.snip?.trim()
+              ? r.snip
+              : firstMatchingSnippet([r.task, r.output_summary, r.error], query),
+          }));
+        }
+      } catch {
+        /* LIKE yedeğine düş */
+      }
+    }
+    return this.searchJobsLike(query, limit);
+  }
+
+  searchJobsLike(query: string, limit = 20): JobSearchHit[] {
+    const tokens = (query.match(/[\p{L}\p{N}_]+/gu) ?? []).map((t) => t.toLocaleLowerCase("tr"));
+    if (tokens.length === 0) return [];
+    const clause =
+      "(LOWER(task) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(output_summary,'')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(error,'')) LIKE ? ESCAPE '\\' OR LOWER(bot) LIKE ? ESCAPE '\\')";
+    const where = tokens.map(() => clause).join(" AND ");
+    const params = tokens.flatMap((t) => {
+      const p = `%${escapeLikeToken(t)}%`;
+      return [p, p, p, p];
+    });
+    try {
+      const rows = this.db
+        .query(`SELECT * FROM jobs WHERE ${where} ORDER BY started_at DESC LIMIT ?`)
+        .all(...params, limit) as any[];
+      return rows.map((r) => {
+        const job = mapJob(r);
+        return {
+          job,
+          snippet: firstMatchingSnippet([job.task, job.outputSummary, job.error], query),
+        };
+      });
+    } catch {
+      return [];
+    }
+  }
+
+  /** Komut çıktılarında (komut + çıktı + araç + bot) arar: FTS5 veya LIKE. */
+  searchOutputs(query: string, limit = 20): OutputSearchHit[] {
+    const tokens = query.match(/[\p{L}\p{N}_]+/gu) ?? [];
+    if (tokens.length === 0) return [];
+    if (this.ftsAvailable) {
+      const ftsQuery = tokens
+        .map((t) => {
+          const quoted = t.replace(/"/g, '""');
+          return `(${["command", "output", "tool", "bot"]
+            .map((col) => `${col}:"${quoted}"*`)
+            .join(" OR ")})`;
+        })
+        .join(" AND ");
+      try {
+        const rows = this.db
+          .query(
+            `SELECT o.*, snippet(job_outputs_fts, -1, '<mark>', '</mark>', '…', 12) AS snip
+             FROM job_outputs_fts f
+             JOIN job_outputs o ON o.id = CAST(f.output_id AS INTEGER)
+             WHERE job_outputs_fts MATCH ?
+             ORDER BY o.created_at DESC
+             LIMIT ?`,
+          )
+          .all(ftsQuery, limit) as any[];
+        if (rows.length > 0) {
+          return rows.map((r) => ({
+            output: mapOutput(r),
+            snippet: r.snip?.trim()
+              ? r.snip
+              : firstMatchingSnippet([r.command, r.output], query),
+          }));
+        }
+      } catch {
+        /* LIKE yedeğine düş */
+      }
+    }
+    return this.searchOutputsLike(query, limit);
+  }
+
+  searchOutputsLike(query: string, limit = 20): OutputSearchHit[] {
+    const tokens = (query.match(/[\p{L}\p{N}_]+/gu) ?? []).map((t) => t.toLocaleLowerCase("tr"));
+    if (tokens.length === 0) return [];
+    const clause =
+      "(LOWER(COALESCE(command,'')) LIKE ? ESCAPE '\\' OR LOWER(output) LIKE ? ESCAPE '\\' OR LOWER(tool) LIKE ? ESCAPE '\\' OR LOWER(bot) LIKE ? ESCAPE '\\')";
+    const where = tokens.map(() => clause).join(" AND ");
+    const params = tokens.flatMap((t) => {
+      const p = `%${escapeLikeToken(t)}%`;
+      return [p, p, p, p];
+    });
+    try {
+      const rows = this.db
+        .query(`SELECT * FROM job_outputs WHERE ${where} ORDER BY created_at DESC LIMIT ?`)
+        .all(...params, limit) as any[];
+      return rows.map((r) => {
+        const output = mapOutput(r);
+        return {
+          output,
+          snippet: firstMatchingSnippet([output.command, output.output], query),
+        };
+      });
+    } catch {
+      return [];
+    }
   }
 
   listOutputs(

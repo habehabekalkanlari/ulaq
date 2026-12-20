@@ -39,6 +39,7 @@ export interface SearchResult {
   role: string;
   snippet: string;
   created_at: number;
+  bot_id?: string;
 }
 
 export function contentToText(content: MessageContent | undefined): string {
@@ -77,17 +78,49 @@ CREATE TABLE IF NOT EXISTS messages (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, id);
-CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+`;
+
+const FTS_SCHEMA = `CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
   content,
   role,
   session_id UNINDEXED,
   message_id UNINDEXED
-);
-`;
+);`;
+
+function escapeLike(token: string): string {
+  return token.replace(/[\\%_]/g, (c) => `\\${c}`);
+}
+
+/** LIKE araması için kısa bir eşleşme özeti üretir. */
+export function makeSnippet(text: string, query: string, radius = 60): string {
+  const clean = text.replace(/\s+/g, " ").trim();
+  if (!clean) return "";
+  const lower = clean.toLocaleLowerCase("tr");
+  const tokens = (query.toLocaleLowerCase("tr").match(/[\p{L}\p{N}_]+/gu) ?? []).filter(Boolean);
+  let idx = lower.indexOf(query.trim().toLocaleLowerCase("tr"));
+  let len = query.trim().length;
+  if (idx < 0) {
+    for (const token of tokens) {
+      idx = lower.indexOf(token);
+      if (idx >= 0) {
+        len = token.length;
+        break;
+      }
+    }
+  }
+  if (idx < 0) {
+    return clean.length > radius * 2 ? `${clean.slice(0, radius * 2 - 1)}…` : clean;
+  }
+  const start = Math.max(0, idx - radius);
+  const end = Math.min(clean.length, idx + len + radius);
+  return `${start > 0 ? "…" : ""}${clean.slice(start, end)}${end < clean.length ? "…" : ""}`;
+}
 
 /** SQLite + FTS5 oturum ve mesaj deposu. */
 export class SessionStore {
   readonly db: Database;
+  /** FTS5 sanal tablosu kullanılabilir mi (yoksa LIKE yedeği kullanılır). */
+  ftsAvailable = false;
   private lastTs = 0;
 
   constructor(path: string) {
@@ -106,6 +139,23 @@ export class SessionStore {
     }>;
     if (!messageCols.some((c) => c.name === "bot_id")) {
       this.db.exec("ALTER TABLE messages ADD COLUMN bot_id TEXT");
+    }
+    // FTS5 destekleniyorsa indeksi kur; desteklenmiyorsa arama LIKE ile yapılır.
+    try {
+      this.db.exec(FTS_SCHEMA);
+      this.ftsAvailable = true;
+      try {
+        this.db.exec(
+          `INSERT INTO messages_fts (content, role, session_id, message_id)
+           SELECT content, role, session_id, id FROM messages
+           WHERE content IS NOT NULL AND content != ''
+             AND id NOT IN (SELECT message_id FROM messages_fts)`,
+        );
+      } catch {
+        /* eski/bozuk indeks onarılamadı */
+      }
+    } catch {
+      this.ftsAvailable = false;
     }
   }
 
@@ -178,7 +228,13 @@ export class SessionStore {
   }
 
   deleteSession(id: string): boolean {
-    this.db.query("DELETE FROM messages_fts WHERE session_id = ?").run(id);
+    if (this.ftsAvailable) {
+      try {
+        this.db.query("DELETE FROM messages_fts WHERE session_id = ?").run(id);
+      } catch {
+        /* FTS temizliği başarısız olsa da mesajlar silinir */
+      }
+    }
     this.db.query("DELETE FROM messages WHERE session_id = ?").run(id);
     const res = this.db.query("DELETE FROM sessions WHERE id = ?").run(id);
     return res.changes > 0;
@@ -214,10 +270,14 @@ export class SessionStore {
     this.db.query("UPDATE sessions SET updated_at = ? WHERE id = ?").run(now, sessionId);
 
     const text = contentToText(msg.content);
-    if (text.trim()) {
-      this.db
-        .query("INSERT INTO messages_fts (content, role, session_id, message_id) VALUES (?, ?, ?, ?)")
-        .run(text, msg.role, sessionId, id);
+    if (text.trim() && this.ftsAvailable) {
+      try {
+        this.db
+          .query("INSERT INTO messages_fts (content, role, session_id, message_id) VALUES (?, ?, ?, ?)")
+          .run(text, msg.role, sessionId, id);
+      } catch {
+        /* FTS yazılamadı; LIKE araması yine de bulur */
+      }
     }
 
     return {
@@ -256,30 +316,73 @@ export class SessionStore {
     });
   }
 
-  /** FTS5 ile mesaj içeriklerinde arama yapar. */
+  /** Mesaj içeriklerinde arar: FTS5 varsa FTS5, yoksa LIKE. */
   search(query: string, limit = 20): SearchResult[] {
     const tokens = query.match(/[\p{L}\p{N}_]+/gu) ?? [];
     if (tokens.length === 0) return [];
-    const ftsQuery = tokens
-      .map((t) => `content:"${t.replace(/"/g, '""')}"*`)
+    if (this.ftsAvailable) {
+      const ftsQuery = tokens
+        .map((t) => `content:"${t.replace(/"/g, '""')}"*`)
+        .join(" AND ");
+      try {
+        return this.db
+          .query(
+            `SELECT f.session_id AS session_id,
+                    s.title AS session_title,
+                    f.message_id AS message_id,
+                    m.role AS role,
+                    snippet(messages_fts, 0, '<mark>', '</mark>', '…', 12) AS snippet,
+                    m.created_at AS created_at,
+                    COALESCE(m.bot_id, s.bot_id, 'ulaq') AS bot_id
+             FROM messages_fts f
+             JOIN messages m ON m.id = f.message_id
+             JOIN sessions s ON s.id = f.session_id
+             WHERE messages_fts MATCH ?
+             ORDER BY m.created_at DESC
+             LIMIT ?`,
+          )
+          .all(ftsQuery, limit) as SearchResult[];
+      } catch {
+        /* FTS sorgusu başarısızsa LIKE'a düş */
+      }
+    }
+    return this.searchLike(query, limit);
+  }
+
+  /** FTS5 yoksa/başarısızsa LIKE tabanlı mesaj araması. */
+  searchLike(query: string, limit = 20): SearchResult[] {
+    const tokens = (query.match(/[\p{L}\p{N}_]+/gu) ?? []).map((t) => t.toLocaleLowerCase("tr"));
+    if (tokens.length === 0) return [];
+    const clauses = tokens
+      .map(() => `LOWER(COALESCE(m.content, '')) LIKE ? ESCAPE '\\'`)
       .join(" AND ");
+    const params = tokens.map((t) => `%${escapeLike(t)}%`);
     try {
-      return this.db
+      const rows = this.db
         .query(
-          `SELECT f.session_id AS session_id,
+          `SELECT m.session_id AS session_id,
                   s.title AS session_title,
-                  f.message_id AS message_id,
+                  m.id AS message_id,
                   m.role AS role,
-                  snippet(messages_fts, 0, '<mark>', '</mark>', '…', 12) AS snippet,
-                  m.created_at AS created_at
-           FROM messages_fts f
-           JOIN messages m ON m.id = f.message_id
-           JOIN sessions s ON s.id = f.session_id
-           WHERE messages_fts MATCH ?
+                  m.content AS raw_content,
+                  m.created_at AS created_at,
+                  COALESCE(m.bot_id, s.bot_id, 'ulaq') AS bot_id
+           FROM messages m
+           JOIN sessions s ON s.id = m.session_id
+           WHERE ${clauses}
            ORDER BY m.created_at DESC
            LIMIT ?`,
         )
-        .all(ftsQuery, limit) as SearchResult[];
+        .all(...params, limit) as any[];
+      return rows.map((r) => ({
+        session_id: r.session_id,
+        session_title: r.session_title,
+        message_id: r.message_id,
+        role: r.role,
+        snippet: makeSnippet(contentToText(r.raw_content), query),
+        created_at: r.created_at,
+        bot_id: r.bot_id,
+      }));
     } catch {
       return [];
     }

@@ -23,6 +23,7 @@ import { errorMessage, logError } from "./log";
 import { McpManager, type McpServerStatus } from "./mcp";
 import { parseBotMentions } from "./mentions";
 import { MEMORY_LIMIT, MemoryStore, USER_LIMIT } from "./memory";
+import { searchAll } from "./search";
 import { SessionStore, contentToText, titleFromText } from "./sessions";
 import { scanSkills } from "./skills";
 import { createDelegateTool } from "./subagent";
@@ -1233,7 +1234,20 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
     if (path === "/api/search" && req.method === "GET") {
       const q = url.searchParams.get("q") ?? "";
       const limit = Math.min(50, Math.max(1, Number(url.searchParams.get("limit") ?? 20) || 20));
-      return json({ query: q, results: store.search(q, limit) });
+      const grouped = searchAll({
+        query: q,
+        limit,
+        config,
+        sessions: store,
+        jobs,
+        memory,
+      });
+      return json({
+        query: q,
+        engine: grouped.engine,
+        results: grouped.results,
+        groups: grouped.groups,
+      });
     }
 
     const screenshotMatch = /^\/api\/screenshots\/([^/]+)$/.exec(path);

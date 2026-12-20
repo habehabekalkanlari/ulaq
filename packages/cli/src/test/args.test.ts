@@ -56,5 +56,24 @@ describe("parseArgs", () => {
     expect(HELP_TEXT).toContain("ULAQ_API_KEY");
     expect(HELP_TEXT).toContain("ulaq cron list");
     expect(HELP_TEXT).toContain("ulaq gateway");
+    expect(HELP_TEXT).toContain("ulaq durum");
+    expect(HELP_TEXT).toContain('ulaq run <bot>');
+    expect(HELP_TEXT).toContain("ulaq onayla <id>");
+    expect(HELP_TEXT).toContain("ulaq reddet <id>");
+    expect(HELP_TEXT).toContain("ULAQ_URL");
   });
+
+  test("yeni komutlar ve --hatirla bayrağı ayrıştırılır", () => {
+    expect(parseArgs(["durum"]).command).toBe("durum");
+    const run = parseArgs(["run", "kodcu", "testleri", "çalıştır", "-y"]);
+    expect(run.command).toBe("run");
+    expect(run.rest).toEqual(["kodcu", "testleri", "çalıştır"]);
+    expect(run.flags.yes).toBe(true);
+    expect(parseArgs(["onayla", "apr_1"]).command).toBe("onayla");
+    expect(parseArgs(["onayla", "apr_1"]).rest).toEqual(["apr_1"]);
+    const rem = parseArgs(["onayla", "apr_1", "--hatirla"]);
+    expect(rem.flags.remember).toBe(true);
+    expect(parseArgs(["reddet", "apr_2"]).command).toBe("reddet");
+  });
+
 });

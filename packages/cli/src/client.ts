@@ -1,8 +1,11 @@
 import type {
   AgentEvent,
   ApprovalDecision,
+  BotProfile,
+  BotStatus,
   ChatMessage,
   MessageContent,
+  PendingApprovalInfo,
   SearchResult,
   SessionRow,
   SessionSummary,
@@ -29,7 +32,12 @@ export interface ChatRequestBody {
   sessionId?: string | null;
   message: string | MessageContent;
   model?: string;
+  botId?: string;
   autoApprove?: boolean;
+}
+
+export interface BotStatusInfo extends BotProfile {
+  status?: BotStatus;
 }
 
 export class ApiError extends Error {
@@ -107,6 +115,14 @@ export class UlaqClient {
 
   async approve(id: string, decision: ApprovalDecision): Promise<void> {
     await this.post(`/api/approvals/${encodeURIComponent(id)}`, decision);
+  }
+
+  async listBots(): Promise<BotStatusInfo[]> {
+    return (await this.request<{ bots: BotStatusInfo[] }>("/api/bots")).bots ?? [];
+  }
+
+  async listApprovals(): Promise<PendingApprovalInfo[]> {
+    return (await this.request<{ approvals: PendingApprovalInfo[] }>("/api/approvals")).approvals ?? [];
   }
 
   /**

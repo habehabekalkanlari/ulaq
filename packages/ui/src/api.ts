@@ -9,11 +9,13 @@ import type {
   ConfigUpdate,
   CronJobInfo,
   CronRunResultInfo,
+  GroupedSearchResponse,
   MemoryData,
   ModelTestInput,
   ModelTestResult,
   OutputRecord,
   PendingApprovalInfo,
+  SearchGroups,
   SearchResult,
   ServerConfig,
   SessionRow,
@@ -344,6 +346,24 @@ export const api = {
         `/api/search?q=${encodeURIComponent(query)}&limit=${limit}`,
       )
     ).results;
+  },
+
+  async searchAll(query: string, limit = 10): Promise<GroupedSearchResponse> {
+    const data = await request<Partial<GroupedSearchResponse>>(
+      `/api/search?q=${encodeURIComponent(query)}&limit=${limit}`,
+    );
+    const groups = data.groups ?? ({} as Partial<SearchGroups>);
+    return {
+      query: data.query ?? query,
+      engine: data.engine ?? "fts5",
+      results: data.results ?? [],
+      groups: {
+        chats: groups.chats ?? [],
+        jobs: groups.jobs ?? [],
+        outputs: groups.outputs ?? [],
+        memory: groups.memory ?? [],
+      },
+    };
   },
 
   async approve(id: string, decision: ApprovalDecision): Promise<void> {

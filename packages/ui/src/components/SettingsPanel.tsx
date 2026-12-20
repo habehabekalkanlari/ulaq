@@ -41,6 +41,8 @@ export interface SettingsPanelProps {
   updateBot?: (id: string, patch: BotProfileUpdate) => Promise<BotProfileInfo>;
   deleteBot?: (id: string) => Promise<void>;
   onBotsChange?: (bots: BotProfileInfo[]) => void;
+  /** Panel açıldığında gösterilecek sekme (varsayılan: general). */
+  initialTab?: string;
 }
 
 const TABS = [
@@ -263,6 +265,7 @@ export default function SettingsPanel({
   updateBot = api.updateBot,
   deleteBot = api.deleteBot,
   onBotsChange,
+  initialTab,
 }: SettingsPanelProps) {
   const [tab, setTab] = useState<TabId>("general");
 
@@ -387,7 +390,8 @@ export default function SettingsPanel({
     if (!open) return;
     const snap = makeSnapshot();
     snapshotRef.current = snap;
-    setTab("general");
+    const requested = TABS.find((t) => t.id === initialTab)?.id ?? "general";
+    setTab(requested);
     const primary = config.defaultModel;
     setBaseUrl(snap.baseUrl);
     setApiKeyEnv(snap.apiKeyEnv);

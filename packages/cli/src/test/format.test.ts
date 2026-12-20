@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   firstLine,
+  formatBotStatuses,
   formatModelList,
   formatSearchResults,
   formatSessionList,
@@ -86,4 +87,38 @@ describe("format yardımcıları", () => {
     expect(parseApprovalAnswer("h")).toEqual({ approved: false });
     expect(parseApprovalAnswer("")).toEqual({ approved: false });
   });
+
+  test("formatBotStatuses bot durumlarını ve bekleyen onayları yazar", () => {
+    const empty = formatBotStatuses(
+      [{ id: "ulaq", name: "Ulaq", status: "bosta", enabled: true } as any],
+      [],
+    );
+    expect(empty).toContain("Ulaq — boşta");
+    expect(empty).toContain("Bekleyen onay yok.");
+    const withApproval = formatBotStatuses(
+      [
+        { id: "kodcu", name: "Kodcu", status: "calisiyor", enabled: true } as any,
+        { id: "eski", name: "Eski", status: "bosta", enabled: false } as any,
+      ],
+      [
+        {
+          id: "apr_1",
+          sessionId: "s1",
+          botId: "kodcu",
+          botName: "Kodcu",
+          tool: "terminal",
+          args: {},
+          description: "echo hi",
+          createdAt: Date.UTC(2026, 0, 2, 3, 4),
+        },
+      ],
+    );
+    expect(withApproval).toContain("Kodcu — çalışıyor");
+    expect(withApproval).toContain("(pasif)");
+    expect(withApproval).toContain("Bekleyen onaylar (1):");
+    expect(withApproval).toContain("apr_1");
+    expect(withApproval).toContain("ulaq onayla apr_1");
+    expect(withApproval).toContain("ulaq reddet apr_1");
+  });
+
 });
