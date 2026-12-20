@@ -7,6 +7,10 @@ import type { ToolDef } from "../types";
 import { fileTools } from "./files";
 import { terminalTool } from "./terminal";
 import { webSearchTool } from "./web-search";
+import { weatherTool } from "./weather";
+import { mediaTool } from "./media";
+import { currencyTool } from "./currency";
+import { timeTool } from "./time";
 
 export interface ToolRegistryOptions {
   memory: MemoryStore;
@@ -22,6 +26,10 @@ export function createToolRegistry(opts: ToolRegistryOptions): ToolDef[] {
     ...fileTools(),
     terminalTool,
     webSearchTool,
+    weatherTool,
+    mediaTool,
+    currencyTool,
+    timeTool,
     createMemoryTool(opts.memory),
     createSkillViewTool(opts.skills, opts.onSkillUse),
     createCronTool(),
@@ -47,6 +55,10 @@ export function allToolNames(): string[] {
     "list_files",
     "terminal",
     "web_search",
+    "get_weather",
+    "media_control",
+    "get_currency",
+    "get_time",
     "memory",
     "skill_view",
     "cron",
@@ -67,6 +79,10 @@ export function allToolNames(): string[] {
 export { fileTools, writeFileTool } from "./files";
 export { terminalTool } from "./terminal";
 export { webSearchTool, parseDuckDuckGoHtml } from "./web-search";
+export { weatherTool } from "./weather";
+export { mediaTool } from "./media";
+export { currencyTool } from "./currency";
+export { timeTool } from "./time";
 export { createSettingsTool } from "./settings";
 export {
   createBrowserTools,
