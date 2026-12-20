@@ -62,8 +62,9 @@ tool yetkisi verebilir, grup sohbetinde `@mention` ile birbirleriyle
   gökkuşağı border beam, thinking orbs (tool'a göre 9 durum),
   liquid gooey menü ve avatar grubu, metal logo/rozet/buton,
   distortion wave geçişleri, img-fx mozaik görsel açılışı
-- **Sesli dinleme görseli** — voice glow + voice ring, ses hiçbir yere
-  gönderilmez
+- **Sesli sohbet** — Gemini Live ile canlı konuşma: mikrofon sesi
+  WebSocket üzerinden Gemini Live API'ye gider (anahtar: `GEMINI_API_KEY`).
+  Ayrıca voice glow + voice ring görseli
 - Aktivite paneli, 7 sekmeli ayarlar, sohbetten ayar değiştirme
 - Koyu tema, tek bakışta durum
 

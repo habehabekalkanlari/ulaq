@@ -19,4 +19,5 @@ export * from "./prompt";
 export * from "./sessions";
 export * from "./agent";
 export * from "./tools";
+export * from "./voice";
 export * from "./server";

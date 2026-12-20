@@ -6,10 +6,10 @@ import Composer from "./components/Composer";
 import {
   BrandMark,
   ListeningRing,
-  useVoiceSession,
   VoiceProvider,
   WaveTransition,
 } from "./components/effects";
+import { useGeminiVoice, type GeminiVoiceSession } from "./liveVoice";
 import MessageList from "./components/Message";
 import SettingsPanel from "./components/SettingsPanel";
 import Sidebar from "./components/Sidebar";
@@ -59,14 +59,11 @@ export default function App() {
   const [botWave, setBotWave] = useState(0);
   const [settingsWave, setSettingsWave] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
-  const voice = useVoiceSession();
   const controllersRef = useRef<Set<AbortController>>(new Set());
   const scrollRef = useRef<HTMLDivElement | null>(null);
-
-  // Mikrofon hatası (izin reddi dahil) toast olarak gösterilir.
-  useEffect(() => {
-    if (voice.error) setToast(voice.error);
-  }, [voice.error]);
+  const voiceUserIdRef = useRef<string | null>(null);
+  const voiceAssistantIdRef = useRef<string | null>(null);
+  const voiceRef = useRef<GeminiVoiceSession | null>(null);
 
   useEffect(() => {
     if (!toast) return;
@@ -104,6 +101,211 @@ export default function App() {
     }
   }, [applyBots]);
 
+  const ensureVoiceAssistant = useCallback(
+    (botId: string): string => {
+      if (voiceAssistantIdRef.current) return voiceAssistantIdRef.current;
+      const id = nextId("a");
+      voiceAssistantIdRef.current = id;
+      setItems((prev) => [
+        ...prev,
+        {
+          id,
+          kind: "assistant",
+          botId,
+          text: "",
+          reasoning: "",
+          tools: [],
+          subagents: [],
+          streaming: true,
+        },
+      ]);
+      return id;
+    },
+    [],
+  );
+
+  const updateVoiceAssistant = useCallback(
+    (fn: (item: AssistantItem) => AssistantItem) => {
+      const id = voiceAssistantIdRef.current;
+      if (!id) return;
+      setItems((prev) => updateAssistantById(prev, id, fn));
+    },
+    [],
+  );
+
+  const handleVoiceEvent = useCallback(
+    (ev: any) => {
+      const resetTurnBubbles = () => {
+        voiceUserIdRef.current = null;
+        voiceAssistantIdRef.current = null;
+      };
+      switch (ev.type) {
+        case "session":
+          if (typeof ev.sessionId === "string") {
+            setCurrentId((prev) => prev ?? ev.sessionId);
+          }
+          break;
+        case "transcript": {
+          const text = typeof ev.text === "string" ? ev.text : "";
+          if (!text) break;
+          if (ev.role === "user") {
+            const userId = voiceUserIdRef.current;
+            if (!userId) {
+              const id = nextId("u");
+              voiceUserIdRef.current = id;
+              setItems((prev) => [
+                ...prev,
+                { id, kind: "user", text, images: [] },
+              ]);
+            } else {
+              setItems((prev) =>
+                prev.map((it) =>
+                  it.kind === "user" && it.id === userId
+                    ? { ...it, text: it.text + text }
+                    : it,
+                ),
+              );
+            }
+          } else if (ev.role === "assistant") {
+            ensureVoiceAssistant(activeBotId);
+            updateVoiceAssistant((it) => ({ ...it, text: it.text + text }));
+          }
+          break;
+        }
+        case "turn_complete": {
+          const userText = typeof ev.userText === "string" ? ev.userText : "";
+          const assistantText = typeof ev.assistantText === "string" ? ev.assistantText : "";
+          const userId = voiceUserIdRef.current;
+          if (userId && userText) {
+            setItems((prev) =>
+              prev.map((it) =>
+                it.kind === "user" && it.id === userId ? { ...it, text: userText } : it,
+              ),
+            );
+          }
+          const assistantId = voiceAssistantIdRef.current;
+          if (assistantId) {
+            setItems((prev) =>
+              updateAssistantById(prev, assistantId, (it) => ({
+                ...it,
+                text: assistantText || it.text,
+                streaming: false,
+              })),
+            );
+          } else if (assistantText.trim()) {
+            const id = nextId("a");
+            setItems((prev) => [
+              ...prev,
+              {
+                id,
+                kind: "assistant",
+                botId: activeBotId,
+                text: assistantText,
+                reasoning: "",
+                tools: [],
+                subagents: [],
+                streaming: false,
+              },
+            ]);
+          }
+          resetTurnBubbles();
+          void refreshSessions();
+          break;
+        }
+        case "tool_call": {
+          ensureVoiceAssistant(activeBotId);
+          updateVoiceAssistant((it) => ({
+            ...it,
+            tools: [
+              ...it.tools,
+              {
+                id: ev.id,
+                name: ev.name,
+                args: ev.args ?? {},
+                status: ev.requiresApproval ? "pending" : "running",
+              },
+            ],
+          }));
+          break;
+        }
+        case "approval_request": {
+          ensureVoiceAssistant(activeBotId);
+          updateVoiceAssistant((it) => {
+            const tools = [...it.tools];
+            let idx = tools.findIndex((t) => t.id === ev.callId);
+            if (idx < 0) idx = tools.map((t) => t.name).lastIndexOf(ev.tool);
+            if (idx >= 0) {
+              tools[idx] = {
+                ...tools[idx],
+                status: "awaiting_approval",
+                approvalId: ev.id,
+                description: ev.description,
+              };
+            }
+            return { ...it, tools };
+          });
+          break;
+        }
+        case "approval_resolved":
+          updateVoiceAssistant((it) => ({
+            ...it,
+            tools: it.tools.map((t) =>
+              t.approvalId === ev.id || (ev.callId !== undefined && t.id === ev.callId)
+                ? { ...t, status: ev.approved ? "running" : "denied" }
+                : t,
+            ),
+          }));
+          break;
+        case "tool_result":
+          updateVoiceAssistant((it) => ({
+            ...it,
+            tools: it.tools.map((t) => {
+              if (t.id !== ev.id) return t;
+              const status = ev.isError
+                ? t.status === "denied"
+                  ? "denied"
+                  : "error"
+                : "done";
+              return {
+                ...t,
+                status,
+                output: ev.output,
+                summary: ev.summary,
+                isError: ev.isError,
+              };
+            }),
+          }));
+          break;
+        case "interrupted":
+          break;
+        case "error":
+          setError(String(ev.message ?? "Ses oturumu hatası"));
+          break;
+        default:
+          break;
+      }
+    },
+    [activeBotId, ensureVoiceAssistant, refreshSessions, updateVoiceAssistant],
+  );
+
+  const voice = useGeminiVoice({
+    sessionId: currentId,
+    botId: activeBotId,
+    onEvent: handleVoiceEvent,
+  });
+  voiceRef.current = voice;
+
+  // Mikrofon hatası (izin reddi dahil) toast olarak gösterilir.
+  useEffect(() => {
+    if (voice.error) setToast(voice.error);
+  }, [voice.error]);
+
+  const stopVoiceSession = useCallback(() => {
+    voiceRef.current?.stop();
+    voiceUserIdRef.current = null;
+    voiceAssistantIdRef.current = null;
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -140,16 +342,18 @@ export default function App() {
   }, [items]);
 
   const handleNew = useCallback(() => {
+    stopVoiceSession();
     abortAllStreams();
     setCurrentId(null);
     setItems([]);
     setArtifact(null);
     setError(null);
     setSidebarOpen(false);
-  }, [abortAllStreams]);
+  }, [abortAllStreams, stopVoiceSession]);
 
   const handleSelectBot = useCallback(
     (id: string) => {
+      stopVoiceSession();
       abortAllStreams();
       setActiveBotId(id);
       setCurrentId(null);
@@ -160,7 +364,7 @@ export default function App() {
       // Avatar merkezli dalga geçişi.
       setBotWave((n) => n + 1);
     },
-    [abortAllStreams],
+    [abortAllStreams, stopVoiceSession],
   );
 
   const openSettings = useCallback(() => {
@@ -170,6 +374,7 @@ export default function App() {
   }, []);
 
   const handleSelect = useCallback(async (id: string) => {
+    stopVoiceSession();
     abortAllStreams();
     try {
       const detail = await api.getSession(id);
@@ -182,7 +387,7 @@ export default function App() {
     } catch (err) {
       setError(`Oturum yüklenemedi: ${(err as Error).message}`);
     }
-  }, [abortAllStreams]);
+  }, [abortAllStreams, stopVoiceSession]);
 
   const handleDelete = useCallback(
     async (id: string) => {
@@ -580,6 +785,8 @@ export default function App() {
             : it,
         ),
       );
+      // Sesli oturumdaysa onay yanıtı WebSocket üzerinden gider.
+      if (voiceRef.current?.respondApproval(approvalId, decision)) return;
       try {
         await api.approve(approvalId, decision);
       } catch (err) {
@@ -588,6 +795,16 @@ export default function App() {
     },
     [],
   );
+
+  const handleToggleMic = useCallback(() => {
+    if (voiceRef.current?.active) {
+      stopVoiceSession();
+      return;
+    }
+    voiceUserIdRef.current = null;
+    voiceAssistantIdRef.current = null;
+    void voiceRef.current?.toggle();
+  }, [stopVoiceSession]);
 
   const handleOpenArtifact = useCallback((artifact: Artifact) => {
     setArtifact(artifact);
@@ -697,7 +914,7 @@ export default function App() {
             settingsOpen={settingsOpen}
             disabled={!config}
             listening={voice.active}
-            onToggleMic={() => void voice.toggle()}
+            onToggleMic={handleToggleMic}
             voiceStream={voice.stream}
             micError={null}
           />

@@ -121,6 +121,12 @@ export interface ServerConfig {
   /** Genel API anahtarı tanımlı mı? Anahtarın kendisi asla dönmez. */
   apiKeyConfigured?: boolean;
   apiKeyEnv?: string;
+  /** Gemini Live sesli konuşma modeli. */
+  liveModel?: string;
+  /** Gemini API anahtarı tanımlı mı? Anahtarın kendisi asla dönmez. */
+  geminiApiKeyConfigured?: boolean;
+  geminiApiKeyEnv?: string;
+  voice?: { available: boolean; liveModel: string };
   mcpServers?: McpServerConfigInfo[];
   mcp?: McpStatusInfo[];
   telegram?: TelegramStatusInfo;

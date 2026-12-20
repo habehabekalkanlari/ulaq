@@ -25,6 +25,8 @@ import { SessionStore, contentToText, titleFromText } from "./sessions";
 import { scanSkills } from "./skills";
 import { createDelegateTool } from "./subagent";
 import { createToolRegistry, filterToolsForProfile, allToolNames } from "./tools";
+import { buildSystemPrompt } from "./prompt";
+import { LiveVoiceBridge, resolveGeminiLiveConfig, type GeminiSocket } from "./voice";
 import type { ApprovalDecision, MessageContent } from "./types";
 
 export interface ServerOptions {
@@ -40,6 +42,8 @@ export interface ServerOptions {
   mcp?: boolean;
   /** Chat SSE akışında heartbeat aralığı (ms); varsayılan 15000. */
   heartbeatMs?: number;
+  /** Testlerde Gemini Live yerine sahte soket bağlamak için. */
+  geminiConnect?: (url: string) => GeminiSocket;
 }
 
 export interface UlaqServer {
@@ -119,6 +123,7 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
   const sessionAllowlists = new Map<string, Set<string>>();
   const browserManager = getBrowserManager(config);
   const activities = new Map<string, ActivityRecord>();
+  const voiceBridges = new Set<LiveVoiceBridge>();
 
   const startActivity = (
     id: string,
@@ -250,6 +255,13 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
       browserLicenseConfigured: Boolean((process.env.CLOAKBROWSER_LICENSE_KEY ?? "").trim()),
       apiKeyConfigured: Boolean(config.api_key),
       apiKeyEnv: config.apiKeyEnv,
+      liveModel: config.liveModel,
+      geminiApiKeyConfigured: Boolean(config.geminiApiKey),
+      geminiApiKeyEnv: config.geminiApiKeyEnv,
+      voice: {
+        available: Boolean(config.geminiApiKey),
+        liveModel: config.liveModel,
+      },
       mcpServers: config.mcpServers.map((srv) => ({
         name: srv.name,
         command: srv.command,
@@ -736,7 +748,14 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
     return null;
   };
 
-  const fetchHandler = async (req: Request): Promise<Response> => {
+  interface VoiceWsData {
+    sessionId: string;
+    botId: string;
+    bridge?: LiveVoiceBridge;
+  }
+  let server: ReturnType<typeof Bun.serve>;
+
+  const fetchHandler = async (req: Request): Promise<Response | undefined> => {
     const url = new URL(req.url);
     const path = url.pathname;
 
@@ -926,6 +945,51 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
       return handleChat(req);
     }
 
+    if (path === "/api/voice/live" && req.method === "GET") {
+      if ((req.headers.get("upgrade") ?? "").toLowerCase() !== "websocket") {
+        return errorJson("WebSocket yükseltmesi gerekli", 426);
+      }
+      try {
+        resolveGeminiLiveConfig(config);
+      } catch (err) {
+        return errorJson((err as Error).message, 400);
+      }
+      const botIdRaw = (url.searchParams.get("botId") ?? "").trim();
+      let botId = DEFAULT_BOT_ID;
+      if (botIdRaw) {
+        if (!isValidBotId(botIdRaw)) return errorJson(`Bilinmeyen bot: ${botIdRaw}`, 400);
+        const bot = getBot(config, botIdRaw);
+        if (!bot) return errorJson(`Bilinmeyen bot: ${botIdRaw}`, 400);
+        if (!bot.enabled) return errorJson(`Bot pasif: ${botIdRaw}`, 400);
+        botId = bot.id;
+      }
+      const requestedSession = (url.searchParams.get("sessionId") ?? "").trim();
+      let session = requestedSession ? store.getSession(requestedSession) : null;
+      if (!session && requestedSession) {
+        return errorJson("Oturum bulunamadı", 404);
+      }
+      if (session) {
+        const sessionBotId = session.bot_id || DEFAULT_BOT_ID;
+        if (botIdRaw && botId !== sessionBotId) {
+          return errorJson("Bu oturum farklı bir bota ait", 400);
+        }
+        botId = sessionBotId;
+        const sessionBot = getBot(config, botId);
+        if (sessionBot && !sessionBot.enabled) return errorJson(`Bot pasif: ${botId}`, 400);
+      } else {
+        session = store.createSession({
+          title: "Sesli sohbet",
+          model: getBot(config, botId)?.model || config.model,
+          botId,
+        });
+      }
+      const upgraded = server.upgrade(req, {
+        data: { sessionId: session.id, botId } satisfies VoiceWsData,
+      });
+      if (!upgraded) return errorJson("WebSocket bağlantısı kurulamadı", 500);
+      return undefined;
+    }
+
     const approvalMatch = /^\/api\/approvals\/([^/]+)$/.exec(path);
     if (approvalMatch && req.method === "POST") {
       const id = decodeURIComponent(approvalMatch[1]);
@@ -1069,11 +1133,129 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
     return serveStatic(req, path);
   };
 
-  const server = Bun.serve({
+  server = Bun.serve({
     hostname: "127.0.0.1",
     port: opts.port ?? config.port,
     idleTimeout: 255,
     fetch: fetchHandler,
+    websocket: {
+      open(ws) {
+        const data = ws.data as VoiceWsData;
+        try {
+          const session = store.getSession(data.sessionId);
+          if (!session) {
+            try {
+              ws.send(JSON.stringify({ type: "error", message: "Oturum bulunamadı" }));
+            } catch {
+              /* yoksay */
+            }
+            ws.close();
+            return;
+          }
+          const botProfile = getBot(config, data.botId) ?? getBot(config, DEFAULT_BOT_ID);
+          const responder =
+            botProfile && botProfile.enabled ? botProfile : getBot(config, DEFAULT_BOT_ID);
+          const botId = responder?.id ?? DEFAULT_BOT_ID;
+          const botMemory = botMemoryStore(config.home, botId);
+          const skills = scanSkills(config.skillsDirs);
+          const tools = filterToolsForProfile(
+            [
+              ...createToolRegistry({ memory: botMemory, skills, config }),
+              ...mcp.toolDefs(),
+            ],
+            responder?.tools ?? ["*"],
+          );
+          const basePrompt = buildSystemPrompt({
+            config,
+            memory: botMemory.read("memory"),
+            user: botMemory.read("user"),
+            skills: skills.map(({ name, description, path }) => ({ name, description, path })),
+            cwd: config.cwd,
+            maxTurns: config.maxTurns,
+          });
+          const extraPrompt = responder?.systemPrompt?.trim();
+          const systemPrompt = [
+            basePrompt,
+            extraPrompt ? `## Bot profili\n${extraPrompt}` : "",
+            "## Sesli mod\nYou are in a live voice conversation. Speak naturally and concisely. When a tool returns a result, summarize the result briefly in the user's language and say it aloud.",
+          ]
+            .filter(Boolean)
+            .join("\n\n");
+          const bridge = new LiveVoiceBridge({
+            config,
+            sessionId: data.sessionId,
+            systemPrompt,
+            tools,
+            store,
+            botId,
+            memory: botMemory,
+            skills,
+            approvedTools: allowedForSession(data.sessionId),
+            sendToClient: (payload) => {
+              try {
+                ws.send(payload as any);
+              } catch {
+                /* istemci kapanmış */
+              }
+            },
+            connectGemini: opts.geminiConnect,
+            approvalTimeoutMs: opts.approvalTimeoutMs,
+            onClosed: () => {
+              voiceBridges.delete(bridge);
+              try {
+                ws.close();
+              } catch {
+                /* zaten kapalı */
+              }
+            },
+          });
+          data.bridge = bridge;
+          voiceBridges.add(bridge);
+          try {
+            ws.send(
+              JSON.stringify({
+                type: "session",
+                sessionId: data.sessionId,
+                title: session.title,
+                botId,
+              }),
+            );
+          } catch {
+            /* yoksay */
+          }
+          bridge.start();
+        } catch (err) {
+          try {
+            ws.send(JSON.stringify({ type: "error", message: errorMessage(err) }));
+          } catch {
+            /* yoksay */
+          }
+          try {
+            ws.close();
+          } catch {
+            /* yoksay */
+          }
+        }
+      },
+      message(ws, message) {
+        const data = ws.data as VoiceWsData;
+        const bridge = data.bridge;
+        if (!bridge) return;
+        if (typeof message === "string") {
+          bridge.handleClientText(message);
+          return;
+        }
+        const raw: any = message;
+        if (raw instanceof Uint8Array) {
+          bridge.handleClientBinary(raw);
+        } else if (raw instanceof ArrayBuffer) {
+          bridge.handleClientBinary(new Uint8Array(raw));
+        }
+      },
+      close(ws) {
+        (ws.data as VoiceWsData).bridge?.close(false);
+      },
+    },
   });
 
   const scheduler = new CronScheduler({
@@ -1096,6 +1278,8 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
       scheduler.stop();
       mcp.close();
       void browserManager.closeAll();
+      for (const bridge of [...voiceBridges]) bridge.close(false);
+      voiceBridges.clear();
       for (const p of pendingApprovals.values()) p.resolve({ approved: false });
       pendingApprovals.clear();
       server.stop(true);

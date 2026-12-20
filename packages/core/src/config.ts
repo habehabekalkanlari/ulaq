@@ -44,6 +44,11 @@ export interface UlaqConfig {
   browserHeadless: boolean;
   /** browser_screenshot tool'u açık mı (varsayılan true). */
   browserScreenshotEnabled: boolean;
+  /** Gemini Live sesli konuşma modeli (varsayılan: gemini-3.8-live). */
+  liveModel: string;
+  /** Gemini Live API anahtarı (ortam değişkeninden genişletilir, koda gömülmez). */
+  geminiApiKey: string;
+  geminiApiKeyEnv?: string;
   /** Telegram gateway ayarları (token + izinli kullanıcı id'leri). */
   telegram?: import("./telegram").TelegramConfig;
   telegramTokenEnv?: string;
@@ -75,6 +80,9 @@ export const DEFAULT_APPROVAL_MODE: ApprovalMode = "ask";
 export const DEFAULT_BROWSER: BrowserProvider = "none";
 export const DEFAULT_BROWSER_HEADLESS = false;
 export const DEFAULT_BROWSER_SCREENSHOT_ENABLED = true;
+export const DEFAULT_LIVE_MODEL = "gemini-3.8-live";
+export const GEMINI_LIVE_WS_URL =
+  "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
 
 const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -192,6 +200,10 @@ learning: true
 #   - name: dosyalar
 #     command: npx
 #     args: ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"]
+# Gemini Live sesli konuşma (WebSocket). Anahtar \${GEMINI_API_KEY} olarak genişletilir.
+# API anahtarını buraya yazmayın; .env veya ortam değişkeninden gelir.
+# live_model: gemini-3.8-live
+# gemini_api_key: \${GEMINI_API_KEY}
 # Telegram gateway (ulaq gateway): token + izinli kullanıcı id'leri
 # telegram:
 #   token: \${ULAQ_TELEGRAM_TOKEN}
@@ -289,6 +301,16 @@ export function loadConfig(opts: { cwd?: string; writeDefault?: boolean } = {}):
     ? raw.fallback.map((x: any) => String(x ?? "").trim()).filter(Boolean)
     : [];
   const mcpServers = parseMcpServers(raw.mcp_servers);
+  const rawGeminiKeyEnv = envRefName(raw.gemini_api_key);
+  const geminiApiKey =
+    expandEnv(raw.gemini_api_key !== undefined ? String(raw.gemini_api_key) : "").trim() ||
+    (process.env.GEMINI_API_KEY ?? "").trim() ||
+    (process.env.GOOGLE_API_KEY ?? "").trim();
+  const geminiApiKeyEnv =
+    rawGeminiKeyEnv ??
+    (process.env.GEMINI_API_KEY ? "GEMINI_API_KEY" : process.env.GOOGLE_API_KEY ? "GOOGLE_API_KEY" : undefined);
+  const liveModelRaw = String(raw.live_model ?? raw.gemini_live_model ?? "").trim();
+  const liveModel = liveModelRaw || DEFAULT_LIVE_MODEL;
   const browser = parseBrowserProvider(raw.browser);
   const browserHeadless = parseBool(raw.browser_headless, DEFAULT_BROWSER_HEADLESS);
   const browserScreenshotEnabled = parseBool(
@@ -347,6 +369,9 @@ export function loadConfig(opts: { cwd?: string; writeDefault?: boolean } = {}):
     browser,
     browserHeadless,
     browserScreenshotEnabled,
+    liveModel,
+    geminiApiKey,
+    geminiApiKeyEnv,
     telegram,
     telegramTokenEnv,
     telegramAllowedUsers,
@@ -516,6 +541,8 @@ export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unk
     browser?: BrowserProvider;
     browserHeadless?: boolean;
     browserScreenshotEnabled?: boolean;
+    liveModel?: string;
+    geminiApiKeyEnv?: string | null;
   } = {};
 
   const hasOwn = (obj: Record<string, unknown>, key: string) =>
@@ -770,6 +797,28 @@ export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unk
     next.approvalMode = approvalPick.value;
   }
 
+  const liveModelPick = pick("liveModel", "live_model");
+  if (liveModelPick.found) {
+    if (typeof liveModelPick.value !== "string" || !liveModelPick.value.trim()) {
+      throw new Error("live_model boş olamaz");
+    }
+    next.liveModel = liveModelPick.value.trim();
+  }
+
+  const geminiEnvPick = pick("geminiApiKeyEnv", "gemini_api_key_env");
+  if (geminiEnvPick.found) {
+    if (geminiEnvPick.value === null || geminiEnvPick.value === "") {
+      next.geminiApiKeyEnv = null;
+    } else if (
+      typeof geminiEnvPick.value !== "string" ||
+      !ENV_NAME_RE.test(geminiEnvPick.value.trim())
+    ) {
+      throw new Error("Geçersiz Gemini ortam değişkeni adı");
+    } else {
+      next.geminiApiKeyEnv = geminiEnvPick.value.trim();
+    }
+  }
+
   const apiEnvPick = pick("apiKeyEnv", "api_key_env");
   if (apiEnvPick.found) {
     if (apiEnvPick.value === null || apiEnvPick.value === "") {
@@ -948,6 +997,11 @@ export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unk
   if (next.browserScreenshotEnabled !== undefined) {
     doc.set("browser_screenshot_enabled", next.browserScreenshotEnabled);
   }
+  if (next.liveModel !== undefined) doc.set("live_model", next.liveModel);
+  if (next.geminiApiKeyEnv !== undefined) {
+    if (next.geminiApiKeyEnv === null) doc.delete("gemini_api_key");
+    else doc.set("gemini_api_key", `\${${next.geminiApiKeyEnv}}`);
+  }
   if (next.rawTelegram !== undefined) {
     if (next.rawTelegram === null) doc.delete("telegram");
     else doc.set("telegram", next.rawTelegram);
@@ -990,6 +1044,13 @@ export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unk
   if (next.browserHeadless !== undefined) config.browserHeadless = next.browserHeadless;
   if (next.browserScreenshotEnabled !== undefined) {
     config.browserScreenshotEnabled = next.browserScreenshotEnabled;
+  }
+  if (next.liveModel !== undefined) config.liveModel = next.liveModel;
+  if (next.geminiApiKeyEnv !== undefined) {
+    config.geminiApiKeyEnv = next.geminiApiKeyEnv ?? undefined;
+    config.geminiApiKey = next.geminiApiKeyEnv
+      ? (process.env[next.geminiApiKeyEnv] ?? "").trim()
+      : "";
   }
   if (next.telegram !== undefined) {
     config.telegram = next.telegram ?? undefined;

@@ -38,6 +38,8 @@ export function testConfig(home: string, cwd: string, overrides: Partial<UlaqCon
     browser: "none",
     browserHeadless: false,
     browserScreenshotEnabled: true,
+    liveModel: "gemini-3.8-live",
+    geminiApiKey: "",
     ...overrides,
   };
 }
