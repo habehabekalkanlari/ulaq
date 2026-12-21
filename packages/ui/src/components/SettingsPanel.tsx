@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api } from "../api";
 import type {
   ApprovalMode,
+  BotLesson,
   BotProfileInfo,
   BotProfileInput,
   BotProfileUpdate,
@@ -40,6 +41,8 @@ export interface SettingsPanelProps {
   createBot?: (input: BotProfileInput) => Promise<BotProfileInfo>;
   updateBot?: (id: string, patch: BotProfileUpdate) => Promise<BotProfileInfo>;
   deleteBot?: (id: string) => Promise<void>;
+  listBotLessons?: (id: string) => Promise<BotLesson[]>;
+  deleteBotLesson?: (botId: string, lessonId: number) => Promise<void>;
   onBotsChange?: (bots: BotProfileInfo[]) => void;
   /** Panel açıldığında gösterilecek sekme (varsayılan: general). */
   initialTab?: string;
@@ -264,6 +267,8 @@ export default function SettingsPanel({
   createBot = api.createBot,
   updateBot = api.updateBot,
   deleteBot = api.deleteBot,
+  listBotLessons = api.listBotLessons,
+  deleteBotLesson = api.deleteBotLesson,
   onBotsChange,
   initialTab,
 }: SettingsPanelProps) {
@@ -337,6 +342,7 @@ export default function SettingsPanel({
   const [botsError, setBotsError] = useState<string | null>(null);
   const [editingBotId, setEditingBotId] = useState<string | null>(null);
   const [botDraft, setBotDraft] = useState<BotDraft>(emptyBotDraft);
+  const [botLessons, setBotLessons] = useState<Record<string, BotLesson[]>>({});
 
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -451,6 +457,7 @@ export default function SettingsPanel({
     setBotsError(null);
     setEditingBotId(null);
     setBotDraft(emptyBotDraft());
+    setBotLessons({});
     setSaving(false);
     setSaved(false);
     setError(null);
@@ -502,8 +509,19 @@ export default function SettingsPanel({
     setBotsLoading(true);
     setBotsError(null);
     listBots()
-      .then((list) => {
-        if (!cancelled) setBots(list);
+      .then(async (list) => {
+        if (cancelled) return;
+        setBots(list);
+        const pairs = await Promise.all(
+          list.map(async (bot) => {
+            try {
+              return [bot.id, await listBotLessons(bot.id)] as const;
+            } catch {
+              return [bot.id, [] as BotLesson[]] as const;
+            }
+          }),
+        );
+        if (!cancelled) setBotLessons(Object.fromEntries(pairs));
       })
       .catch((err) => {
         if (!cancelled) setBotsError((err as Error).message || "Botlar yüklenemedi.");
@@ -878,6 +896,21 @@ export default function SettingsPanel({
       setBotsStatus(`Bot silindi: ${bot.name}`);
     } catch (err) {
       setBotsError((err as Error).message || "Bot silinemedi.");
+    }
+  };
+
+  const handleDeleteBotLesson = async (bot: BotProfileInfo, lesson: BotLesson) => {
+    setBotsError(null);
+    setBotsStatus(null);
+    try {
+      await deleteBotLesson(bot.id, lesson.id);
+      setBotLessons((prev) => ({
+        ...prev,
+        [bot.id]: (prev[bot.id] ?? []).filter((l) => l.id !== lesson.id),
+      }));
+      setBotsStatus(`Ders silindi: ${bot.name}`);
+    } catch (err) {
+      setBotsError((err as Error).message || "Ders silinemedi.");
     }
   };
 
@@ -1405,6 +1438,34 @@ export default function SettingsPanel({
                           )}
                           {bot.systemPrompt && (
                             <span className="bot-prompt">{bot.systemPrompt}</span>
+                          )}
+                        </div>
+                        <div className="bot-lessons" aria-label={`${bot.name} dersleri`}>
+                          <div className="bot-lessons-title">
+                            Dersler ({(botLessons[bot.id] ?? []).length})
+                          </div>
+                          {(botLessons[bot.id] ?? []).length === 0 ? (
+                            <div className="bot-lessons-empty">Henüz ders yok.</div>
+                          ) : (
+                            <ul className="bot-lessons-list">
+                              {(botLessons[bot.id] ?? []).map((lesson) => (
+                                <li key={lesson.id} className="bot-lesson-row">
+                                  <span className="bot-lesson-text">{lesson.lesson}</span>
+                                  <span className="bot-lesson-date">
+                                    {formatTime(lesson.updatedAt)}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="icon-btn"
+                                    aria-label={`Dersi sil: ${lesson.lesson}`}
+                                    title="Dersi sil"
+                                    onClick={() => void handleDeleteBotLesson(bot, lesson)}
+                                  >
+                                    ×
+                                  </button>
+                                </li>
+                              ))}
+                            </ul>
                           )}
                         </div>
                       </div>

@@ -343,6 +343,17 @@ export class JobStore {
     return row ? mapJob(row) : null;
   }
 
+  /** Bir botun belirli oturumdaki en son işi (düzeltme dersinin kaynağı için). */
+  latestJobForSession(bot: string, sessionId: string): JobRecord | null {
+    const row = this.db
+      .query(
+        `SELECT * FROM jobs WHERE bot = ? AND session_id = ?
+         ORDER BY started_at DESC, rowid DESC LIMIT 1`,
+      )
+      .get(bot, sessionId) as any;
+    return row ? mapJob(row) : null;
+  }
+
   listJobs(limit = 200): JobRecord[] {
     const safeLimit = Math.max(1, Math.min(2000, Math.floor(limit)));
     const rows = this.db

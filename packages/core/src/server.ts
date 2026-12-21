@@ -19,6 +19,7 @@ import { getBrowserManager } from "./browser";
 import { CronScheduler, CronStore, cronFilePath } from "./cron";
 import { SkillUsageStore, runCurator } from "./curator";
 import { JobStore, type BotStatus, type JobRecord, type JobOutputRecord, type JobStatus } from "./jobs";
+import { LessonStore, isLikelyCorrection, learnFromJob } from "./lessons";
 import { errorMessage, logError } from "./log";
 import { McpManager, type McpServerStatus } from "./mcp";
 import { parseBotMentions } from "./mentions";
@@ -36,6 +37,7 @@ export interface ServerOptions {
   config?: UlaqConfig;
   store?: SessionStore;
   jobs?: JobStore;
+  lessons?: LessonStore;
   port?: number;
   uiDistDir?: string;
   approvalTimeoutMs?: number;
@@ -56,6 +58,7 @@ export interface UlaqServer {
   port: number;
   store: SessionStore;
   jobs: JobStore;
+  lessons: LessonStore;
   scheduler: CronScheduler;
   mcp: McpManager;
   /** MCP bağlantılarının tamamlanması (başarısız sunucular hata olarak durur). */
@@ -157,6 +160,11 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
   const jobs =
     opts.jobs ??
     (sharedDb ? new JobStore(sharedDb, { ownsDb: false }) : new JobStore(dbPath, { ownsDb: true }));
+  const lessonStore =
+    opts.lessons ??
+    (sharedDb
+      ? new LessonStore(sharedDb, { ownsDb: false })
+      : new LessonStore(dbPath, { ownsDb: true }));
   // Önceki çalışmadan yarıda kalan işler yarim_kaldi olarak işaretlenir; otomatik başlatılmaz.
   jobs.recoverInterrupted();
   const memory = new MemoryStore(config.home);
@@ -733,6 +741,14 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
             const rpFallback = responder.fallback.length > 0 ? responder.fallback : undefined;
             const rpMemory = botMemoryStore(config.home, responder.id);
             const rpApproval = responder.approvalMode ?? config.approvalMode;
+            const previousJob = jobs.latestJobForSession(responder.id, sessionId);
+            const correction =
+              isLikelyCorrection(text) && previousJob
+                ? { text, job: previousJob }
+                : null;
+            const botLessons = lessonStore
+              .recentLessons(responder.id, 10)
+              .map((l) => l.lesson);
             const actId = `act_${randomUUID().slice(0, 8)}`;
             activeActivityId = actId;
             startActivity(
@@ -763,6 +779,7 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
               responder.tools,
             );
 
+            let runError: string | undefined;
             for await (const ev of runAgent({
               config,
               store,
@@ -775,6 +792,7 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
               skills,
               tools,
               extraSystemPrompt: responder.systemPrompt,
+              lessons: botLessons,
               signal: abortController.signal,
               autoApprove: body.autoApprove === true || rpApproval === "auto",
               autoDeny: rpApproval === "deny" && body.autoApprove !== true,
@@ -835,12 +853,50 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
                 }
                 continue;
               }
+              if (ev.type === "error") runError = ev.message;
               send(ev);
             }
             if (abortController.signal.aborted) {
               anyAborted = true;
               break;
             }
+            const finishedJob = jobs.getJob(actId);
+            const jobFailed = Boolean(
+              finishedJob &&
+                (finishedJob.status === "hata" || finishedJob.status === "yarim_kaldi") &&
+                finishedJob.error !== "durduruldu",
+            );
+            if (finishedJob && (jobFailed || correction)) {
+              const sourceJob = jobFailed ? finishedJob : correction!.job;
+              const sourceError = jobFailed
+                ? (finishedJob.error ?? runError ?? "bilinmeyen hata")
+                : null;
+              try {
+                const learned = await learnFromJob({
+                  config,
+                  store: lessonStore,
+                  botId: responder.id,
+                  botName: responder.name,
+                  job: {
+                    id: sourceJob.id,
+                    task: sourceJob.task,
+                    error: sourceError ?? sourceJob.error,
+                    outputSummary: sourceJob.outputSummary,
+                  },
+                  failed: jobFailed,
+                  error: sourceError,
+                  correction: correction?.text ?? null,
+                  model: rpModel,
+                  fallback: rpFallback,
+                });
+                if (learned) {
+                  broadcast({ type: "lessons_updated", botId: responder.id });
+                }
+              } catch (err) {
+                logError(config.home, "lessons", `ders kaydedilemedi: ${errorMessage(err)}`);
+              }
+            }
+            if (finishedJob && finishedJob.finishedAt !== null) activeActivityId = undefined;
           }
 
           if (total > 1) {
@@ -1110,8 +1166,28 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
         bots: listBots(config).map((bot) => ({
           ...bot,
           status: statuses[bot.id] ?? "bosta",
+          lessonCount: lessonStore.countLessons(bot.id),
         })),
       });
+    }
+
+    const botLessonsMatch = /^\/api\/bots\/([^/]+)\/lessons$/.exec(path);
+    if (botLessonsMatch && req.method === "GET") {
+      const id = decodeURIComponent(botLessonsMatch[1]);
+      if (!getBot(config, id)) return errorJson("Bot bulunamadı", 404);
+      return json({ botId: id, lessons: lessonStore.listLessons(id, 100) });
+    }
+
+    const botLessonMatch = /^\/api\/bots\/([^/]+)\/lessons\/(\d+)$/.exec(path);
+    if (botLessonMatch && req.method === "DELETE") {
+      const id = decodeURIComponent(botLessonMatch[1]);
+      if (!getBot(config, id)) return errorJson("Bot bulunamadı", 404);
+      const lessonId = Number(botLessonMatch[2]);
+      if (!lessonStore.deleteLesson(id, lessonId)) {
+        return errorJson("Ders bulunamadı", 404);
+      }
+      broadcast({ type: "lessons_updated", botId: id });
+      return json({ ok: true, botId: id, id: lessonId });
     }
 
     if (path === "/api/bots" && req.method === "POST") {
@@ -1507,9 +1583,15 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
             maxTurns: config.maxTurns,
           });
           const extraPrompt = responder?.systemPrompt?.trim();
+          const voiceLessons = lessonStore
+            .recentLessons(botId, 10)
+            .map((l) => l.lesson);
           const systemPrompt = [
             basePrompt,
             extraPrompt ? `## Bot profili\n${extraPrompt}` : "",
+            voiceLessons.length
+              ? `Derslerin:\n${voiceLessons.map((l) => `- ${l}`).join("\n")}`
+              : "",
             "## Sesli mod\nYou are in a live voice conversation. Speak naturally and concisely. When a tool returns a result, summarize the result briefly in the user's language and say it aloud.",
           ]
             .filter(Boolean)
@@ -1605,6 +1687,7 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
     port: server.port ?? opts.port ?? config.port,
     store,
     jobs,
+    lessons: lessonStore,
     scheduler,
     mcp,
     mcpReady,
@@ -1626,6 +1709,7 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
       }
       eventClients.clear();
       server.stop(true);
+      lessonStore.close();
       store.close();
       jobs.close();
     },

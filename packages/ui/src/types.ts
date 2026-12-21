@@ -175,6 +175,17 @@ export interface BotProfileInfo {
   tools: string[];
   /** Sunucudan gelen canlı bot durumu (varsa). */
   status?: BotStatus;
+  /** Botun kalıcı ders sayısı (varsa). */
+  lessonCount?: number;
+}
+
+export interface BotLesson {
+  id: number;
+  botId: string;
+  lesson: string;
+  sourceJobId: string | null;
+  createdAt: number;
+  updatedAt: number;
 }
 
 export interface BotProfileInput {

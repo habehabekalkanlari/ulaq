@@ -99,6 +99,8 @@ export interface RunAgentOptions {
   systemPrompt?: string;
   /** Ana sistem promptuna eklenen bot profili talimatı. */
   extraSystemPrompt?: string;
+  /** Botun kalıcı dersleri; doluysa sistem promptuna "Derslerin:" başlığıyla eklenir. */
+  lessons?: string[];
   /** Bu çalıştırmadaki assistant/tool mesajlarına yazılacak bot profili id'si. */
   botId?: string;
   /** Ek tool tanımları (ör. MCP sunucularından gelen tool'lar). */
@@ -191,9 +193,19 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
       maxTurns,
     });
   const extraPrompt = opts.extraSystemPrompt?.trim();
-  const systemPrompt = extraPrompt
-    ? `${baseSystemPrompt}\n\n## Bot profili\n${extraPrompt}`
-    : baseSystemPrompt;
+  const lessonLines = (opts.lessons ?? [])
+    .map((l) => String(l ?? "").trim())
+    .filter((l) => l.length > 0);
+  const lessonsPrompt = lessonLines.length
+    ? `Derslerin:\n${lessonLines.map((l) => `- ${l}`).join("\n")}`
+    : "";
+  const systemPrompt = [
+    baseSystemPrompt,
+    extraPrompt ? `## Bot profili\n${extraPrompt}` : "",
+    lessonsPrompt,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 
   let messages: ChatMessage[] = [
     { role: "system", content: systemPrompt },

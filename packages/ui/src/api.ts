@@ -1,6 +1,7 @@
 import type {
   ActivityInfo,
   ApprovalDecision,
+  BotLesson,
   BotProfileInfo,
   BotProfileInput,
   BotProfileUpdate,
@@ -275,6 +276,21 @@ export const api = {
 
   async deleteBot(id: string): Promise<void> {
     await request(`/api/bots/${encodeURIComponent(id)}`, { method: "DELETE" });
+  },
+
+  async listBotLessons(id: string): Promise<BotLesson[]> {
+    return (
+      await request<{ botId: string; lessons: BotLesson[] }>(
+        `/api/bots/${encodeURIComponent(id)}/lessons`,
+      )
+    ).lessons;
+  },
+
+  async deleteBotLesson(botId: string, lessonId: number): Promise<void> {
+    await request(
+      `/api/bots/${encodeURIComponent(botId)}/lessons/${encodeURIComponent(String(lessonId))}`,
+      { method: "DELETE" },
+    );
   },
 
   async listActivity(): Promise<ActivityInfo[]> {
