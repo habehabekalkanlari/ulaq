@@ -6,7 +6,7 @@
 Skill, hafıza, tool, bot ekibi ve hareketli web arayüzü — hepsi kendi makinenizde.
 
 [![License: 【entity-MIT¦canonical_name=MIT】](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-![Tests](https://img.shields.io/badge/tests-390%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-544%20passing-brightgreen)
 ![Runtime](https://img.shields.io/badge/runtime-Bun-black)
 ![Local First](https://img.shields.io/badge/local--first-yes-blue)
 
@@ -50,6 +50,12 @@ tool yetkisi verebilir, grup sohbetinde `@mention` ile birbirleriyle
 - 18 avatar gövdesi, 5 yüzey (kürklü/parlak/...), renk paleti,
   canlı önizleme
 
+### Harness2 döngüsü
+- **Bot ders defteri (lessons)** — başarısız iş veya kullanıcı düzeltmesinden bot başına kalıcı ders çıkarır; son 10 ders sistem promptuna girer, dersler bot panelinden yönetilir
+- **Kanıt tabanlı yargıç** — dosya, test ve araştırma işlerinde kanıtı diskten, test çıktısından ve kaynaklardan kontrol eder; reddederse sebebiyle bir kez tekrar dener
+- **Öneri kartı** — aynı bot aynı tür hatayı iki kez yaparsa prompt/kural önerisi üretir; kullanıcı onaylamadan uygulanmaz
+- **İzole deneme (probe)** — öneri kartındaki Dene ile iş izole git worktree içinde tekrar çalıştırılır, yargıç sonucu karta yazılır; ana çalışma alanı kirlenmez
+
 ### Browser tool
 - CloakBrowser ile gerçek sayfa açma, okuma, tıklama, form doldurma,
   ekran görüntüsü
@@ -83,3 +89,15 @@ git clone https://github.com/habehabekalkanlari/ulaq.git
 cd ulaq
 bun install
 bun run build
+bun run serve
+```
+
+Geliştirme, sunucu, CLI, test ve tip kontrolü:
+
+```bash
+bun run dev
+bun run serve
+bun run ulaq
+bun run test
+bun run typecheck
+```
