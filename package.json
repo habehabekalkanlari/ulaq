@@ -1,7 +1,7 @@
 {
   "name": "ulaq",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.5.0",
   "workspaces": ["packages/*"],
   "scripts": {
     "dev": "bun run --cwd packages/ui dev",
