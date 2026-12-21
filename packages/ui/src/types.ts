@@ -50,10 +50,21 @@ export interface AssistantItem {
   botName?: string;
   /** Ana model hata/limit verince yedek modele geçildiğine dair not. */
   fallbackNote?: string;
+  /** Geçilen model ücretli mi (adında paid geçiyor mu)? */
+  fallbackPaid?: boolean;
+  /** Yargıç kararları; tekrar denemede ilk red de dahil hepsi görünür. */
+  judgeResults?: JudgeResultItem[];
   /** Bağlam sıkıştırıldığında eklenen bilgi notu (done olayı silmez). */
   compactionNote?: string;
   /** Aynı kullanıcı isteğine ait devam turu: avatar tekrar çizilmez. */
   continuation?: boolean;
+}
+
+export interface JudgeResultItem {
+  approved: boolean;
+  reason: string;
+  final?: boolean;
+  attempt?: number;
 }
 
 export type ChatItem = UserItem | AssistantItem;

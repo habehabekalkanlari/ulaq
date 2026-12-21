@@ -6,7 +6,7 @@
 Skill, hafıza, tool, bot ekibi ve hareketli web arayüzü — hepsi kendi makinenizde.
 
 [![License: 【entity-MIT¦canonical_name=MIT】](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-![Tests](https://img.shields.io/badge/tests-544%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-553%20passing-brightgreen)
 ![Runtime](https://img.shields.io/badge/runtime-Bun-black)
 ![Local First](https://img.shields.io/badge/local--first-yes-blue)
 

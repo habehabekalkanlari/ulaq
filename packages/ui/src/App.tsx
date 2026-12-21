@@ -856,12 +856,24 @@ export default function App() {
                 }));
                 if (ev.artifact) setArtifact(ev.artifact);
                 break;
-              case "model_fallback":
+              case "model_fallback": {
+                const from = typeof ev.from === "string" ? ev.from : "?";
+                const to = typeof ev.to === "string" ? ev.to : "?";
+                const reason =
+                  typeof ev.reason === "string" && ev.reason.trim()
+                    ? ev.reason.trim()
+                    : "";
+                const paid = /paid/i.test(to);
+                const base = paid
+                  ? `⚠ Ücretli modele geçildi: ${from} → ${to}`
+                  : `Yedek modele geçildi: ${from} → ${to}`;
                 updateCurrent((it) => ({
                   ...it,
-                  fallbackNote: `Yedek modele geçildi: ${ev.from} → ${ev.to}`,
+                  fallbackNote: reason ? `${base}. Sebep: ${reason}` : base,
+                  fallbackPaid: paid,
                 }));
                 break;
+              }
               case "context_compacted":
                 updateCurrent((it) => ({
                   ...it,
@@ -922,7 +934,15 @@ export default function App() {
                 }));
                 updateCurrent((it) => ({
                   ...it,
-                  note: `Yargıç: ${ev.approved ? "onaylandı" : "reddedildi"} — ${ev.reason}`,
+                  judgeResults: [
+                    ...(it.judgeResults ?? []),
+                    {
+                      approved: Boolean(ev.approved),
+                      reason: typeof ev.reason === "string" ? ev.reason : "",
+                      final: ev.final !== false,
+                      attempt: typeof ev.attempt === "number" ? ev.attempt : undefined,
+                    },
+                  ],
                 }));
                 break;
               case "done":

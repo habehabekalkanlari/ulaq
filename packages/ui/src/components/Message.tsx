@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { BorderBeam } from "border-beam";
 import { buildHandoffMessage } from "../handoff";
+import Markdown from "../markdown";
 import { artifactForTool, screenshotsForTool, statusLabel, summarizeArgs } from "../history";
 import {
   activityForItem,
@@ -405,7 +406,10 @@ export function AssistantBlock({
           </div>
         )}
         {item.fallbackNote && (
-          <div className="fallback-note" role="status">
+          <div
+            className={`fallback-note${item.fallbackPaid ? " paid" : ""}`}
+            role="status"
+          >
             {item.fallbackNote}
           </div>
         )}
@@ -415,12 +419,26 @@ export function AssistantBlock({
         {item.reasoning && <ReasoningBlock text={item.reasoning} />}
         {(item.text || item.streaming) && (
           <div className="msg-text">
-            {item.text}
+            <Markdown text={item.text} />
             {item.streaming && (
               <span className="cursor" aria-hidden="true">
                 ▍
               </span>
             )}
+          </div>
+        )}
+        {(item.judgeResults ?? []).length > 0 && (
+          <div className="judge-results" aria-label="Yargıç kararları">
+            {(item.judgeResults ?? []).map((judge, idx) => (
+              <div
+                key={idx}
+                className={`judge-badge ${judge.approved ? "approved" : "rejected"}`}
+                role="status"
+              >
+                {judge.approved ? "Yargıç onayladı" : "Yargıç reddetti"}
+                {judge.reason ? ` — ${judge.reason}` : ""}
+              </div>
+            ))}
           </div>
         )}
         {item.text.trim() && !item.streaming && (

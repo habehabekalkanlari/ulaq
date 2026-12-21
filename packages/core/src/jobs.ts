@@ -28,6 +28,11 @@ export interface JobRecord {
   judgeStatus: JudgeStatus | null;
   /** Yargıcın tek cümlelik gerekçesi. */
   judgeReason: string | null;
+  /** Fallback uyarısı: hangi modelden hangi modele geçildi ve sebebi. */
+  fallbackFrom: string | null;
+  fallbackTo: string | null;
+  fallbackReason: string | null;
+  fallbackPaid: boolean;
 }
 
 export interface JobOutputRecord {
@@ -145,7 +150,11 @@ CREATE TABLE IF NOT EXISTS jobs (
   output_summary TEXT,
   error TEXT,
   judge_status TEXT,
-  judge_reason TEXT
+  judge_reason TEXT,
+  fallback_from TEXT,
+  fallback_to TEXT,
+  fallback_reason TEXT,
+  fallback_paid INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_jobs_started ON jobs(started_at DESC);
 CREATE TABLE IF NOT EXISTS job_outputs (
@@ -193,6 +202,10 @@ function mapJob(row: any): JobRecord {
     error: row.error ?? null,
     judgeStatus: (row.judge_status as JudgeStatus | null) ?? null,
     judgeReason: row.judge_reason ?? null,
+    fallbackFrom: row.fallback_from ?? null,
+    fallbackTo: row.fallback_to ?? null,
+    fallbackReason: row.fallback_reason ?? null,
+    fallbackPaid: Boolean(row.fallback_paid),
   };
 }
 
@@ -246,6 +259,18 @@ export class JobStore {
       }
       if (!cols.some((c) => c.name === "judge_reason")) {
         this.db.exec("ALTER TABLE jobs ADD COLUMN judge_reason TEXT");
+      }
+      if (!cols.some((c) => c.name === "fallback_from")) {
+        this.db.exec("ALTER TABLE jobs ADD COLUMN fallback_from TEXT");
+      }
+      if (!cols.some((c) => c.name === "fallback_to")) {
+        this.db.exec("ALTER TABLE jobs ADD COLUMN fallback_to TEXT");
+      }
+      if (!cols.some((c) => c.name === "fallback_reason")) {
+        this.db.exec("ALTER TABLE jobs ADD COLUMN fallback_reason TEXT");
+      }
+      if (!cols.some((c) => c.name === "fallback_paid")) {
+        this.db.exec("ALTER TABLE jobs ADD COLUMN fallback_paid INTEGER NOT NULL DEFAULT 0");
       }
     } catch {
       /* sütun eklenemediyse mevcut şema yeterli olabilir */
@@ -406,6 +431,30 @@ export class JobStore {
         `UPDATE jobs SET status = ?, finished_at = ?, output_summary = ?, error = ? WHERE id = ?`,
       )
       .run(status, finishedAt, outputSummary, error, id);
+    this.indexJob(id);
+    return this.getJob(id);
+  }
+
+  /** Fallback geçişini kalıcı iş kaydına yazar. */
+  setFallback(
+    id: string,
+    input: { from: string; to: string; reason: string },
+  ): JobRecord | null {
+    const current = this.getJob(id);
+    if (!current) return null;
+    this.db
+      .query(
+        `UPDATE jobs
+         SET fallback_from = ?, fallback_to = ?, fallback_reason = ?, fallback_paid = ?
+         WHERE id = ?`,
+      )
+      .run(
+        input.from,
+        input.to,
+        input.reason,
+        /paid/i.test(input.to) ? 1 : 0,
+        id,
+      );
     this.indexJob(id);
     return this.getJob(id);
   }

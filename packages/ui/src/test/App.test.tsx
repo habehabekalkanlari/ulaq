@@ -706,6 +706,77 @@ describe("App", () => {
     await screen.findByText("Yedekten cevap.");
     const status = screen.getByRole("status");
     expect(status.textContent).toContain("Yedek modele geçildi: ana → yedek");
+    expect(status.textContent).toContain("Sebep: ana 429");
+  });
+
+  test("ücretli modele fallback uyarısı daha belirgin gösterilir", async () => {
+    state.scripts.push([
+      { type: "session", sessionId: "s-paid" },
+      { type: "turn_start", turn: 1 },
+      {
+        type: "model_fallback",
+        from: "freepi",
+        to: "sandbase-paid",
+        reason: "sağlayıcı 429",
+        turn: 1,
+      },
+      { type: "text_delta", text: "Ücretli modelden cevap." },
+      { type: "turn_end", turn: 1, finishReason: "stop" },
+      {
+        type: "done",
+        sessionId: "s-paid",
+        text: "Ücretli modelden cevap.",
+        turns: 1,
+        stopReason: "complete",
+      },
+    ]);
+    render(<App />);
+    await screen.findByText("Merhaba. Bugün ne kuralım?");
+    await sendMessage("selam");
+
+    await screen.findByText("Ücretli modelden cevap.");
+    const status = screen.getByRole("status");
+    expect(status.textContent).toContain(
+      "Ücretli modele geçildi: freepi → sandbase-paid. Sebep: sağlayıcı 429",
+    );
+    expect(document.querySelector(".fallback-note.paid")).toBeTruthy();
+  });
+
+  test("yargıç kararı cevabın altında rozet olarak görünür; ilk ret de kalır", async () => {
+    state.scripts.push([
+      { type: "session", sessionId: "s-judge" },
+      { type: "turn_start", turn: 1 },
+      { type: "text_delta", text: "tamamlandı" },
+      { type: "turn_end", turn: 1, finishReason: "stop" },
+      {
+        type: "done",
+        sessionId: "s-judge",
+        text: "tamamlandı",
+        turns: 1,
+        stopReason: "complete",
+      },
+      {
+        type: "judge_result",
+        approved: false,
+        reason: "dosya kanıtı yok",
+        final: false,
+        attempt: 1,
+      },
+      {
+        type: "judge_result",
+        approved: true,
+        reason: "dosya diskte doğrulandı",
+        final: true,
+        attempt: 2,
+      },
+    ]);
+    render(<App />);
+    await screen.findByText("Merhaba. Bugün ne kuralım?");
+    await sendMessage("dosya işi");
+
+    await screen.findByText("tamamlandı");
+    expect(screen.getByText("Yargıç reddetti — dosya kanıtı yok")).toBeTruthy();
+    expect(screen.getByText("Yargıç onayladı — dosya diskte doğrulandı")).toBeTruthy();
   });
 
   test("context_compacted olayı notu gösterir ve done sonrası kalır", async () => {

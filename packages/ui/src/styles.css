@@ -1058,8 +1058,131 @@ button:disabled {
 }
 
 .msg-text {
-  white-space: pre-wrap;
+  white-space: normal;
   word-break: break-word;
+}
+
+.md-content > :first-child {
+  margin-top: 0;
+}
+
+.md-content > :last-child {
+  margin-bottom: 0;
+}
+
+.md-paragraph {
+  margin: 0 0 8px;
+  white-space: pre-wrap;
+}
+
+.md-heading {
+  margin: 10px 0 6px;
+  line-height: 1.3;
+}
+
+.md-h1 {
+  font-size: 1.3em;
+}
+
+.md-h2 {
+  font-size: 1.18em;
+}
+
+.md-h3 {
+  font-size: 1.08em;
+}
+
+.md-list {
+  margin: 4px 0 8px;
+  padding-left: 1.4em;
+}
+
+.md-list li {
+  margin: 2px 0;
+}
+
+.md-inline-code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.08);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.9em;
+}
+
+.md-code-block {
+  margin: 6px 0 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.28);
+  overflow-x: auto;
+  white-space: pre;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.md-code-block code {
+  font: inherit;
+}
+
+.md-table-wrap {
+  margin: 6px 0 10px;
+  overflow-x: auto;
+}
+
+.md-table {
+  border-collapse: collapse;
+  font-size: 12px;
+  min-width: 180px;
+}
+
+.md-table th,
+.md-table td {
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.md-table th {
+  background: rgba(255, 255, 255, 0.05);
+  font-weight: 600;
+}
+
+.md-link {
+  color: #8fb8ff;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.judge-results {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.judge-badge {
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.judge-badge.approved {
+  border-color: rgba(79, 191, 139, 0.45);
+  background: rgba(79, 191, 139, 0.1);
+  color: #88dfb4;
+}
+
+.judge-badge.rejected {
+  border-color: rgba(229, 116, 116, 0.5);
+  background: rgba(229, 116, 116, 0.12);
+  color: #f0a0a0;
 }
 
 .cursor {
@@ -1090,6 +1213,14 @@ button:disabled {
   color: #f3d9a8;
   font-size: 12px;
   line-height: 1.4;
+}
+
+.fallback-note.paid {
+  border-color: rgba(229, 72, 77, 0.75);
+  background: rgba(229, 72, 77, 0.16);
+  color: #ffc2c2;
+  font-weight: 600;
+  box-shadow: 0 0 0 1px rgba(229, 72, 77, 0.18);
 }
 
 .compaction-note {

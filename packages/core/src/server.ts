@@ -163,6 +163,10 @@ export interface ActivityRecord {
   outputSummary?: string;
   judgeStatus?: "onaylandi" | "reddedildi";
   judgeReason?: string;
+  fallbackFrom?: string;
+  fallbackTo?: string;
+  fallbackReason?: string;
+  fallbackPaid?: boolean;
 }
 
 export function startServer(opts: ServerOptions = {}): UlaqServer {
@@ -266,6 +270,10 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
       outputSummary: job.outputSummary ?? undefined,
       judgeStatus: job.judgeStatus ?? undefined,
       judgeReason: job.judgeReason ?? undefined,
+      fallbackFrom: job.fallbackFrom ?? undefined,
+      fallbackTo: job.fallbackTo ?? undefined,
+      fallbackReason: job.fallbackReason ?? undefined,
+      fallbackPaid: job.fallbackPaid || undefined,
     };
   };
 
@@ -897,6 +905,14 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
                   send(ev);
                   continue;
                 }
+                if (ev.type === "model_fallback") {
+                  const updated = jobs.setFallback(actId, {
+                    from: ev.from,
+                    to: ev.to,
+                    reason: ev.reason,
+                  });
+                  if (updated) notifyJob(updated);
+                }
                 if (ev.type === "tool_call_start") {
                   const item: ToolEvidence = {
                     name: ev.name,
@@ -1341,6 +1357,10 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
           error: job.error,
           judgeStatus: job.judgeStatus,
           judgeReason: job.judgeReason,
+          fallbackFrom: job.fallbackFrom,
+          fallbackTo: job.fallbackTo,
+          fallbackReason: job.fallbackReason,
+          fallbackPaid: job.fallbackPaid,
           botStatus: jobs.botStatus(job.bot),
         })),
         activities: records,
