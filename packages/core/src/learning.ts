@@ -7,6 +7,8 @@ import {
   MEMORY_LIMIT,
   MemoryStore,
   USER_LIMIT,
+  memoryFileName,
+  memoryLimit,
   type MemoryKind,
 } from "./memory";
 import { streamCompletion, streamWithFallback, type CompletionRequest } from "./provider";
@@ -89,8 +91,11 @@ export function buildReviewPrompt(input: BuildReviewPromptInput): { system: stri
     `  {"type":"skill_update","name":"existing-name","description":"...","body":"markdown"}`,
     `]}`,
     "Rules:",
-    "- Only durable facts, user preferences, or reusable procedures. Never store secrets, tokens, or passwords.",
-    "- Do not record ephemeral details or things already present in memory/skills.",
+    "- Only durable facts, user preferences, project/environment facts, or reusable procedures. Never store secrets, tokens, or passwords.",
+    "- Do NOT record ephemeral work notes: file-change notes (\"şu dosya değişti\"), \"henüz commit edilmedi\"/pending commit notes, test counts, dated progress/status notes, or temporary words like \"henüz\", \"şu an\", \"şimdilik\".",
+    "- Classification: user facts/preferences/profile → user_add/user_replace/user_rewrite (USER.md). Project/environment/architecture/decision facts → memory_add/memory_replace/memory_rewrite (MEMORY.md).",
+    "- Before adding, compare with the existing MEMORY.md/USER.md; never duplicate a similar line — update the existing line instead.",
+    "- Keep each memory entry as a short durable fact (one line); do not store conversation summaries or progress logs.",
     "- Prefer updating an existing skill over creating a near-duplicate; reuse its exact name.",
     "- Skill names: lowercase letters, digits and hyphens (max 48 chars). Description: one line (<120 chars).",
     `- MEMORY.md limit is ${MEMORY_LIMIT} chars; USER.md limit is ${USER_LIMIT} chars. Keep additions short; if a file is near its limit, use the rewrite action with a compressed version.`,
@@ -239,6 +244,207 @@ function splitKind(type: string): MemoryKind {
   return type.startsWith("user_") ? "user" : "memory";
 }
 
+/** Türkçe karakterleri ASCII'ye indirger; karşılaştırma ve desen eşleşmesi güvenli olsun. */
+function hygieneLower(text: string): string {
+  return String(text ?? "")
+    .replace(/[çÇ]/g, "c")
+    .replace(/[ğĞ]/g, "g")
+    .replace(/[ıİI]/g, "i")
+    .replace(/[öÖ]/g, "o")
+    .replace(/[şŞ]/g, "s")
+    .replace(/[üÜ]/g, "u")
+    .toLowerCase();
+}
+
+function normalizeMemoryEntry(text: string): string {
+  return hygieneLower(text)
+    .replace(/^[-*•\d.)\s]+/, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function memoryEntryTokens(normalized: string): Set<string> {
+  return new Set(normalized.split(" ").filter(Boolean));
+}
+
+/** Geçici iş notu / bayat durum ifadesi kalıcı hafızaya yazılmamalı. */
+export function isEphemeralMemoryNote(content: string): boolean {
+  const raw = String(content ?? "").trim();
+  if (!raw) return true;
+  const lower = hygieneLower(raw);
+  const patterns: RegExp[] = [
+    /\bhenuz\b/,
+    /\bsu an\b/,
+    /\bsu anda\b/,
+    /\bsu asamada\b/,
+    /\bsimdilik\b/,
+    /\bgecici olarak\b/,
+    /\b(commit|push) edilmedi\b/,
+    /\bcommitlenmedi\b/,
+    /\b(commit|push) bekliyor\b/,
+    /\b(su|bu)\s+(dosya|klasor|dizin)\b/,
+    /\b(dosya|dosyasi|dosyalar|klasor|dizin|kod|script|betik|fonksiyon|sinif|bilesen)\b.*\b(degisti|degistirildi|guncellendi|eklendi|silindi|olusturuldu|yazildi|duzeltildi)\b/,
+    /\b(bugun|dun|az once|bu sabah|bu aksam)\b/,
+    /\b\d{1,2}(?:-\d{1,2})?\s+(ocak|subat|mart|nisan|mayis|haziran|temmuz|agustos|eylul|ekim|kasim|aralik)\b/,
+    /\b(ocak|subat|mart|nisan|mayis|haziran|temmuz|agustos|eylul|ekim|kasim|aralik)\s+20\d{2}\b/,
+    /(?:^|\s)20\d{2}-\d{2}-\d{2}(?:\s|$)/,
+    /\b\d{1,2}[./]\d{1,2}[./]20\d{2}\b/,
+    /\b\d+\s*(test|tests|pass|passing|fail|failing)\b/,
+    /\b(test|testler|testi)\b.*\b(sayisi|sonucu|gecti|basarili|kirildi|dustu)\b/,
+    /\b(ilerleme|durum notu|calisma notu|sonraki adim|yapilacak|todo)\b/,
+  ];
+  return patterns.some((re) => re.test(lower));
+}
+
+/** Kullanıcı profili mi, proje/ortam bilgisi mi? Açıkça kullanıcı bilgisiyse USER.md'ye yönlendirir. */
+export function inferMemoryKind(content: string, requested: MemoryKind): MemoryKind {
+  const lower = hygieneLower(content);
+  const projectInfo =
+    /\b(proje|repo|repository|ortam|environment|sunucu|server|veritabani|database|sqlite|bun|node|react|vite|typescript|api|port|klasor|dizin|mimari|framework|kutuphane|bagimlilik|script|saglayici|provider)\b/;
+  if (projectInfo.test(lower)) return "memory";
+  const userInfo =
+    /\b(kullanici|kullanicinin|adi|adim|benim adim|tercih|sever|seviyor|konusuyor|konusur|iletisim|meslek|yas|yasiyor|ilgi|hobi)\b/;
+  if (userInfo.test(lower)) return "user";
+  return requested;
+}
+
+/** İki hafıza satırı aynı/çok benzer mi? */
+export function isSimilarMemoryEntry(a: string, b: string): boolean {
+  const na = normalizeMemoryEntry(a);
+  const nb = normalizeMemoryEntry(b);
+  if (!na || !nb) return false;
+  if (na === nb) return true;
+  const lengthRatio = Math.min(na.length, nb.length) / Math.max(na.length, nb.length);
+  if (lengthRatio < 0.7) return false;
+  if (na.length >= 10 && nb.length >= 10 && (na.includes(nb) || nb.includes(na))) return true;
+  const ta = memoryEntryTokens(na);
+  const tb = memoryEntryTokens(nb);
+  if (ta.size === 0 || tb.size === 0) return false;
+  let common = 0;
+  for (const t of ta) {
+    if (tb.has(t)) common += 1;
+  }
+  const union = ta.size + tb.size - common;
+  return union > 0 && common / union >= 0.78;
+}
+
+function memoryEntries(content: string): string[] {
+  return content
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+}
+
+function formatMemoryEntries(entries: string[]): string {
+  return entries.join("\n\n");
+}
+
+function findSimilarEntryIndex(entries: string[], content: string): number {
+  for (let i = 0; i < entries.length; i++) {
+    if (isSimilarMemoryEntry(entries[i], content)) return i;
+  }
+  return -1;
+}
+
+function writeEntriesWithEviction(
+  memory: MemoryStore,
+  home: string,
+  kind: MemoryKind,
+  entries: string[],
+  protectedIndices: Set<number>,
+): { ok: boolean; changed: boolean; error?: string } {
+  const limit = memoryLimit(kind);
+  const name = memoryFileName(kind);
+  const active = entries.map((text, index) => ({
+    text,
+    keep: protectedIndices.has(index) || text.startsWith("#"),
+  }));
+  const removed: string[] = [];
+  const currentLength = () => formatMemoryEntries(active.map((e) => e.text)).trim().length;
+
+  while (currentLength() > limit) {
+    let removeIndex = active.findIndex((e) => !e.keep && isEphemeralMemoryNote(e.text));
+    if (removeIndex < 0) removeIndex = active.findIndex((e) => !e.keep);
+    if (removeIndex < 0) break;
+    removed.push(active[removeIndex].text);
+    active.splice(removeIndex, 1);
+  }
+
+  const next = formatMemoryEntries(active.map((e) => e.text)).trim();
+  if (next.length > limit) {
+    return {
+      ok: false,
+      changed: false,
+      error: `${name} ${next.length}/${limit} karakter sınırını aşıyor (${next.length - limit} fazla). İçeriği özetleyip kısaltın, sonra action="rewrite" ile sıkıştırın.`,
+    };
+  }
+  if (removed.length > 0) {
+    logError(
+      home,
+      "learning",
+      `${name} sınırı doldu; ayıklanan satırlar: ${removed.join(" | ")}`,
+    );
+  }
+  const res = memory.write(kind, next);
+  if (!res.ok) return { ok: false, changed: false, error: res.error };
+  return { ok: true, changed: true };
+}
+
+function applyHygienicAdd(
+  memory: MemoryStore,
+  home: string,
+  kind: MemoryKind,
+  content: string,
+): { ok: boolean; changed: boolean; error?: string } {
+  const clean = content.replace(/\s+/g, " ").trim();
+  if (!clean || isEphemeralMemoryNote(clean)) return { ok: true, changed: false };
+  const targetKind = inferMemoryKind(clean, kind);
+  const entries = memoryEntries(memory.read(targetKind));
+  const similarIndex = findSimilarEntryIndex(entries, clean);
+  if (similarIndex >= 0) {
+    if (normalizeMemoryEntry(entries[similarIndex]) === normalizeMemoryEntry(clean)) {
+      return { ok: true, changed: false };
+    }
+    entries[similarIndex] = clean;
+    return writeEntriesWithEviction(
+      memory,
+      home,
+      targetKind,
+      entries,
+      new Set([similarIndex]),
+    );
+  }
+  entries.push(clean);
+  return writeEntriesWithEviction(
+    memory,
+    home,
+    targetKind,
+    entries,
+    new Set([entries.length - 1]),
+  );
+}
+
+function applyHygienicRewrite(
+  memory: MemoryStore,
+  home: string,
+  kind: MemoryKind,
+  content: string,
+): { ok: boolean; changed: boolean; error?: string } {
+  const rawEntries = memoryEntries(content).filter((line) => !isEphemeralMemoryNote(line));
+  const entries: string[] = [];
+  for (const line of rawEntries) {
+    const idx = findSimilarEntryIndex(entries, line);
+    if (idx >= 0) {
+      entries[idx] = line;
+    } else {
+      entries.push(line);
+    }
+  }
+  if (entries.length === 0) return { ok: true, changed: false };
+  return writeEntriesWithEviction(memory, home, kind, entries, new Set());
+}
+
 export interface ApplyReviewContext {
   config: UlaqConfig;
   memory: MemoryStore;
@@ -262,11 +468,40 @@ export function applyReviewActions(
       if (action.type.startsWith("memory_") || action.type.startsWith("user_")) {
         const kind = splitKind(action.type);
         const suffix = action.type.slice(action.type.indexOf("_") + 1);
-        let res;
-        if (suffix === "add") res = ctx.memory.add(kind, (action as any).content);
-        else if (suffix === "replace") res = ctx.memory.replace(kind, (action as any).old_text, (action as any).content);
-        else if (suffix === "remove") res = ctx.memory.remove(kind, (action as any).old_text);
-        else res = ctx.memory.write(kind, (action as any).content);
+        if (suffix === "add") {
+          const content = String((action as any).content ?? "");
+          if (isEphemeralMemoryNote(content)) continue;
+          const targetKind = inferMemoryKind(content, kind);
+          const res = applyHygienicAdd(ctx.memory, ctx.config.home, kind, content);
+          if (!res.ok) {
+            errors.push(`${action.type}: ${res.error ?? "yazılamadı"}`);
+          } else if (res.changed) {
+            applied.push(`${action.type}:${targetKind}`);
+          }
+          continue;
+        }
+        if (suffix === "rewrite") {
+          const content = String((action as any).content ?? "");
+          const res = applyHygienicRewrite(ctx.memory, ctx.config.home, kind, content);
+          if (!res.ok) {
+            errors.push(`${action.type}: ${res.error ?? "yazılamadı"}`);
+          } else if (res.changed) {
+            applied.push(`${action.type}:${kind}`);
+          }
+          continue;
+        }
+        if (suffix === "replace") {
+          const content = String((action as any).content ?? "");
+          if (isEphemeralMemoryNote(content)) continue;
+          const res = ctx.memory.replace(kind, (action as any).old_text, content);
+          if (!res.ok) {
+            errors.push(`${action.type}: ${res.error ?? "yazılamadı"}`);
+          } else {
+            applied.push(`${action.type}:${kind}`);
+          }
+          continue;
+        }
+        const res = ctx.memory.remove(kind, (action as any).old_text);
         if (!res.ok) {
           errors.push(`${action.type}: ${res.error ?? "yazılamadı"}`);
         } else {
