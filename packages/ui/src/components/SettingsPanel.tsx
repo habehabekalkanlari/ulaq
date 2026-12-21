@@ -2,8 +2,10 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api } from "../api";
 import type {
   ApprovalMode,
+  BotAddition,
   BotLesson,
   BotProfileInfo,
+  SuggestionKind,
   BotProfileInput,
   BotProfileUpdate,
   ConfigUpdate,
@@ -43,6 +45,10 @@ export interface SettingsPanelProps {
   deleteBot?: (id: string) => Promise<void>;
   listBotLessons?: (id: string) => Promise<BotLesson[]>;
   deleteBotLesson?: (botId: string, lessonId: number) => Promise<void>;
+  listBotAdditions?: (
+    id: string,
+  ) => Promise<{ additions: BotAddition[]; limit: number; full: boolean }>;
+  deleteBotAddition?: (botId: string, additionId: number) => Promise<void>;
   onBotsChange?: (bots: BotProfileInfo[]) => void;
   /** Panel açıldığında gösterilecek sekme (varsayılan: general). */
   initialTab?: string;
@@ -93,6 +99,12 @@ const BOT_COLOR_PRESETS = [
   "#c9ccd1",
   "#8b929c",
 ];
+
+const SUGGESTION_KIND_LABELS: Record<SuggestionKind, string> = {
+  system_prompt: "Sistem promptu",
+  rule: "Kural",
+  tool_description: "Araç açıklaması",
+};
 
 const BOT_APPROVAL_LABEL: Record<ApprovalMode, string> = {
   ask: "Soru sor",
@@ -269,6 +281,8 @@ export default function SettingsPanel({
   deleteBot = api.deleteBot,
   listBotLessons = api.listBotLessons,
   deleteBotLesson = api.deleteBotLesson,
+  listBotAdditions = api.listBotAdditions,
+  deleteBotAddition = api.deleteBotAddition,
   onBotsChange,
   initialTab,
 }: SettingsPanelProps) {
@@ -343,6 +357,8 @@ export default function SettingsPanel({
   const [editingBotId, setEditingBotId] = useState<string | null>(null);
   const [botDraft, setBotDraft] = useState<BotDraft>(emptyBotDraft);
   const [botLessons, setBotLessons] = useState<Record<string, BotLesson[]>>({});
+  const [botAdditions, setBotAdditions] = useState<Record<string, BotAddition[]>>({});
+  const [botAdditionsLimit, setBotAdditionsLimit] = useState<Record<string, number>>({});
 
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -458,6 +474,8 @@ export default function SettingsPanel({
     setEditingBotId(null);
     setBotDraft(emptyBotDraft());
     setBotLessons({});
+    setBotAdditions({});
+    setBotAdditionsLimit({});
     setSaving(false);
     setSaved(false);
     setError(null);
@@ -512,16 +530,31 @@ export default function SettingsPanel({
       .then(async (list) => {
         if (cancelled) return;
         setBots(list);
-        const pairs = await Promise.all(
+        const details = await Promise.all(
           list.map(async (bot) => {
+            let lessons: BotLesson[] = [];
             try {
-              return [bot.id, await listBotLessons(bot.id)] as const;
+              lessons = await listBotLessons(bot.id);
             } catch {
-              return [bot.id, [] as BotLesson[]] as const;
+              lessons = [];
             }
+            let additions: BotAddition[] = [];
+            let limit = 10;
+            try {
+              const res = await listBotAdditions(bot.id);
+              additions = res.additions;
+              limit = res.limit;
+            } catch {
+              additions = [];
+            }
+            return { id: bot.id, lessons, additions, limit } as const;
           }),
         );
-        if (!cancelled) setBotLessons(Object.fromEntries(pairs));
+        if (!cancelled) {
+          setBotLessons(Object.fromEntries(details.map((d) => [d.id, d.lessons])));
+          setBotAdditions(Object.fromEntries(details.map((d) => [d.id, d.additions])));
+          setBotAdditionsLimit(Object.fromEntries(details.map((d) => [d.id, d.limit])));
+        }
       })
       .catch((err) => {
         if (!cancelled) setBotsError((err as Error).message || "Botlar yüklenemedi.");
@@ -911,6 +944,21 @@ export default function SettingsPanel({
       setBotsStatus(`Ders silindi: ${bot.name}`);
     } catch (err) {
       setBotsError((err as Error).message || "Ders silinemedi.");
+    }
+  };
+
+  const handleDeleteBotAddition = async (bot: BotProfileInfo, addition: BotAddition) => {
+    setBotsError(null);
+    setBotsStatus(null);
+    try {
+      await deleteBotAddition(bot.id, addition.id);
+      setBotAdditions((prev) => ({
+        ...prev,
+        [bot.id]: (prev[bot.id] ?? []).filter((a) => a.id !== addition.id),
+      }));
+      setBotsStatus(`Prompt eki kaldırıldı: ${bot.name}`);
+    } catch (err) {
+      setBotsError((err as Error).message || "Prompt eki kaldırılamadı.");
     }
   };
 
@@ -1460,6 +1508,45 @@ export default function SettingsPanel({
                                     aria-label={`Dersi sil: ${lesson.lesson}`}
                                     title="Dersi sil"
                                     onClick={() => void handleDeleteBotLesson(bot, lesson)}
+                                  >
+                                    ×
+                                  </button>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                        <div className="bot-additions" aria-label={`${bot.name} prompt ekleri`}>
+                          <div className="bot-lessons-title">
+                            Prompt ekleri ({(botAdditions[bot.id] ?? []).length}/
+                            {botAdditionsLimit[bot.id] ?? 10})
+                          </div>
+                          {(botAdditions[bot.id] ?? []).length >=
+                            (botAdditionsLimit[bot.id] ?? 10) && (
+                            <div className="bot-additions-full">
+                              Sınır dolu: en fazla {botAdditionsLimit[bot.id] ?? 10} prompt eki
+                              kaydedilebilir; yeni öneri üretilmiyor.
+                            </div>
+                          )}
+                          {(botAdditions[bot.id] ?? []).length === 0 ? (
+                            <div className="bot-lessons-empty">Henüz kabul edilmiş ek yok.</div>
+                          ) : (
+                            <ul className="bot-lessons-list">
+                              {(botAdditions[bot.id] ?? []).map((addition) => (
+                                <li key={addition.id} className="bot-lesson-row">
+                                  <span className="bot-addition-kind">
+                                    {SUGGESTION_KIND_LABELS[addition.kind] ?? addition.kind}
+                                  </span>
+                                  <span className="bot-lesson-text">{addition.text}</span>
+                                  <span className="bot-lesson-date">
+                                    {formatTime(addition.createdAt)}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="icon-btn"
+                                    aria-label={`Prompt ekini kaldır: ${addition.text}`}
+                                    title="Prompt ekini kaldır"
+                                    onClick={() => void handleDeleteBotAddition(bot, addition)}
                                   >
                                     ×
                                   </button>

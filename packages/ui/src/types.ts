@@ -177,6 +177,39 @@ export interface BotProfileInfo {
   status?: BotStatus;
   /** Botun kalıcı ders sayısı (varsa). */
   lessonCount?: number;
+  /** Kabul edilmiş kalıcı prompt eki sayısı (varsa). */
+  additionsCount?: number;
+  additionsLimit?: number;
+  additionsFull?: boolean;
+}
+
+export type SuggestionKind = "system_prompt" | "rule" | "tool_description";
+
+export interface BotSuggestion {
+  id: number;
+  botId: string;
+  botName?: string;
+  kind: SuggestionKind;
+  text: string;
+  rationale: string;
+  failureType: string;
+  sourceJobId: string | null;
+  status: "pending" | "accepted" | "rejected";
+  createdAt: number;
+  decidedAt: number | null;
+  additionsCount?: number;
+  maxAdditions?: number;
+  additionsFull?: boolean;
+}
+
+export interface BotAddition {
+  id: number;
+  botId: string;
+  kind: SuggestionKind;
+  text: string;
+  sourceJobId: string | null;
+  sourceSuggestionId: number | null;
+  createdAt: number;
 }
 
 export interface BotLesson {

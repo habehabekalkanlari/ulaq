@@ -1,8 +1,10 @@
 import type {
   ActivityInfo,
   ApprovalDecision,
+  BotAddition,
   BotLesson,
   BotProfileInfo,
+  BotSuggestion,
   BotProfileInput,
   BotProfileUpdate,
   BotStatus,
@@ -289,6 +291,36 @@ export const api = {
   async deleteBotLesson(botId: string, lessonId: number): Promise<void> {
     await request(
       `/api/bots/${encodeURIComponent(botId)}/lessons/${encodeURIComponent(String(lessonId))}`,
+      { method: "DELETE" },
+    );
+  },
+
+  async listSuggestions(): Promise<BotSuggestion[]> {
+    return (await request<{ suggestions: BotSuggestion[] }>("/api/suggestions")).suggestions ?? [];
+  },
+
+  async acceptSuggestion(id: number): Promise<{ addition: BotAddition }> {
+    return request(
+      `/api/suggestions/${encodeURIComponent(String(id))}/accept`,
+      { method: "POST" },
+    );
+  },
+
+  async rejectSuggestion(id: number): Promise<void> {
+    await request(`/api/suggestions/${encodeURIComponent(String(id))}/reject`, {
+      method: "POST",
+    });
+  },
+
+  async listBotAdditions(
+    id: string,
+  ): Promise<{ additions: BotAddition[]; limit: number; full: boolean }> {
+    return request(`/api/bots/${encodeURIComponent(id)}/additions`);
+  },
+
+  async deleteBotAddition(botId: string, additionId: number): Promise<void> {
+    await request(
+      `/api/bots/${encodeURIComponent(botId)}/additions/${encodeURIComponent(String(additionId))}`,
       { method: "DELETE" },
     );
   },

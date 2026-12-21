@@ -22,6 +22,7 @@ import type {
   AssistantItem,
   BotProfileInfo,
   BotStatus,
+  BotSuggestion,
   ChatItem,
   ConfigUpdate,
   GroupedSearchHit,
@@ -57,6 +58,7 @@ export default function App() {
   const [bots, setBots] = useState<BotProfileInfo[]>([]);
   const [botStatuses, setBotStatuses] = useState<Record<string, BotStatus>>({});
   const [pendingApprovals, setPendingApprovals] = useState<PendingApprovalInfo[]>([]);
+  const [pendingSuggestions, setPendingSuggestions] = useState<BotSuggestion[]>([]);
   const [activeBotId, setActiveBotId] = useState("ulaq");
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [items, setItems] = useState<ChatItem[]>([]);
@@ -151,6 +153,11 @@ export default function App() {
     } catch {
       /* eski sunucu durum ucu yoksa sessizce geç */
     }
+    try {
+      setPendingSuggestions(await api.listSuggestions());
+    } catch {
+      /* eski sunucu öneri ucu yoksa sessizce geç */
+    }
   }, []);
 
   // Sunucu olay akışı: bot durumları ve onay kuyruğu anlık güncellenir.
@@ -162,6 +169,24 @@ export default function App() {
         case "snapshot":
           if (ev.bots && typeof ev.bots === "object") setBotStatuses(ev.bots);
           if (Array.isArray(ev.approvals)) setPendingApprovals(ev.approvals);
+          if (Array.isArray(ev.suggestions)) setPendingSuggestions(ev.suggestions);
+          break;
+        case "suggestion_added":
+          if (ev.suggestion && typeof ev.suggestion.id === "number") {
+            setPendingSuggestions((prev) =>
+              prev.some((s) => s.id === ev.suggestion.id)
+                ? prev
+                : [ev.suggestion, ...prev],
+            );
+          }
+          break;
+        case "suggestions_updated":
+          void api
+            .listSuggestions()
+            .then(setPendingSuggestions)
+            .catch(() => {
+              /* sessizce geç */
+            });
           break;
         case "bot_status":
           if (typeof ev.botId === "string" && typeof ev.status === "string") {
@@ -1037,6 +1062,23 @@ export default function App() {
     [pendingApprovals, applyApprovalToState, refreshLiveState],
   );
 
+  const handleSuggestionDecision = useCallback(async (id: number, accept: boolean) => {
+    setPendingSuggestions((prev) => prev.filter((s) => s.id !== id));
+    try {
+      if (accept) await api.acceptSuggestion(id);
+      else await api.rejectSuggestion(id);
+    } catch (err) {
+      setError(`Öneri kararı uygulanamadı: ${(err as Error).message}`);
+    } finally {
+      void api
+        .listSuggestions()
+        .then(setPendingSuggestions)
+        .catch(() => {
+          /* sessizce geç */
+        });
+    }
+  }, []);
+
   const handleToggleMic = useCallback(() => {
     if (voiceRef.current?.active) {
       stopVoiceSession();
@@ -1127,6 +1169,8 @@ export default function App() {
           botStatuses={botStatuses}
           pendingApprovals={pendingApprovals}
           onApprovalDecision={handleApprovalDecision}
+          pendingSuggestions={pendingSuggestions}
+          onSuggestionDecision={handleSuggestionDecision}
           onClose={() => setSidebarOpen(false)}
         />
 

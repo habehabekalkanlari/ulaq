@@ -4,6 +4,8 @@ import type {
   ActivityInfo,
   BotProfileInfo,
   BotStatus,
+  BotSuggestion,
+  SuggestionKind,
   PendingApprovalInfo,
   SearchResult,
   SessionSummary,
@@ -40,6 +42,10 @@ export interface SidebarProps {
   pendingApprovals?: PendingApprovalInfo[];
   /** Onay listesinden onay/red kararı. */
   onApprovalDecision?: (id: string, approved: boolean, remember?: boolean) => void | Promise<void>;
+  /** Onay bekleyen prompt/kural önerileri. */
+  pendingSuggestions?: BotSuggestion[];
+  /** Öneri kartından kabul/red kararı. */
+  onSuggestionDecision?: (id: number, accept: boolean) => void | Promise<void>;
   /** Bot avatarının uykuya geçmeden önceki boş süre (ms); varsayılan 60s. */
   botIdleMs?: number;
   /** Aktivite sekmesi için canlı iş listesi kaynağı. */
@@ -80,6 +86,12 @@ export const BOT_STATUS_LABEL: Record<BotStatus, string> = {
   hata: "hata",
   bosta: "boş",
   yarim_kaldi: "yarım kaldı",
+};
+
+const SUGGESTION_KIND_LABEL: Record<SuggestionKind, string> = {
+  system_prompt: "Sistem promptu eki",
+  rule: "Kural",
+  tool_description: "Araç açıklaması",
 };
 
 const ACTIVITY_TO_BOT_STATUS: Record<ActivityInfo["status"], BotStatus> = {
@@ -207,6 +219,8 @@ export default function Sidebar({
   botStatuses,
   pendingApprovals,
   onApprovalDecision,
+  pendingSuggestions = [],
+  onSuggestionDecision,
   botIdleMs = 60_000,
   loadActivity,
   activityPollMs = 1500,
@@ -480,6 +494,61 @@ export default function Sidebar({
                     className="approval-btn approval-deny"
                     aria-label={`Reddet: ${label}`}
                     onClick={() => void onApprovalDecision?.(approval.id, false)}
+                  >
+                    Reddet
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {pendingSuggestions.length > 0 && (
+        <div className="suggestion-queue" aria-label="Öneri kuyruğu">
+          <div className="approval-queue-head">
+            <span>Öneri kuyruğu</span>
+            <span className="approval-count">{pendingSuggestions.length}</span>
+          </div>
+          {pendingSuggestions.map((suggestion) => {
+            const botName =
+              suggestion.botName ??
+              bots?.find((b) => b.id === suggestion.botId)?.name ??
+              suggestion.botId;
+            const kindLabel =
+              SUGGESTION_KIND_LABEL[suggestion.kind] ?? suggestion.kind;
+            return (
+              <div
+                key={suggestion.id}
+                className="suggestion-item"
+                data-suggestion-id={suggestion.id}
+              >
+                <div className="suggestion-meta">
+                  <span className="suggestion-bot">{botName}</span>
+                  <span className="suggestion-kind">{kindLabel}</span>
+                </div>
+                <p className="suggestion-text">{suggestion.text}</p>
+                <p className="suggestion-rationale">Gerekçe: {suggestion.rationale}</p>
+                {suggestion.additionsFull && (
+                  <p className="suggestion-limit">
+                    Prompt ekleri sınırı dolu ({suggestion.additionsCount}/
+                    {suggestion.maxAdditions}); yeni öneri üretilmiyor.
+                  </p>
+                )}
+                <div className="suggestion-actions">
+                  <button
+                    type="button"
+                    className="approval-btn approval-approve"
+                    aria-label={`Öneriyi kabul et: ${suggestion.text}`}
+                    onClick={() => void onSuggestionDecision?.(suggestion.id, true)}
+                  >
+                    Kabul
+                  </button>
+                  <button
+                    type="button"
+                    className="approval-btn approval-deny"
+                    aria-label={`Öneriyi reddet: ${suggestion.text}`}
+                    onClick={() => void onSuggestionDecision?.(suggestion.id, false)}
                   >
                     Reddet
                   </button>
