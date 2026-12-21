@@ -1062,6 +1062,37 @@ export default function App() {
     [pendingApprovals, applyApprovalToState, refreshLiveState],
   );
 
+  const handleSuggestionProbe = useCallback(async (id: number) => {
+    setPendingSuggestions((prev) =>
+      prev.map((s) =>
+        s.id === id ? { ...s, probeStatus: "running", probeReason: null } : s,
+      ),
+    );
+    try {
+      const result = await api.probeSuggestion(id);
+      setPendingSuggestions((prev) =>
+        prev.map((s) =>
+          s.id === id
+            ? {
+                ...s,
+                ...result.suggestion,
+                botName: s.botName ?? result.suggestion.botName,
+              }
+            : s,
+        ),
+      );
+    } catch (err) {
+      setError(`Deneme başlatılamadı: ${(err as Error).message}`);
+    } finally {
+      void api
+        .listSuggestions()
+        .then(setPendingSuggestions)
+        .catch(() => {
+          /* sessizce geç */
+        });
+    }
+  }, []);
+
   const handleSuggestionDecision = useCallback(async (id: number, accept: boolean) => {
     setPendingSuggestions((prev) => prev.filter((s) => s.id !== id));
     try {
@@ -1170,6 +1201,7 @@ export default function App() {
           pendingApprovals={pendingApprovals}
           onApprovalDecision={handleApprovalDecision}
           pendingSuggestions={pendingSuggestions}
+          onSuggestionProbe={handleSuggestionProbe}
           onSuggestionDecision={handleSuggestionDecision}
           onClose={() => setSidebarOpen(false)}
         />

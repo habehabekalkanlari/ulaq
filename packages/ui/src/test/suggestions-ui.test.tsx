@@ -71,6 +71,104 @@ test("öneri kartı botu, parçayı, metni, gerekçeyi ve Kabul/Reddet düğmele
   expect(onDecision).toHaveBeenCalledWith(7, false);
 });
 
+test("öneri kartında Dene düğmesi, deneniyor durumu ve yargıç deneme sonucu görünür", () => {
+  const onProbe = mock((_id: number) => {});
+  const base: BotSuggestion = {
+    id: 9,
+    botId: "kodcu",
+    botName: "Kodcu",
+    kind: "rule",
+    text: "Dosyayı doğrula.",
+    rationale: "Dosya hatası iki kez oldu.",
+    failureType: "dosya-kaniti-yok",
+    sourceJobId: "act_1",
+    status: "pending",
+    createdAt: 1000,
+    decidedAt: null,
+    probeStatus: null,
+    probeReason: null,
+  };
+  const props = {
+    sessions: [],
+    currentId: null,
+    open: true,
+    connected: true,
+    onSelect: () => {},
+    onNew: () => {},
+    onDelete: () => {},
+    onSuggestionProbe: onProbe,
+    onSuggestionDecision: () => {},
+  };
+
+  const { rerender } = render(<Sidebar {...props} pendingSuggestions={[base]} />);
+  const probeBtn = screen.getByRole("button", {
+    name: "Öneriyi dene: Dosyayı doğrula.",
+  }) as HTMLButtonElement;
+  expect(probeBtn.disabled).toBe(false);
+  fireEvent.click(probeBtn);
+  expect(onProbe).toHaveBeenCalledWith(9);
+
+  rerender(
+    <Sidebar
+      {...props}
+      pendingSuggestions={[{ ...base, probeStatus: "running" }]}
+    />,
+  );
+  expect(screen.getAllByText("Deneniyor…").length).toBeGreaterThan(0);
+  expect(
+    (screen.getByRole("button", { name: "Öneriyi dene: Dosyayı doğrula." }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
+
+  rerender(
+    <Sidebar
+      {...props}
+      pendingSuggestions={[
+        {
+          ...base,
+          probeStatus: "approved",
+          probeReason: "Denemede dosya diskte oluştu.",
+        },
+      ]}
+    />,
+  );
+  expect(
+    screen.getByText("Denendi: yargıç onayladı — Denemede dosya diskte oluştu."),
+  ).toBeTruthy();
+
+  rerender(
+    <Sidebar
+      {...props}
+      pendingSuggestions={[
+        {
+          ...base,
+          probeStatus: "rejected",
+          probeReason: "Denemede dosya kanıtı yok.",
+        },
+      ]}
+    />,
+  );
+  expect(
+    screen.getByText("Denendi: yargıç reddetti — Denemede dosya kanıtı yok."),
+  ).toBeTruthy();
+
+  rerender(
+    <Sidebar
+      {...props}
+      pendingSuggestions={[
+        {
+          ...base,
+          probeStatus: "error",
+          probeReason: "Ana çalışma alanı temiz değil.",
+        },
+      ]}
+    />,
+  );
+  expect(
+    screen.getByText("Deneme yapılamadı: Ana çalışma alanı temiz değil."),
+  ).toBeTruthy();
+});
+
 test("bot panelinde kalıcı prompt ekleri derslerden ayrı görünür, kaldırılır ve 10 sınırı notu çıkar", async () => {
   const additions: BotAddition[] = Array.from({ length: 10 }, (_, i) => ({
     id: i + 1,

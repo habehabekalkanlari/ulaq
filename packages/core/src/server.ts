@@ -28,6 +28,7 @@ import {
   formatAdditionsPrompt,
   maybePropose,
 } from "./proposer";
+import { runSuggestionProbe } from "./probe";
 import { errorMessage, logError } from "./log";
 import { McpManager, type McpServerStatus } from "./mcp";
 import { parseBotMentions } from "./mentions";
@@ -1393,6 +1394,32 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
 
     if (path === "/api/suggestions" && req.method === "GET") {
       return json({ suggestions: listPendingSuggestions() });
+    }
+
+    const suggestionProbeMatch = /^\/api\/suggestions\/(\d+)\/probe$/.exec(path);
+    if (suggestionProbeMatch && req.method === "POST") {
+      const id = Number(suggestionProbeMatch[1]);
+      const started = suggestionStore.startProbe(id);
+      if (!started.ok) {
+        return errorJson(started.error, started.status);
+      }
+      const suggestion = started.suggestion;
+      broadcast({ type: "suggestions_updated", botId: suggestion.botId });
+      const sourceJob = suggestion.sourceJobId
+        ? jobs.getJob(suggestion.sourceJobId)
+        : null;
+      const outcome = await runSuggestionProbe({
+        config,
+        suggestion,
+        sourceJob,
+        botProfile: getBot(config, suggestion.botId),
+        lessons: lessonStore.recentLessons(suggestion.botId, 10).map((l) => l.lesson),
+        existingAdditions: suggestionStore.listAdditions(suggestion.botId),
+        extraTools: mcp.toolDefs(),
+      });
+      const updated = suggestionStore.finishProbe(id, outcome.status, outcome.reason);
+      broadcast({ type: "suggestions_updated", botId: suggestion.botId });
+      return json({ ok: true, suggestion: updated });
     }
 
     const suggestionDecisionMatch = /^\/api\/suggestions\/(\d+)\/(accept|reject)$/.exec(path);

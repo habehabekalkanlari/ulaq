@@ -44,6 +44,8 @@ export interface SidebarProps {
   onApprovalDecision?: (id: string, approved: boolean, remember?: boolean) => void | Promise<void>;
   /** Onay bekleyen prompt/kural önerileri. */
   pendingSuggestions?: BotSuggestion[];
+  /** Öneri kartından izole deneme başlatma. */
+  onSuggestionProbe?: (id: number) => void | Promise<void>;
   /** Öneri kartından kabul/red kararı. */
   onSuggestionDecision?: (id: number, accept: boolean) => void | Promise<void>;
   /** Bot avatarının uykuya geçmeden önceki boş süre (ms); varsayılan 60s. */
@@ -220,6 +222,7 @@ export default function Sidebar({
   pendingApprovals,
   onApprovalDecision,
   pendingSuggestions = [],
+  onSuggestionProbe,
   onSuggestionDecision,
   botIdleMs = 60_000,
   loadActivity,
@@ -529,6 +532,22 @@ export default function Sidebar({
                 </div>
                 <p className="suggestion-text">{suggestion.text}</p>
                 <p className="suggestion-rationale">Gerekçe: {suggestion.rationale}</p>
+                {suggestion.probeStatus === "running" && (
+                  <p className="suggestion-probe running">Deneniyor…</p>
+                )}
+                {(suggestion.probeStatus === "approved" ||
+                  suggestion.probeStatus === "rejected") && (
+                  <p className={`suggestion-probe ${suggestion.probeStatus}`}>
+                    Denendi: yargıç{" "}
+                    {suggestion.probeStatus === "approved" ? "onayladı" : "reddetti"}
+                    {suggestion.probeReason ? ` — ${suggestion.probeReason}` : ""}
+                  </p>
+                )}
+                {suggestion.probeStatus === "error" && (
+                  <p className="suggestion-probe error">
+                    Deneme yapılamadı: {suggestion.probeReason ?? "bilinmeyen hata"}
+                  </p>
+                )}
                 {suggestion.additionsFull && (
                   <p className="suggestion-limit">
                     Prompt ekleri sınırı dolu ({suggestion.additionsCount}/
@@ -536,6 +555,15 @@ export default function Sidebar({
                   </p>
                 )}
                 <div className="suggestion-actions">
+                  <button
+                    type="button"
+                    className="approval-btn suggestion-probe-btn"
+                    aria-label={`Öneriyi dene: ${suggestion.text}`}
+                    disabled={suggestion.probeStatus === "running"}
+                    onClick={() => void onSuggestionProbe?.(suggestion.id)}
+                  >
+                    {suggestion.probeStatus === "running" ? "Deneniyor…" : "Dene"}
+                  </button>
                   <button
                     type="button"
                     className="approval-btn approval-approve"

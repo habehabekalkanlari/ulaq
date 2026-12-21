@@ -21,6 +21,7 @@ export * from "./jobs";
 export * from "./lessons";
 export * from "./judge";
 export * from "./proposer";
+export * from "./probe";
 export * from "./search";
 export * from "./agent";
 export * from "./tools";

@@ -8,6 +8,7 @@ import { streamCompletion, streamWithFallback, type ProviderFn } from "./provide
 
 export type SuggestionKind = "system_prompt" | "rule" | "tool_description";
 export type SuggestionStatus = "pending" | "accepted" | "rejected";
+export type ProbeStatus = "running" | "approved" | "rejected" | "error";
 
 export interface BotSuggestion {
   id: number;
@@ -20,6 +21,9 @@ export interface BotSuggestion {
   status: SuggestionStatus;
   createdAt: number;
   decidedAt: number | null;
+  probeStatus: ProbeStatus | null;
+  probeReason: string | null;
+  probeAt: number | null;
 }
 
 export interface BotAddition {
@@ -72,7 +76,10 @@ CREATE TABLE IF NOT EXISTS bot_suggestions (
   source_job_id TEXT,
   status TEXT NOT NULL DEFAULT 'pending',
   created_at INTEGER NOT NULL,
-  decided_at INTEGER
+  decided_at INTEGER,
+  probe_status TEXT,
+  probe_reason TEXT,
+  probe_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_bot_suggestions_bot ON bot_suggestions(bot_id, status, created_at DESC);
 CREATE TABLE IF NOT EXISTS bot_additions (
@@ -99,6 +106,9 @@ function mapSuggestion(row: any): BotSuggestion {
     status: row.status as SuggestionStatus,
     createdAt: row.created_at,
     decidedAt: row.decided_at ?? null,
+    probeStatus: (row.probe_status as ProbeStatus | null) ?? null,
+    probeReason: row.probe_reason ?? null,
+    probeAt: row.probe_at ?? null,
   };
 }
 
@@ -186,6 +196,23 @@ export class SuggestionStore {
       }
     }
     this.db.exec(SCHEMA);
+    // Eski öneri veritabanlarına izole deneme sütunlarını ekle.
+    try {
+      const cols = this.db.query("PRAGMA table_info(bot_suggestions)").all() as Array<{
+        name: string;
+      }>;
+      if (!cols.some((c) => c.name === "probe_status")) {
+        this.db.exec("ALTER TABLE bot_suggestions ADD COLUMN probe_status TEXT");
+      }
+      if (!cols.some((c) => c.name === "probe_reason")) {
+        this.db.exec("ALTER TABLE bot_suggestions ADD COLUMN probe_reason TEXT");
+      }
+      if (!cols.some((c) => c.name === "probe_at")) {
+        this.db.exec("ALTER TABLE bot_suggestions ADD COLUMN probe_at INTEGER");
+      }
+    } catch {
+      /* sütun eklenemediyse mevcut şema yeterli olabilir */
+    }
   }
 
   private nextTimestamp(): number {
@@ -400,6 +427,51 @@ export class SuggestionStore {
       suggestion: this.getSuggestion(suggestion.id),
       addition: added.addition,
     };
+  }
+
+  /** İzole denemeyi başlatır; aynı öneri için eşzamanlı ikinci denemeyi engeller. */
+  startProbe(
+    id: number,
+    now?: number,
+  ): { ok: true; suggestion: BotSuggestion } | { ok: false; status: number; error: string } {
+    const suggestion = this.getSuggestion(id);
+    if (!suggestion) return { ok: false, status: 404, error: "Öneri bulunamadı." };
+    if (suggestion.status !== "pending") {
+      return { ok: false, status: 400, error: "Sadece bekleyen öneri denenebilir." };
+    }
+    if (suggestion.probeStatus === "running") {
+      return { ok: false, status: 409, error: "Bu öneri zaten deneniyor." };
+    }
+    const ts = now ?? this.nextTimestamp();
+    const res = this.db
+      .query(
+        `UPDATE bot_suggestions
+         SET probe_status = 'running', probe_reason = NULL, probe_at = ?
+         WHERE id = ? AND status = 'pending'
+           AND COALESCE(probe_status, '') != 'running'`,
+      )
+      .run(ts, suggestion.id);
+    if (res.changes === 0) {
+      return { ok: false, status: 409, error: "Bu öneri zaten deneniyor." };
+    }
+    return { ok: true, suggestion: this.getSuggestion(suggestion.id)! };
+  }
+
+  finishProbe(
+    id: number,
+    status: ProbeStatus,
+    reason: string,
+    now?: number,
+  ): BotSuggestion | null {
+    const suggestion = this.getSuggestion(id);
+    if (!suggestion) return null;
+    const ts = now ?? this.nextTimestamp();
+    this.db
+      .query(
+        "UPDATE bot_suggestions SET probe_status = ?, probe_reason = ?, probe_at = ? WHERE id = ?",
+      )
+      .run(status, sanitizeLessonText(reason), ts, suggestion.id);
+    return this.getSuggestion(suggestion.id);
   }
 
   rejectSuggestion(id: number, now?: number): BotSuggestion | null {

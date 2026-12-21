@@ -3790,3 +3790,29 @@ button:disabled {
   color: var(--text-3);
   white-space: nowrap;
 }
+
+.suggestion-probe {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  color: var(--text-2);
+}
+
+.suggestion-probe.running {
+  color: #e5a84d;
+}
+
+.suggestion-probe.approved {
+  color: #4fbf8b;
+}
+
+.suggestion-probe.rejected,
+.suggestion-probe.error {
+  color: #e57474;
+}
+
+.suggestion-probe-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}

@@ -197,6 +197,9 @@ export interface BotSuggestion {
   status: "pending" | "accepted" | "rejected";
   createdAt: number;
   decidedAt: number | null;
+  probeStatus?: "running" | "approved" | "rejected" | "error" | null;
+  probeReason?: string | null;
+  probeAt?: number | null;
   additionsCount?: number;
   maxAdditions?: number;
   additionsFull?: boolean;

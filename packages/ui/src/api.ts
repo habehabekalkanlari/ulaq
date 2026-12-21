@@ -312,6 +312,12 @@ export const api = {
     });
   },
 
+  async probeSuggestion(id: number): Promise<{ suggestion: BotSuggestion }> {
+    return request(`/api/suggestions/${encodeURIComponent(String(id))}/probe`, {
+      method: "POST",
+    });
+  },
+
   async listBotAdditions(
     id: string,
   ): Promise<{ additions: BotAddition[]; limit: number; full: boolean }> {
