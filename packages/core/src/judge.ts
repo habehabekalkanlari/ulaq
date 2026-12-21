@@ -37,13 +37,23 @@ export interface ResearchEvidence {
   snippet: string;
 }
 
+export interface ToolCallEvidence {
+  name: string;
+  target: string;
+  output: string;
+  isError: boolean;
+}
+
 export interface JobEvidence {
   files: FileEvidence[];
   tests: TestEvidence[];
   research: ResearchEvidence[];
-  tools: Array<{ name: string; summary: string }>;
+  tools: ToolCallEvidence[];
   userDenied: boolean;
 }
+
+/** Tek bir tool çıktısının yargıç promptuna giren azami karakter sayısı. */
+export const TOOL_OUTPUT_LIMIT = 2000;
 
 export interface JobExpectations {
   file: boolean;
@@ -67,8 +77,19 @@ function trLower(text: string): string {
     .toLocaleLowerCase("tr");
 }
 
-const FILE_EXT_RE =
-  /(?:\/|(?:^|[\s"'`]))([A-Za-z0-9_./-]+\.(?:txt|md|json|ts|tsx|js|jsx|mjs|cjs|py|rb|go|rs|java|css|scss|html|vue|svelte|yml|yaml|toml|csv|log|sh|sql|xml|env|ini|conf|lock))(?:$|[\s"'`.,;:)!?])/i;
+const FILE_EXT_ALT =
+  "txt|md|json|ts|tsx|js|jsx|mjs|cjs|py|rb|go|rs|java|css|scss|html|vue|svelte|yml|yaml|toml|csv|log|sh|sql|xml|env|ini|conf|lock";
+
+const FILE_EXT_RE = new RegExp(
+  `(?:\\/|(?:^|[\\s"'\`]))([A-Za-z0-9_./-]+\\.(?:${FILE_EXT_ALT}))(?:$|[\\s"'\`.,;:)!?])`,
+  "i",
+);
+
+// Görev metnindeki dosya yollarını yakalar; mutlak yollarda baştaki "/" korunur.
+const TASK_FILE_RE = new RegExp(
+  `(?:^|[\\s"'\`])((?:(?:~|\\.{1,2})?\\/)?[A-Za-z0-9_./-]+\\.(?:${FILE_EXT_ALT}))(?:$|[\\s"'\`.,;:)!?])`,
+  "gi",
+);
 
 const TEST_COMMAND_RE =
   /\b(pytest|jest|vitest|bun\s+test|npm\s+test|pnpm\s+test|yarn\s+test|go\s+test|cargo\s+test|mocha|ava|make\s+test|phpunit|rspec|dotnet\s+test|mvn\s+test|gradle\s+test)\b/i;
@@ -85,9 +106,27 @@ function isTestFailure(output: string): boolean {
   );
 }
 
+/** Tool çağrısının hedefi: dosya yolu, komut, sorgu ya da URL. */
+export function toolCallTarget(call: ToolEvidence): string {
+  const args = call.args ?? {};
+  for (const key of ["path", "command", "query", "url", "name", "url_or_query"]) {
+    const value = args[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  const compact = JSON.stringify(args ?? {});
+  return compact && compact !== "{}" ? compact.slice(0, 160) : "";
+}
+
+/** Kanıt metnini sınıra göre kırpar; sınır altındaysa metne dokunmaz (aynen kalır). */
+export function clipEvidence(text: string, limit: number): string {
+  const raw = String(text ?? "");
+  if (raw.length <= limit) return raw;
+  return `${raw.slice(0, limit)}\n… (kısaltıldı, toplam ${raw.length} karakter)`;
+}
+
 export function extractTaskFilePaths(task: string): string[] {
   const out: string[] = [];
-  const re = new RegExp(FILE_EXT_RE.source, "gi");
+  const re = new RegExp(TASK_FILE_RE.source, "gi");
   let match: RegExpExecArray | null;
   while ((match = re.exec(task)) !== null) {
     const raw = match[1].replace(/^["'`]+|["'`]+$/g, "");
@@ -163,12 +202,16 @@ export function gatherJobEvidence(input: {
   const files: FileEvidence[] = [];
   const tests: TestEvidence[] = [];
   const research: ResearchEvidence[] = [];
-  const tools: Array<{ name: string; summary: string }> = [];
+  const tools: ToolCallEvidence[] = [];
   let userDenied = false;
 
   const addFile = (item: FileEvidence | null) => {
     if (!item) return;
-    if (!files.some((f) => f.path === item.path && f.exists === item.exists)) {
+    if (
+      !files.some(
+        (f) => f.path === item.path && f.exists === item.exists && f.source === item.source,
+      )
+    ) {
       files.push(item);
     }
   };
@@ -184,7 +227,9 @@ export function gatherJobEvidence(input: {
     }
     tools.push({
       name: call.name,
-      summary: `${call.isError ? "[hata] " : ""}${output.replace(/\s+/g, " ").slice(0, 200)}`,
+      target: toolCallTarget(call),
+      output,
+      isError: Boolean(call.isError),
     });
 
     if (call.name === "write_file" && !call.isError) {
@@ -285,7 +330,8 @@ export function buildJudgePrompt(input: {
   const system = [
     "You are an independent judge for an AI agent job.",
     "You answer only two questions: was the requested outcome actually produced, and what is the concrete evidence?",
-    "Never trust the bot's claim or reasoning. Use ONLY the provided evidence: disk files read back, test command outputs, and research sources.",
+    "Never trust the bot's claim or reasoning. Use ONLY the provided evidence: disk files read back, test command outputs, research sources, and the recorded tool calls (name, target, output).",
+    "The 'Araç çağrıları' section lists every tool call with its name, target and output; the read_file output there is the content actually read.",
     "If the required evidence (file content, test output, or research source) is missing or insufficient, reject.",
     "Return ONLY a JSON object with this shape:",
     '{"approved": true|false, "reason": "tek cümle Türkçe gerekçe"}',
@@ -303,6 +349,17 @@ export function buildJudgePrompt(input: {
     .filter(Boolean)
     .join(", ");
   const evidenceLines: string[] = [];
+  if (input.evidence.tools.length > 0) {
+    evidenceLines.push("### Araç çağrıları (ad, hedef, çıktı)");
+    for (const t of input.evidence.tools) {
+      const out = clipEvidence(t.output, TOOL_OUTPUT_LIMIT);
+      evidenceLines.push(
+        `- ${t.name}${t.isError ? " [hata]" : ""} → ${t.target || "(hedef yok)"}\n${
+          out.trim().length > 0 ? out : "(çıktı yok)"
+        }`,
+      );
+    }
+  }
   if (input.evidence.files.length > 0) {
     evidenceLines.push("### Dosya kanıtları");
     for (const f of input.evidence.files) {
