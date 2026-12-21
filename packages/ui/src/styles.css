@@ -3669,3 +3669,32 @@ button:disabled {
   font-size: 11px;
   white-space: nowrap;
 }
+
+.activity-judge {
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.activity-judge-onaylandi {
+  color: #4fbf8b;
+}
+
+.activity-judge-reddedildi {
+  color: #e57474;
+}
+
+.output-job-judge {
+  margin: 6px 0 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.output-job-judge-onaylandi {
+  color: #4fbf8b;
+}
+
+.output-job-judge-reddedildi {
+  color: #e57474;
+}

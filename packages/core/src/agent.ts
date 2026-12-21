@@ -101,6 +101,8 @@ export interface RunAgentOptions {
   extraSystemPrompt?: string;
   /** Botun kalıcı dersleri; doluysa sistem promptuna "Derslerin:" başlığıyla eklenir. */
   lessons?: string[];
+  /** Yargıç reddinden sonra tekrar denemede modele verilen geri bildirim (kaydedilmez). */
+  retryFeedback?: string;
   /** Bu çalıştırmadaki assistant/tool mesajlarına yazılacak bot profili id'si. */
   botId?: string;
   /** Ek tool tanımları (ör. MCP sunucularından gelen tool'lar). */
@@ -211,6 +213,13 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
     { role: "system", content: systemPrompt },
     ...store.getHistory(sessionId),
   ];
+  const retryText = opts.retryFeedback?.trim();
+  if (retryText) {
+    messages.push({
+      role: "user",
+      content: `## Yargıç reddi\nÖnceki denemen reddedildi: ${retryText}\nBu sefer istenen çıktıyı gerçekten üret ve kanıtla.`,
+    });
+  }
 
   /** Eski turları özetlemek için kısa, toolsuz bir model çağrısı; zincirdeki modelleri sırayla dener. */
   const summarizeOld = async (old: ChatMessage[]): Promise<string> => {

@@ -19,6 +19,7 @@ export * from "./prompt";
 export * from "./sessions";
 export * from "./jobs";
 export * from "./lessons";
+export * from "./judge";
 export * from "./search";
 export * from "./agent";
 export * from "./tools";

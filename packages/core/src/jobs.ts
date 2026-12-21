@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
+import type { JudgeStatus } from "./judge";
 import { makeSnippet } from "./sessions";
 
 export type JobStatus =
@@ -23,6 +24,10 @@ export interface JobRecord {
   finishedAt: number | null;
   outputSummary: string | null;
   error: string | null;
+  /** Yargıç kararı; yargıç koşmadıysa null. */
+  judgeStatus: JudgeStatus | null;
+  /** Yargıcın tek cümlelik gerekçesi. */
+  judgeReason: string | null;
 }
 
 export interface JobOutputRecord {
@@ -46,6 +51,8 @@ export interface CreateJobInput {
   startedAt?: number;
   outputSummary?: string | null;
   error?: string | null;
+  judgeStatus?: JudgeStatus | null;
+  judgeReason?: string | null;
 }
 
 export interface JobStatusPatch {
@@ -136,7 +143,9 @@ CREATE TABLE IF NOT EXISTS jobs (
   started_at INTEGER NOT NULL,
   finished_at INTEGER,
   output_summary TEXT,
-  error TEXT
+  error TEXT,
+  judge_status TEXT,
+  judge_reason TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_jobs_started ON jobs(started_at DESC);
 CREATE TABLE IF NOT EXISTS job_outputs (
@@ -182,6 +191,8 @@ function mapJob(row: any): JobRecord {
     finishedAt: row.finished_at ?? null,
     outputSummary: row.output_summary ?? null,
     error: row.error ?? null,
+    judgeStatus: (row.judge_status as JudgeStatus | null) ?? null,
+    judgeReason: row.judge_reason ?? null,
   };
 }
 
@@ -227,6 +238,18 @@ export class JobStore {
       }
     }
     this.db.exec(SCHEMA);
+    // Eski iş veritabanlarına yargıç sütunlarını ekle.
+    try {
+      const cols = this.db.query("PRAGMA table_info(jobs)").all() as Array<{ name: string }>;
+      if (!cols.some((c) => c.name === "judge_status")) {
+        this.db.exec("ALTER TABLE jobs ADD COLUMN judge_status TEXT");
+      }
+      if (!cols.some((c) => c.name === "judge_reason")) {
+        this.db.exec("ALTER TABLE jobs ADD COLUMN judge_reason TEXT");
+      }
+    } catch {
+      /* sütun eklenemediyse mevcut şema yeterli olabilir */
+    }
     try {
       this.db.exec(FTS_SCHEMA);
       this.ftsAvailable = true;
@@ -320,8 +343,8 @@ export class JobStore {
     const status = input.status ?? "calisiyor";
     this.db
       .query(
-        `INSERT INTO jobs (id, bot, session_id, task, status, started_at, finished_at, output_summary, error)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO jobs (id, bot, session_id, task, status, started_at, finished_at, output_summary, error, judge_status, judge_reason)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -333,6 +356,8 @@ export class JobStore {
         isTerminalJobStatus(status) ? startedAt : null,
         input.outputSummary ?? null,
         input.error ?? null,
+        input.judgeStatus ?? null,
+        input.judgeReason ?? null,
       );
     this.indexJob(id);
     return this.getJob(id)!;
@@ -385,7 +410,18 @@ export class JobStore {
     return this.getJob(id);
   }
 
-  /** Sunucu açılışında yarıda kalmış işleri işaretler; otomatik yeniden başlatmaz. */
+  /** Yargıç kararını kalıcı işe yazar. */
+  setJudgeDecision(id: string, status: JudgeStatus, reason: string): JobRecord | null {
+    const current = this.getJob(id);
+    if (!current) return null;
+    this.db
+      .query("UPDATE jobs SET judge_status = ?, judge_reason = ? WHERE id = ?")
+      .run(status, reason, id);
+    this.indexJob(id);
+    return this.getJob(id);
+  }
+
+  /** Sunucu açılışında yarım kalmış işleri işaretler; otomatik yeniden başlatmaz. */
   recoverInterrupted(now = Date.now()): number {
     const res = this.db
       .query(

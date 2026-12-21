@@ -345,6 +345,8 @@ export interface ActivityInfo {
   durationMs?: number;
   error?: string;
   outputSummary?: string;
+  judgeStatus?: "onaylandi" | "reddedildi";
+  judgeReason?: string;
 }
 
 /** Kalıcı komut çıktısı (terminal aracının çalıştırdığı komut ve çıktısı). */
@@ -446,6 +448,8 @@ export interface JobSearchHit {
   finishedAt: number | null;
   outputSummary: string | null;
   error: string | null;
+  judgeStatus?: "onaylandi" | "reddedildi" | null;
+  judgeReason?: string | null;
 }
 
 export interface OutputSearchHit {

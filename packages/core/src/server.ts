@@ -20,6 +20,7 @@ import { CronScheduler, CronStore, cronFilePath } from "./cron";
 import { SkillUsageStore, runCurator } from "./curator";
 import { JobStore, type BotStatus, type JobRecord, type JobOutputRecord, type JobStatus } from "./jobs";
 import { LessonStore, isLikelyCorrection, learnFromJob } from "./lessons";
+import { judgeJob, shouldJudgeJob, type ToolEvidence } from "./judge";
 import { errorMessage, logError } from "./log";
 import { McpManager, type McpServerStatus } from "./mcp";
 import { parseBotMentions } from "./mentions";
@@ -150,6 +151,8 @@ export interface ActivityRecord {
   durationMs?: number;
   error?: string;
   outputSummary?: string;
+  judgeStatus?: "onaylandi" | "reddedildi";
+  judgeReason?: string;
 }
 
 export function startServer(opts: ServerOptions = {}): UlaqServer {
@@ -246,6 +249,8 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
         job.error ??
         (job.status === "yarim_kaldi" ? "Sunucu yeniden başlatıldığı için iş yarım kaldı" : undefined),
       outputSummary: job.outputSummary ?? undefined,
+      judgeStatus: job.judgeStatus ?? undefined,
+      judgeReason: job.judgeReason ?? undefined,
     };
   };
 
@@ -779,87 +784,233 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
               responder.tools,
             );
 
+            const jobTask = text || store.getSession(sessionId)?.title || session.title;
+            const allCalls: ToolEvidence[] = [];
+            let finalDone: Extract<AgentEvent, { type: "done" }> | undefined;
             let runError: string | undefined;
-            for await (const ev of runAgent({
-              config,
-              store,
-              sessionId,
-              userMessage: index === 0 ? { role: "user", content } : undefined,
-              botId: responder.id,
-              model: rpModel,
-              fallback: rpFallback,
-              memory: rpMemory,
-              skills,
-              tools,
-              extraSystemPrompt: responder.systemPrompt,
-              lessons: botLessons,
-              signal: abortController.signal,
-              autoApprove: body.autoApprove === true || rpApproval === "auto",
-              autoDeny: rpApproval === "deny" && body.autoApprove !== true,
-              approvedTools: allowedForSession(sessionId),
-              approvalTimeoutMs: opts.approvalTimeoutMs,
-              onApproval: (approval) => {
-                if (rpApproval === "deny" && body.autoApprove !== true) {
-                  return Promise.resolve<ApprovalDecision>({ approved: false });
-                }
-                return new Promise<ApprovalDecision>((resolveDecision) => {
-                  const info: PendingApprovalInfo = {
-                    id: approval.id,
-                    sessionId,
-                    botId: responder.id,
-                    botName: responder.name,
-                    jobId: actId,
-                    tool: approval.tool,
-                    args: approval.args,
-                    description: approval.description,
-                    title: text || store.getSession(sessionId)?.title || session.title,
-                    createdAt: Date.now(),
-                  };
-                  localPending.set(approval.id, resolveDecision);
-                  pendingApprovals.set(approval.id, {
-                    ...info,
-                    resolve: (d) => {
-                      localPending.delete(approval.id);
-                      resolveDecision(d);
-                    },
+            let finalJudge: { approved: boolean; reason: string } | undefined;
+            let retryFeedback: string | undefined;
+            let judgeRequired: boolean | undefined;
+            let attempt = 0;
+
+            while (attempt < 2) {
+              const attemptCalls: ToolEvidence[] = [];
+              const callById = new Map<string, ToolEvidence>();
+              let doneEv: Extract<AgentEvent, { type: "done" }> | undefined;
+              let errMsg: string | undefined;
+
+              const extraPrompt = [
+                responder.systemPrompt,
+                attempt > 0 && retryFeedback
+                  ? `## Yargıç reddi\n${retryFeedback}`
+                  : "",
+              ]
+                .filter(Boolean)
+                .join("\n\n");
+
+              for await (const ev of runAgent({
+                config,
+                store,
+                sessionId,
+                userMessage: index === 0 && attempt === 0 ? { role: "user", content } : undefined,
+                botId: responder.id,
+                model: rpModel,
+                fallback: rpFallback,
+                memory: rpMemory,
+                skills,
+                tools,
+                extraSystemPrompt: extraPrompt,
+                lessons: botLessons,
+                retryFeedback: attempt > 0 ? retryFeedback : undefined,
+                signal: abortController.signal,
+                autoApprove: body.autoApprove === true || rpApproval === "auto",
+                autoDeny: rpApproval === "deny" && body.autoApprove !== true,
+                approvedTools: allowedForSession(sessionId),
+                approvalTimeoutMs: opts.approvalTimeoutMs,
+                onApproval: (approval) => {
+                  if (rpApproval === "deny" && body.autoApprove !== true) {
+                    return Promise.resolve<ApprovalDecision>({ approved: false });
+                  }
+                  return new Promise<ApprovalDecision>((resolveDecision) => {
+                    const info: PendingApprovalInfo = {
+                      id: approval.id,
+                      sessionId,
+                      botId: responder.id,
+                      botName: responder.name,
+                      jobId: actId,
+                      tool: approval.tool,
+                      args: approval.args,
+                      description: approval.description,
+                      title: text || store.getSession(sessionId)?.title || session.title,
+                      createdAt: Date.now(),
+                    };
+                    localPending.set(approval.id, resolveDecision);
+                    pendingApprovals.set(approval.id, {
+                      ...info,
+                      resolve: (d) => {
+                        localPending.delete(approval.id);
+                        resolveDecision(d);
+                      },
+                    });
+                    broadcast({ type: "approval_added", approval: info });
                   });
-                  broadcast({ type: "approval_added", approval: info });
-                });
-              },
-            })) {
-              if (ev.type === "done") {
-                lastDone = ev;
-                totalTurns += ev.turns;
-                if (ev.stopReason === "aborted") anyAborted = true;
-                const aborted = ev.stopReason === "aborted";
-                const summary =
-                  typeof ev.text === "string" && ev.text.trim()
-                    ? ev.text.trim().slice(0, 500)
-                    : aborted
-                      ? "durduruldu"
-                      : undefined;
-                finishActivity(
-                  actId,
-                  aborted ? "error" : "done",
-                  aborted ? "durduruldu" : undefined,
-                  store.getSession(sessionId)?.title,
-                  summary,
-                );
-                activeActivityId = undefined;
-                if (total === 1) {
-                  send(ev);
-                } else {
-                  send({ ...ev, type: "bot_done", botId: responder.id });
+                },
+              })) {
+                if (ev.type === "done") {
+                  doneEv = ev;
+                  continue;
                 }
+                if (ev.type === "error") {
+                  errMsg = ev.message;
+                  send(ev);
+                  continue;
+                }
+                if (ev.type === "tool_call_start") {
+                  const item: ToolEvidence = {
+                    name: ev.name,
+                    args: ev.args ?? {},
+                    output: "",
+                    isError: false,
+                  };
+                  callById.set(ev.id, item);
+                  attemptCalls.push(item);
+                } else if (ev.type === "tool_result") {
+                  let item = callById.get(ev.id);
+                  if (!item) {
+                    item = { name: ev.name, args: {}, output: "", isError: false };
+                    callById.set(ev.id, item);
+                    attemptCalls.push(item);
+                  }
+                  item.output = typeof ev.output === "string" ? ev.output : String(ev.output ?? "");
+                  item.isError = Boolean(ev.isError);
+                }
+                send(ev);
+              }
+
+              allCalls.push(...attemptCalls);
+              if (doneEv) totalTurns += doneEv.turns;
+
+              if (abortController.signal.aborted) {
+                anyAborted = true;
+                finalDone = doneEv;
+                break;
+              }
+              if (errMsg || !doneEv) {
+                runError = errMsg ?? "model yanıtı tamamlanmadı";
+                finalDone = undefined;
+                break;
+              }
+
+              finalDone = doneEv;
+              if (doneEv.stopReason === "aborted") {
+                anyAborted = true;
+                break;
+              }
+
+              const claim = typeof doneEv.text === "string" ? doneEv.text : "";
+              if (judgeRequired === undefined) {
+                judgeRequired = shouldJudgeJob({
+                  task: jobTask,
+                  calls: attemptCalls,
+                  claim,
+                  cwd: config.cwd,
+                });
+              }
+              if (!judgeRequired) break;
+
+              const judgment = await judgeJob({
+                config,
+                task: jobTask,
+                claim,
+                cwd: config.cwd,
+                calls: allCalls,
+                model: rpModel,
+                fallback: rpFallback,
+              });
+              finalJudge = { approved: judgment.approved, reason: judgment.reason };
+              const judged = jobs.setJudgeDecision(
+                actId,
+                judgment.approved ? "onaylandi" : "reddedildi",
+                judgment.reason,
+              );
+              if (judged) notifyJob(judged);
+
+              if (judgment.approved) break;
+              if (attempt === 0) {
+                send({
+                  type: "judge_result",
+                  approved: false,
+                  reason: judgment.reason,
+                  attempt: 1,
+                  final: false,
+                  botId: responder.id,
+                });
+                retryFeedback = judgment.reason;
+                attempt += 1;
                 continue;
               }
-              if (ev.type === "error") runError = ev.message;
-              send(ev);
+              break;
             }
+
             if (abortController.signal.aborted) {
               anyAborted = true;
               break;
             }
+
+            const unfinishedCollect = jobs.getJob(actId);
+            if (!unfinishedCollect) {
+              /* iş kaydı silinmişse akış devam eder */
+            }
+            const rejected = Boolean(finalJudge && !finalJudge.approved);
+            if (rejected) {
+              const updated = jobs.setStatus(actId, "yarim_kaldi", {
+                error: finalJudge!.reason,
+                outputSummary:
+                  typeof finalDone?.text === "string" && finalDone.text.trim()
+                    ? finalDone.text.trim().slice(0, 500)
+                    : unfinishedCollect?.outputSummary,
+                finishedAt: Date.now(),
+              });
+              if (updated) notifyJob(updated);
+            } else if (finalDone) {
+              const aborted = finalDone.stopReason === "aborted";
+              const summary =
+                typeof finalDone.text === "string" && finalDone.text.trim()
+                  ? finalDone.text.trim().slice(0, 500)
+                  : aborted
+                    ? "durduruldu"
+                    : undefined;
+              finishActivity(
+                actId,
+                aborted ? "error" : "done",
+                aborted ? "durduruldu" : undefined,
+                store.getSession(sessionId)?.title,
+                summary,
+              );
+            } else if (!runError) {
+              finishActivity(actId, "error", "model yanıtı tamamlanmadı");
+            }
+            activeActivityId = undefined;
+
+            if (finalDone) {
+              lastDone = finalDone;
+              if (total === 1) {
+                send(finalDone);
+              } else {
+                send({ ...finalDone, type: "bot_done", botId: responder.id });
+              }
+            }
+            if (finalJudge) {
+              send({
+                type: "judge_result",
+                approved: finalJudge.approved,
+                reason: finalJudge.reason,
+                attempt: attempt + 1,
+                final: true,
+                botId: responder.id,
+              });
+            }
+
             const finishedJob = jobs.getJob(actId);
             const jobFailed = Boolean(
               finishedJob &&
@@ -886,6 +1037,7 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
                   failed: jobFailed,
                   error: sourceError,
                   correction: correction?.text ?? null,
+                  rejectionReason: rejected ? finalJudge!.reason : null,
                   model: rpModel,
                   fallback: rpFallback,
                 });
@@ -1126,6 +1278,8 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
           outputSummary: job.outputSummary ?? "",
           ciktiOzeti: job.outputSummary ?? "",
           error: job.error,
+          judgeStatus: job.judgeStatus,
+          judgeReason: job.judgeReason,
           botStatus: jobs.botStatus(job.bot),
         })),
         activities: records,

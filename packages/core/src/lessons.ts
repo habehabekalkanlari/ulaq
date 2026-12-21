@@ -67,12 +67,18 @@ function lessonTokens(normalized: string): Set<string> {
   );
 }
 
-/** İki dersin aynı ya da çok benzer olup olmadığını söyler (kelime Jaccard benzerliği). */
+/**
+ * İki dersin neredeyse aynı olup olmadığını söyler; farklı dersler yeni satır olur.
+ * Sadece normalize metin eşitse ya da kelime Jaccard benzerliği çok yüksekse (>= 0.85)
+ * ve uzunluklar yakınsa güncelleme sayılır.
+ */
 export function isSimilarLesson(a: string, b: string): boolean {
   const na = normalizeLessonText(a);
   const nb = normalizeLessonText(b);
   if (!na || !nb) return false;
   if (na === nb) return true;
+  const lengthRatio = Math.min(na.length, nb.length) / Math.max(na.length, nb.length);
+  if (lengthRatio < 0.8) return false;
   if (na.length >= 12 && nb.length >= 12 && (na.includes(nb) || nb.includes(na))) return true;
   const ta = lessonTokens(na);
   const tb = lessonTokens(nb);
@@ -82,7 +88,7 @@ export function isSimilarLesson(a: string, b: string): boolean {
     if (tb.has(t)) common += 1;
   }
   const union = ta.size + tb.size - common;
-  return union > 0 && common / union >= 0.6;
+  return union > 0 && common / union >= 0.85;
 }
 
 /** Tek cümlelik ders metnini temizler: satır sonu, madde işareti, tırnak ve fazla boşluk. */
@@ -94,7 +100,7 @@ export function sanitizeLessonText(raw: string): string {
     .find((line) => line.length > 0) ?? "";
   text = text
     .replace(/^[-*•\d.)\s]+/, "")
-    .replace(/^(ders|lesson|not|not\s*:)\s*[:：-]?\s*/i, "")
+    .replace(/^(?:ders|lesson|not)\s*[:：-]\s*/i, "")
     .replace(/^["'“”‘’`]+|["'“”‘’`]+$/g, "")
     .replace(/\s+/g, " ")
     .trim();
@@ -238,6 +244,8 @@ export interface GenerateLessonInput {
   error?: string | null;
   outputSummary?: string | null;
   correction?: string | null;
+  /** Yargıç reddiyse tek cümlelik red sebebi; ders doğrudan buna dayanır. */
+  rejectionReason?: string | null;
   failed?: boolean;
   existingLessons?: string[];
   model?: string;
@@ -248,7 +256,11 @@ export interface GenerateLessonInput {
 function fallbackLesson(input: GenerateLessonInput): string {
   const task = (input.task || "iş").replace(/\s+/g, " ").trim().slice(0, 100);
   const correction = (input.correction ?? "").replace(/\s+/g, " ").trim().slice(0, 140);
+  const rejection = (input.rejectionReason ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
   const error = (input.error ?? "").replace(/\s+/g, " ").trim().slice(0, 140);
+  if (rejection) {
+    return sanitizeLessonText(rejection);
+  }
   if (correction) {
     return sanitizeLessonText(
       `Kullanıcı düzeltmesi: "${correction}" — benzer işlerde bu düzeltmeyi baştan uygula.`,
@@ -280,6 +292,7 @@ function buildLessonMessages(input: GenerateLessonInput): { system: string; user
     input.error ? `Hata: ${input.error}` : "",
     input.outputSummary ? `Çıktı özeti: ${input.outputSummary.slice(0, 500)}` : "",
     input.correction ? `Kullanıcı düzeltmesi: ${input.correction}` : "",
+    input.rejectionReason ? `Yargıç red sebebi: ${input.rejectionReason}` : "",
     `Mevcut dersler:\n${existing}`,
   ]
     .filter(Boolean)
@@ -332,6 +345,7 @@ export interface LearnFromJobInput {
   failed: boolean;
   error?: string | null;
   correction?: string | null;
+  rejectionReason?: string | null;
   model?: string;
   fallback?: string[];
   provider?: ProviderFn;
@@ -341,7 +355,7 @@ export interface LearnFromJobInput {
 export async function learnFromJob(
   input: LearnFromJobInput,
 ): Promise<AddLessonResult | null> {
-  if (!input.failed && !input.correction) return null;
+  if (!input.failed && !input.correction && !input.rejectionReason) return null;
   const existing = input.store.listLessons(input.botId, 50).map((l) => l.lesson);
   const text = await generateLesson({
     config: input.config,
@@ -352,6 +366,7 @@ export async function learnFromJob(
     error: input.error ?? input.job.error ?? null,
     outputSummary: input.job.outputSummary ?? null,
     correction: input.correction ?? null,
+    rejectionReason: input.rejectionReason ?? null,
     failed: input.failed,
     existingLessons: existing,
     model: input.model,

@@ -555,6 +555,15 @@ export default function Sidebar({
                   <span className="activity-meta">
                     başlangıç {formatActivityTime(a.startedAt)} · {formatDuration(duration)}
                   </span>
+                  {a.judgeStatus && (
+                    <span
+                      className={`activity-judge activity-judge-${a.judgeStatus}`}
+                      title={a.judgeReason ?? undefined}
+                    >
+                      Yargıç: {a.judgeStatus === "onaylandi" ? "onaylandı" : "reddedildi"}
+                      {a.judgeReason ? ` — ${a.judgeReason}` : ""}
+                    </span>
+                  )}
                   {a.error && <span className="activity-detail">{a.error}</span>}
                 </button>
               );

@@ -885,6 +885,21 @@ export default function App() {
                   ),
                 }));
                 break;
+              case "judge_result":
+                setBotStatuses((prev) => ({
+                  ...prev,
+                  [currentBotId]:
+                    ev.final && !ev.approved
+                      ? "yarim_kaldi"
+                      : ev.approved
+                        ? "bitti"
+                        : prev[currentBotId] ?? "calisiyor",
+                }));
+                updateCurrent((it) => ({
+                  ...it,
+                  note: `Yargıç: ${ev.approved ? "onaylandı" : "reddedildi"} — ${ev.reason}`,
+                }));
+                break;
               case "done":
                 setBotStatuses((prev) => ({
                   ...prev,

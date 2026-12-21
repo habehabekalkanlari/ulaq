@@ -66,14 +66,52 @@ describe("LessonStore: kalıcı bot ders defteri", () => {
 
     const similar = lessons.addLesson(
       "kodcu",
-      "Terminal komutundan önce dosya yolunu ve hedef klasörü mutlaka doğrula.",
+      "Terminal komutundan önce tüm dosya yolunu doğrula.",
       "job_2",
     );
     expect(similar?.action).toBe("updated");
     expect(similar?.lesson.id).toBe(first!.lesson.id);
     expect(lessons.listLessons("kodcu")).toHaveLength(1);
     expect(lessons.listLessons("kodcu")[0].sourceJobId).toBe("job_2");
-    expect(lessons.listLessons("kodcu")[0].lesson).toContain("hedef klasörü");
+    expect(lessons.listLessons("kodcu")[0].lesson).toContain("tüm");
+    lessons.close();
+  });
+
+  test("iki farklı ders iki satır olur; aynı ders tekrarı tek satırda kalır", () => {
+    const lessons = new LessonStore(join(home, "ulaq.db"));
+    const disk = lessons.addLesson(
+      "kodcu",
+      "Dosyayı yazmadan önce hedef diskte boş alan olup olmadığını kontrol et.",
+      "job_1",
+      1000,
+    );
+    expect(disk?.action).toBe("added");
+
+    const verify = lessons.addLesson(
+      "kodcu",
+      "Dosyayı doğrulamadan tamamlandı deme.",
+      "job_2",
+      2000,
+    );
+    expect(verify?.action).toBe("added");
+    expect(verify?.lesson.id).not.toBe(disk!.lesson.id);
+    expect(lessons.listLessons("kodcu")).toHaveLength(2);
+    expect(lessons.listLessons("kodcu").map((l) => l.lesson)).toEqual(
+      expect.arrayContaining([
+        "Dosyayı yazmadan önce hedef diskte boş alan olup olmadığını kontrol et.",
+        "Dosyayı doğrulamadan tamamlandı deme.",
+      ]),
+    );
+
+    const repeat = lessons.addLesson(
+      "kodcu",
+      "Dosyayı doğrulamadan tamamlandı deme!",
+      "job_3",
+      3000,
+    );
+    expect(repeat?.action).toBe("unchanged");
+    expect(lessons.listLessons("kodcu")).toHaveLength(2);
+    expect(lessons.listLessons("kodcu")[0]!.id).toBe(verify!.lesson.id);
     lessons.close();
   });
 
@@ -120,6 +158,12 @@ describe("LessonStore: kalıcı bot ders defteri", () => {
     expect(isSimilarLesson("Dosyayı okumadan yazma.", "Ağ isteğini yinelemeden önce bekle.")).toBe(
       false,
     );
+    expect(
+      isSimilarLesson(
+        "Dosyayı yazmadan önce hedef diskte boş alan olup olmadığını kontrol et.",
+        "Dosyayı doğrulamadan tamamlandı deme.",
+      ),
+    ).toBe(false);
     expect(isLikelyCorrection("hayır, bunu değil diğer dosyayı düzelt")).toBe(true);
     expect(isLikelyCorrection("yanlış oldu, tekrar yap")).toBe(true);
     expect(isLikelyCorrection("dosyayı oluştur ve testleri çalıştır")).toBe(false);
@@ -231,8 +275,8 @@ describe("sunucu: iş sonrası ders, prompta ekleme, bot ayrımı ve silme", () 
 
     // 2) Sonraki başarılı Kodcu işi: sistem promptunda ders var.
     const beforeKodcu = mock.requests.length;
-    mock.setTurns([{ text: "dosya kaydedildi" }]);
-    const res2 = await post("/api/chat", { message: "küçük dosyayı kaydet", botId: "kodcu" });
+    mock.setTurns([{ text: "kısa cevap tamam" }]);
+    const res2 = await post("/api/chat", { message: "kısa cevap ver", botId: "kodcu" });
     const events2 = await readSse(res2);
     expect(events2.some((e) => e.type === "done")).toBe(true);
     const kodcuSystem = String(mock.requests[beforeKodcu].messages[0].content);
@@ -243,8 +287,8 @@ describe("sunucu: iş sonrası ders, prompta ekleme, bot ayrımı ve silme", () 
 
     // 3) Araştırmacı'nın promptunda Kodcu'nun dersi olmaz.
     const beforeArastirmaci = mock.requests.length;
-    mock.setTurns([{ text: "araştırma tamam" }]);
-    const res3 = await post("/api/chat", { message: "konuyu araştır", botId: "arastirmaci" });
+    mock.setTurns([{ text: "anlatım tamam" }]);
+    const res3 = await post("/api/chat", { message: "konuyu anlat", botId: "arastirmaci" });
     const events3 = await readSse(res3);
     expect(events3.some((e) => e.type === "done")).toBe(true);
     const arastirmaciSystem = String(mock.requests[beforeArastirmaci].messages[0].content);
@@ -317,11 +361,11 @@ describe("sunucu: iş sonrası ders, prompta ekleme, bot ayrımı ve silme", () 
 
     mock.setTurns([
       { error: "zaman aşımı" },
-      { text: "Ağ isteğinde zaman aşımına karşı tekrar deneme sayısını ve bekleme süresini sınırla." },
+      { text: "Ağ isteğinde zaman aşımına karşı tekrar deneme sayısını kesinlikle sınırla." },
     ]);
     await readSse(await post("/api/chat", { message: "üçüncü istek", botId: "hata-avcisi" }));
     listed = (await (await fetch(url + "/api/bots/hata-avcisi/lessons")).json()).lessons;
     expect(listed).toHaveLength(1);
-    expect(listed[0].lesson).toContain("bekleme süresini");
+    expect(listed[0].lesson).toContain("kesinlikle");
   });
 });

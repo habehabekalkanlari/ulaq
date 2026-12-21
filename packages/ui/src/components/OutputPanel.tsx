@@ -182,6 +182,14 @@ export default function OutputPanel({
               {focusedJob.snippet && (
                 <p className="output-job-snippet">{stripMarks(focusedJob.snippet)}</p>
               )}
+              {focusedJob.judgeStatus && (
+                <p
+                  className={`output-job-judge output-job-judge-${focusedJob.judgeStatus}`}
+                >
+                  Yargıç: {focusedJob.judgeStatus === "onaylandi" ? "onaylandı" : "reddedildi"}
+                  {focusedJob.judgeReason ? ` — ${focusedJob.judgeReason}` : ""}
+                </p>
+              )}
               {focusedJob.error && (
                 <p className="output-job-error">{focusedJob.error}</p>
               )}

@@ -37,6 +37,8 @@ export interface JobSearchItem {
   finishedAt: number | null;
   outputSummary: string | null;
   error: string | null;
+  judgeStatus: JobRecord["judgeStatus"];
+  judgeReason: JobRecord["judgeReason"];
 }
 
 export interface OutputSearchItem {
@@ -217,6 +219,8 @@ export function searchAll(input: SearchAllInput): GroupedSearchResult {
     finishedAt: job.finishedAt,
     outputSummary: job.outputSummary,
     error: job.error,
+    judgeStatus: job.judgeStatus,
+    judgeReason: job.judgeReason,
   }));
 
   const outputHits = jobs.searchOutputs(trimmed, limit);
