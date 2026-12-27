@@ -13,6 +13,25 @@ import { currencyTool } from "./currency";
 import { timeTool } from "./time";
 import { systemStatusTool } from "./system";
 import { quickNoteTool } from "./notes";
+import { agentReachTool } from "./agent-reach";
+
+/**
+ * Sadece belirli bot profillerine atanabilen araçlar: araç adı -> izinli bot id'leri.
+ * Bu araçlar "*" wildcard'ına dahil edilmez; profile açıkça yazılmalıdır.
+ */
+export const PROFILE_ONLY_TOOLS: Readonly<Record<string, readonly string[]>> = {
+  agent_reach: ["arastirmaci"],
+};
+
+export function isProfileOnlyTool(name: string): boolean {
+  return Object.hasOwn(PROFILE_ONLY_TOOLS, name);
+}
+
+/** Profil-only araç yalnızca izinli bot id'sine atanabilir; diğer araçlar herkese açıktır. */
+export function isToolAllowedForBot(name: string, botId: string): boolean {
+  if (!Object.hasOwn(PROFILE_ONLY_TOOLS, name)) return true;
+  return PROFILE_ONLY_TOOLS[name].includes(botId);
+}
 
 export interface ToolRegistryOptions {
   memory: MemoryStore;
@@ -38,6 +57,7 @@ export function createToolRegistry(opts: ToolRegistryOptions): ToolDef[] {
     createSkillViewTool(opts.skills, opts.onSkillUse),
     createCronTool(),
     createSettingsTool(),
+    agentReachTool,
   ];
   // Tarayıcı backend'i seçili değilse tool'lar registry'ye hiç eklenmez.
   // Ekran görüntüsü ayrı izinle kapatılabilir; kapalıyken tool listede görünmez.
@@ -70,6 +90,7 @@ export function allToolNames(): string[] {
     "cron",
     "settings",
     "delegate_task",
+    "agent_reach",
   ];
   // Browser tool'ları da olası tool'lar arasında sayılır (backend kapalı olsa bile profilde seçilebilir).
   const browserTools = [
@@ -100,9 +121,12 @@ export {
   browserLicenseKey,
 } from "../browser";
 
-/** Bot profilinin izin verdiği tool listesine göre süzer; "*" tüm tool'ları açar. */
+/**
+ * Bot profilinin izin verdiği tool listesine göre süzer. "*" tüm tool'ları açar;
+ * profil-only tool'lar (ör. agent_reach) wildcard'a dahil değildir, açıkça yazılmalıdır.
+ */
 export function filterToolsForProfile(tools: ToolDef[], allowed: string[]): ToolDef[] {
-  if (allowed.includes("*")) return tools;
+  if (allowed.includes("*")) return tools.filter((t) => !isProfileOnlyTool(t.name));
   const set = new Set(allowed);
   return tools.filter((t) => set.has(t.name));
 }

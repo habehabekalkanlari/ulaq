@@ -9,7 +9,7 @@ import { loadRoles, type RoleDef } from "./roles";
 import { SessionStore } from "./sessions";
 import { scanSkills, type SkillEntry } from "./skills";
 import { getBrowserManager } from "./browser";
-import { createToolRegistry } from "./tools";
+import { createToolRegistry, isProfileOnlyTool } from "./tools";
 import type { SubagentUiEvent, ToolDef, ToolResult } from "./types";
 
 export const SUBAGENT_MAX_TURNS = 15;
@@ -129,7 +129,8 @@ export async function runSubagent(opts: RunSubagentOptions): Promise<RunSubagent
     (t) =>
       (t.name !== "memory" || Boolean(profile)) &&
       t.name !== "settings" &&
-      (allowed.has("*") || allowed.has(t.name)),
+      // "*" wildcard'ı profil-only tool'ları açmaz; profile açıkça yazılması gerekir.
+      (allowed.has(t.name) || (allowed.has("*") && !isProfileOnlyTool(t.name))),
   );
 
   const store = new SessionStore(":memory:");

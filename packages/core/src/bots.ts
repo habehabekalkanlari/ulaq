@@ -11,7 +11,7 @@ import { parse, stringify } from "yaml";
 import type { ApprovalMode, UlaqConfig } from "./config";
 import { MemoryStore } from "./memory";
 import { loadRoles, type RoleDef } from "./roles";
-import { allToolNames } from "./tools";
+import { allToolNames, isToolAllowedForBot, PROFILE_ONLY_TOOLS } from "./tools";
 
 /** bot-avatars paketindeki 18 gövdenin tamamı. */
 export const BOT_AVATAR_TYPES = [
@@ -199,7 +199,7 @@ function normalizeFallback(value: unknown): string[] {
 const DEFAULT_ROLE_TOOLS: Record<string, string[]> = {
   kodcu: ["read_file", "write_file", "list_files", "terminal", "skill_view"],
   elestirmen: ["read_file", "list_files", "web_search", "skill_view"],
-  arastirmaci: ["web_search", "read_file", "list_files", "skill_view"],
+  arastirmaci: ["web_search", "read_file", "list_files", "skill_view", "agent_reach"],
   testci: ["read_file", "write_file", "list_files", "terminal", "skill_view"],
   "hata-avcisi": ["read_file", "list_files", "web_search", "skill_view"],
 };
@@ -354,6 +354,7 @@ export function getBot(
 function validateProfileFields(
   input: Partial<BotProfileInput>,
   base?: BotProfile,
+  botId?: string,
 ): {
   name: string;
   avatar: BotAvatarKind;
@@ -435,6 +436,18 @@ function validateProfileFields(
     throw new Error(`Bilinmeyen tool: ${unknownTools.join(", ")}. Mevcut tool'lar: ${allToolNames().join(", ")}`);
   }
 
+  // Profil-only tool'lar yalnızca izinli bot(lar)a atanabilir (ör. agent_reach -> arastirmaci).
+  const effectiveId = botId ?? base?.id ?? "";
+  const disallowed = tools.filter(
+    (t) => Object.hasOwn(PROFILE_ONLY_TOOLS, t) && !isToolAllowedForBot(t, effectiveId),
+  );
+  if (disallowed.length > 0) {
+    const detail = disallowed
+      .map((t) => `${t} (yalnızca: ${PROFILE_ONLY_TOOLS[t].join(", ")})`)
+      .join(", ");
+    throw new Error(`Bu tool bu bota atanamaz: ${detail}`);
+  }
+
   return {
     name,
     avatar: input.avatar !== undefined ? normalizeAvatar(input.avatar) : (base?.avatar ?? "droid"),
@@ -465,7 +478,7 @@ export function createBot(
   const id = explicitId || slugifyBotId(String(input.name ?? ""));
   assertBotId(id);
   if (getBot(config, id)) throw new Error(`Bu bot id zaten var: ${id}`);
-  const fields = validateProfileFields(input);
+  const fields = validateProfileFields(input, undefined, id);
   const profile: BotProfile = { id, ...fields };
   writeProfile(config.home, profile);
   return profile;
@@ -480,7 +493,7 @@ export function updateBot(
   const existing = getBot(config, id);
   if (!existing) throw new Error(`Bot bulunamadı: ${id}`);
   if (!patch || typeof patch !== "object") throw new Error("Geçersiz bot güncellemesi.");
-  const fields = validateProfileFields(patch, existing);
+  const fields = validateProfileFields(patch, existing, id);
   const profile: BotProfile = { ...existing, ...fields, id };
   writeProfile(config.home, profile);
   return profile;
