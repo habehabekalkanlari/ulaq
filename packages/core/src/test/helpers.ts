@@ -33,6 +33,7 @@ export function testConfig(home: string, cwd: string, overrides: Partial<UlaqCon
     learning: false,
     evolution: { enabled: false },
     memory: { enabled: false },
+    sandbox: { enabled: false, mode: "normal" },
     contextLimit: 100000,
     compactionThreshold: 0.75,
     fallback: [],

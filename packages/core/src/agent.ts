@@ -461,10 +461,47 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
         yield { type: "tool_call_start", id: call.id, name, args: parsedArgs, requiresApproval: false };
         yield { type: "tool_result", id: call.id, name, output, isError };
       } else {
+        const sandboxCtx = {
+          cwd,
+          sessionId,
+          botId: opts.botId ?? null,
+          config,
+          signal: opts.signal,
+          requestApproval: async () => ({ approved: false }),
+        } as ToolContext;
+        let sandboxVerdict: "allow" | "ask" | "deny" = "allow";
+        let sandboxReason = "";
+        if (typeof tool.sandbox === "function") {
+          try {
+            const res = tool.sandbox(parsedArgs, sandboxCtx);
+            if (res) {
+              sandboxVerdict = res.verdict;
+              sandboxReason = res.reason ?? "";
+            }
+          } catch {
+            sandboxVerdict = "ask";
+            sandboxReason = "sandbox taraması başarısız oldu";
+          }
+        }
+        let denied = false;
+        if (sandboxVerdict === "deny") {
+          denied = true;
+          output = `Sandbox komutu engelledi: ${sandboxReason}`;
+          isError = true;
+          summary = "sandbox engelledi";
+          yield {
+            type: "tool_call_start",
+            id: call.id,
+            name,
+            args: parsedArgs,
+            requiresApproval: false,
+          };
+        } else {
         const approvalRequired =
-          Boolean(tool.requiresApproval) &&
-          !opts.autoApprove &&
-          !opts.approvedTools?.has(name);
+          sandboxVerdict === "ask" ||
+          (Boolean(tool.requiresApproval) &&
+            !opts.autoApprove &&
+            !opts.approvedTools?.has(name));
         const autoDenied = approvalRequired && Boolean(opts.autoDeny);
         const needsApproval = approvalRequired && !autoDenied;
 
@@ -476,7 +513,6 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
           requiresApproval: needsApproval,
         };
 
-        let denied = false;
         if (autoDenied) {
           denied = true;
           output =
@@ -589,6 +625,7 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
               botId: opts.botId ?? null,
               config,
               signal: opts.signal,
+              sandboxApproved: true,
               requestApproval: async () => ({ approved: false }),
               provider,
               model: opts.model,
@@ -629,6 +666,7 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
             output = `Tool çalıştırılırken hata: ${(err as Error).message}`;
             isError = true;
           }
+        }
         }
 
         yield {

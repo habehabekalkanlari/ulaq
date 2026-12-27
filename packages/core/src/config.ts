@@ -34,6 +34,8 @@ export interface UlaqConfig {
   evolution: EvolutionConfig;
   /** Zamanlı hafıza: görev/sohbet sonrası bilgi çıkarımı (varsayılan açık). */
   memory: MemoryConfig;
+  /** Komut güvenliği / sandbox (varsayılan enabled=true, mode=normal). */
+  sandbox: SandboxConfig;
   /** Yaklaşık bağlam penceresi (token tahmini); aşılmaya yaklaşınca eski turlar özetlenir. */
   contextLimit: number;
   /** Sıkıştırma eşiği (0-1): tahmini token > contextLimit * eşik olduğunda tetiklenir. */
@@ -71,6 +73,16 @@ export interface EvolutionConfig {
 export interface MemoryConfig {
   /** Görev/sohbet bitince modelden bilgi çıkarılsın mı (varsayılan true). */
   enabled: boolean;
+}
+
+export type SandboxMode = "strict" | "normal";
+
+/** Komut güvenliği / sandbox ayarları (terminal taraması + yazma sınırı). */
+export interface SandboxConfig {
+  /** Tarama ve yazma sınırı açık mı (varsayılan true). */
+  enabled: boolean;
+  /** normal: ask kalıpları onaya düşer; strict: ask kalıpları da deny olur (varsayılan normal). */
+  mode: SandboxMode;
 }
 
 export type BrowserProvider = "none" | "cloakbrowser";
@@ -205,6 +217,11 @@ evolution:
 # Zamanlı hafıza: görev/sohbet sonrası bilgi çıkarımı (memory_facts)
 memory:
   enabled: true
+# Komut güvenliği / sandbox: tehlikeli komutları engeller, proje dışına yazmayı onaya düşürür
+# mode: normal (ask kalıpları onay ister) | strict (ask kalıpları da engellenir)
+sandbox:
+  enabled: true
+  mode: normal
 # Agent tur bütçeleri, terminal zaman aşımı ve onay modu (ask | auto | deny)
 # max_turns: 25
 # subagent_max_turns: 15
@@ -323,6 +340,20 @@ export function loadConfig(opts: { cwd?: string; writeDefault?: boolean } = {}):
   const memory: MemoryConfig = {
     enabled: parseBool(memoryEnabledRaw ?? raw.memory_enabled, true),
   };
+  const sandboxModeRaw =
+    raw.sandbox && typeof raw.sandbox === "object" && !Array.isArray(raw.sandbox)
+      ? (raw.sandbox as Record<string, unknown>).mode
+      : raw.sandbox_mode;
+  const sandboxModeValue = String(sandboxModeRaw ?? "").trim().toLowerCase();
+  const sandbox: SandboxConfig = {
+    enabled: parseBool(
+      raw.sandbox && typeof raw.sandbox === "object" && !Array.isArray(raw.sandbox)
+        ? (raw.sandbox as Record<string, unknown>).enabled
+        : raw.sandbox_enabled,
+      true,
+    ),
+    mode: sandboxModeValue === "strict" ? "strict" : "normal",
+  };
 
   const contextLimitNum = Number(raw.context_limit ?? DEFAULT_CONTEXT_LIMIT);
   const contextLimit =
@@ -401,6 +432,7 @@ export function loadConfig(opts: { cwd?: string; writeDefault?: boolean } = {}):
     learning,
     evolution,
     memory,
+    sandbox,
     contextLimit,
     compactionThreshold,
     fallback,
@@ -565,6 +597,7 @@ export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unk
     learning?: boolean;
     evolution?: EvolutionConfig;
     memory?: MemoryConfig;
+    sandbox?: SandboxConfig;
     baseUrl?: string;
     port?: number;
     searchUrl?: string | null;
@@ -793,6 +826,31 @@ export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unk
       throw new Error("memory.enabled true/false olmalı");
     }
     next.memory = { enabled: rawMem };
+  }
+
+  const sandboxPick = pick("sandbox", "sandboxEnabled", "sandbox_enabled");
+  const sandboxModePick = pick("sandboxMode", "sandbox_mode");
+  if (sandboxPick.found || sandboxModePick.found) {
+    let rawSb = sandboxPick.value;
+    let rawSbMode: unknown;
+    if (rawSb && typeof rawSb === "object" && !Array.isArray(rawSb)) {
+      rawSbMode = (rawSb as Record<string, unknown>).mode;
+      rawSb = (rawSb as Record<string, unknown>).enabled;
+    }
+    if (sandboxModePick.found) rawSbMode = sandboxModePick.value;
+    const current: SandboxConfig = config.sandbox ?? { enabled: true, mode: "normal" };
+    let enabled = current.enabled;
+    let mode = current.mode;
+    if (sandboxPick.found) {
+      if (typeof rawSb !== "boolean") throw new Error("sandbox.enabled true/false olmalı");
+      enabled = rawSb;
+    }
+    if (rawSbMode !== undefined) {
+      const m = String(rawSbMode ?? "").trim().toLowerCase();
+      if (m !== "strict" && m !== "normal") throw new Error("sandbox.mode strict veya normal olmalı");
+      mode = m;
+    }
+    next.sandbox = { enabled, mode };
   }
 
   const baseUrlPick = pick("baseUrl", "base_url");
@@ -1047,6 +1105,9 @@ export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unk
   if (next.learning !== undefined) doc.set("learning", next.learning);
   if (next.evolution !== undefined) doc.set("evolution", { enabled: next.evolution.enabled });
   if (next.memory !== undefined) doc.set("memory", { enabled: next.memory.enabled });
+  if (next.sandbox !== undefined) {
+    doc.set("sandbox", { enabled: next.sandbox.enabled, mode: next.sandbox.mode });
+  }
   if (next.port !== undefined) doc.set("port", next.port);
   if (next.searchUrl === null) doc.delete("search_url");
   else if (typeof next.searchUrl === "string") doc.set("search_url", next.searchUrl);
@@ -1094,6 +1155,7 @@ export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unk
   if (next.learning !== undefined) config.learning = next.learning;
   if (next.evolution !== undefined) config.evolution = { enabled: next.evolution.enabled };
   if (next.memory !== undefined) config.memory = { enabled: next.memory.enabled };
+  if (next.sandbox !== undefined) config.sandbox = { ...next.sandbox };
   if (next.port !== undefined) config.port = next.port;
   if (next.searchUrl !== undefined) config.searchUrl = next.searchUrl ?? undefined;
   if (next.maxTurns !== undefined) config.maxTurns = next.maxTurns;

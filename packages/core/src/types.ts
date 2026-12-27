@@ -87,6 +87,8 @@ export interface ToolContext {
   memory?: import("./memory").MemoryStore;
   /** Tool çalışırken ana agent olay akışına ek olay gönderir (ör. subagent_start). */
   emit?: (ev: SubagentUiEvent) => void;
+  /** Sandbox "ask" kararı kullanıcı onayıyla geçildiyse agent döngüsü true yapar. */
+  sandboxApproved?: boolean;
 }
 
 export interface ToolDef {
@@ -94,6 +96,11 @@ export interface ToolDef {
   description: string;
   parameters: Record<string, unknown>;
   requiresApproval?: boolean;
+  /**
+   * Çalıştırma öncesi güvenlik taraması. deny → tool hiç çalıştırılmaz, sebep modele döner;
+   * ask → normal onay kurallarından bağımsız olarak kullanıcı onayı zorunlu olur.
+   */
+  sandbox?(args: Record<string, any>, ctx: ToolContext): import("./sandbox").SandboxResult | null;
   /**
    * Onay ekranında gösterilecek insan-okur açıklama. Verilmezse agent'ın
    * genel açıklaması kullanılır. Tarayıcı tool'ları hedef öğe/sayfa önizlemesi

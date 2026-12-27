@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { checkWritePath, sandboxEnabled } from "../sandbox";
 import type { ToolDef, ToolResult } from "../types";
 
 const readOnlyTools: ToolDef[] = [
@@ -55,9 +56,41 @@ export const writeFileTool: ToolDef = {
     },
     required: ["path", "content"],
   },
+  sandbox(args, ctx) {
+    if (!sandboxEnabled(ctx.config)) return null;
+    const target = resolve(ctx.cwd, String(args.path ?? ""));
+    return checkWritePath(target, {
+      cwd: ctx.cwd,
+      projectRoot: ctx.config.cwd ?? ctx.cwd,
+      home: ctx.config.home,
+      mode: ctx.config.sandbox?.mode ?? "normal",
+    });
+  },
   async execute(args, ctx): Promise<ToolResult> {
     const target = resolve(ctx.cwd, String(args.path));
     const content = String(args.content ?? "");
+    if (ctx.config && sandboxEnabled(ctx.config)) {
+      const check = checkWritePath(target, {
+        cwd: ctx.cwd,
+        projectRoot: ctx.config.cwd ?? ctx.cwd,
+        home: ctx.config.home,
+        mode: ctx.config.sandbox?.mode ?? "normal",
+      });
+      if (check.verdict === "deny") {
+        return {
+          output: `Sandbox yazmayı engelledi: ${check.reason}`,
+          isError: true,
+          summary: "sandbox engelledi",
+        };
+      }
+      if (check.verdict === "ask" && ctx.sandboxApproved !== true) {
+        return {
+          output: `Sandbox onayı gerekli: ${check.reason}. Dosya yazılmadı.`,
+          isError: true,
+          summary: "sandbox onayı gerekli",
+        };
+      }
+    }
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, content);
     return {

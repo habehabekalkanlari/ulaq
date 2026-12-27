@@ -180,6 +180,23 @@ models:
     expect(loadConfig({ cwd: work }).memory.enabled).toBe(false);
   });
 
+  test("sandbox varsayılan enabled=true, mode=normal; strict ve kapatma okunur", () => {
+    writeFileSync(join(home, "config.yaml"), "base_url: http://x/v1\nmodel: m\n");
+    expect(loadConfig({ cwd: work }).sandbox).toEqual({ enabled: true, mode: "normal" });
+
+    writeFileSync(
+      join(home, "config.yaml"),
+      "base_url: http://x/v1\nmodel: m\nsandbox:\n  enabled: false\n  mode: strict\n",
+    );
+    expect(loadConfig({ cwd: work }).sandbox).toEqual({ enabled: false, mode: "strict" });
+
+    writeFileSync(
+      join(home, "config.yaml"),
+      "base_url: http://x/v1\nmodel: m\nsandbox:\n  mode: saçma\n",
+    );
+    expect(loadConfig({ cwd: work }).sandbox).toEqual({ enabled: true, mode: "normal" });
+  });
+
   test("context_limit, compaction_threshold ve fallback varsayılanları", () => {
     const config = loadConfig({ cwd: work });
     expect(config.contextLimit).toBe(8192);

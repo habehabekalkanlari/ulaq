@@ -10,6 +10,7 @@ export interface ParsedArgs {
     | "cron"
     | "evrim"
     | "hafiza"
+    | "sandbox"
     | "gateway"
     | "durum"
     | "run"
@@ -39,6 +40,7 @@ const COMMANDS = new Set([
   "cron",
   "evrim",
   "hafiza",
+  "sandbox",
   "gateway",
   "durum",
   "run",
@@ -129,6 +131,7 @@ Kullanım:
   ulaq hafiza listele                      Zamanlı hafıza kayıtlarını listele
   ulaq hafiza ara <sorgu>                  İlgili aktif bilgileri ara
   ulaq hafiza unut <id>                    Bilgiyi silmeden superseded yap
+  ulaq sandbox test "<komut>"              Komutu sandbox kurallarıyla tara (çalıştırmaz)
   ulaq gateway                             Telegram gateway'ini başlat (config: telegram.token + allowed_users)
   ulaq durum                               Bot durumlarını ve bekleyen onayları göster
   ulaq run <bot> "<görev>"                 Botla tek seferlik görev çalıştır (çalışan sunucuya bağlanır)
