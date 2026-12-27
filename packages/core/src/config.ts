@@ -32,6 +32,8 @@ export interface UlaqConfig {
   learning: boolean;
   /** Self-evolution: görev sonrası ders önerisi + onay kuyruğu (varsayılan açık). */
   evolution: EvolutionConfig;
+  /** Zamanlı hafıza: görev/sohbet sonrası bilgi çıkarımı (varsayılan açık). */
+  memory: MemoryConfig;
   /** Yaklaşık bağlam penceresi (token tahmini); aşılmaya yaklaşınca eski turlar özetlenir. */
   contextLimit: number;
   /** Sıkıştırma eşiği (0-1): tahmini token > contextLimit * eşik olduğunda tetiklenir. */
@@ -62,6 +64,12 @@ export type ApprovalMode = "ask" | "auto" | "deny";
 /** Self-evolution ayarları (Faz 1: ders çıkarma + onay kuyruğu). */
 export interface EvolutionConfig {
   /** Görev bitince modele ders sorulup öneri kuyruğuna yazılsın mı (varsayılan true). */
+  enabled: boolean;
+}
+
+/** Zamanlı hafıza ayarları (memory_facts: görev/sohbet sonrası bilgi çıkarımı). */
+export interface MemoryConfig {
+  /** Görev/sohbet bitince modelden bilgi çıkarılsın mı (varsayılan true). */
   enabled: boolean;
 }
 
@@ -194,6 +202,9 @@ learning: true
 # Self-evolution: görev sonrası ders önerisi onay kuyruğu (skill dosyasına onaysız dokunulmaz)
 evolution:
   enabled: true
+# Zamanlı hafıza: görev/sohbet sonrası bilgi çıkarımı (memory_facts)
+memory:
+  enabled: true
 # Agent tur bütçeleri, terminal zaman aşımı ve onay modu (ask | auto | deny)
 # max_turns: 25
 # subagent_max_turns: 15
@@ -305,6 +316,13 @@ export function loadConfig(opts: { cwd?: string; writeDefault?: boolean } = {}):
   const evolution: EvolutionConfig = {
     enabled: parseBool(evolutionEnabledRaw ?? raw.evolution_enabled, true),
   };
+  const memoryEnabledRaw =
+    raw.memory && typeof raw.memory === "object" && !Array.isArray(raw.memory)
+      ? (raw.memory as Record<string, unknown>).enabled
+      : undefined;
+  const memory: MemoryConfig = {
+    enabled: parseBool(memoryEnabledRaw ?? raw.memory_enabled, true),
+  };
 
   const contextLimitNum = Number(raw.context_limit ?? DEFAULT_CONTEXT_LIMIT);
   const contextLimit =
@@ -382,6 +400,7 @@ export function loadConfig(opts: { cwd?: string; writeDefault?: boolean } = {}):
     searchUrl: raw.search_url ? expandEnv(String(raw.search_url)) : undefined,
     learning,
     evolution,
+    memory,
     contextLimit,
     compactionThreshold,
     fallback,
@@ -545,6 +564,7 @@ export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unk
     compactionThreshold?: number;
     learning?: boolean;
     evolution?: EvolutionConfig;
+    memory?: MemoryConfig;
     baseUrl?: string;
     port?: number;
     searchUrl?: string | null;
@@ -761,6 +781,18 @@ export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unk
       throw new Error("evolution.enabled true/false olmalı");
     }
     next.evolution = { enabled: rawEvo };
+  }
+
+  const memoryPick = pick("memory", "memoryEnabled", "memory_enabled");
+  if (memoryPick.found) {
+    let rawMem = memoryPick.value;
+    if (rawMem && typeof rawMem === "object" && !Array.isArray(rawMem)) {
+      rawMem = (rawMem as Record<string, unknown>).enabled;
+    }
+    if (typeof rawMem !== "boolean") {
+      throw new Error("memory.enabled true/false olmalı");
+    }
+    next.memory = { enabled: rawMem };
   }
 
   const baseUrlPick = pick("baseUrl", "base_url");
@@ -1014,6 +1046,7 @@ export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unk
   if (next.compactionThreshold !== undefined) doc.set("compaction_threshold", next.compactionThreshold);
   if (next.learning !== undefined) doc.set("learning", next.learning);
   if (next.evolution !== undefined) doc.set("evolution", { enabled: next.evolution.enabled });
+  if (next.memory !== undefined) doc.set("memory", { enabled: next.memory.enabled });
   if (next.port !== undefined) doc.set("port", next.port);
   if (next.searchUrl === null) doc.delete("search_url");
   else if (typeof next.searchUrl === "string") doc.set("search_url", next.searchUrl);
@@ -1060,6 +1093,7 @@ export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unk
   if (next.compactionThreshold !== undefined) config.compactionThreshold = next.compactionThreshold;
   if (next.learning !== undefined) config.learning = next.learning;
   if (next.evolution !== undefined) config.evolution = { enabled: next.evolution.enabled };
+  if (next.memory !== undefined) config.memory = { enabled: next.memory.enabled };
   if (next.port !== undefined) config.port = next.port;
   if (next.searchUrl !== undefined) config.searchUrl = next.searchUrl ?? undefined;
   if (next.maxTurns !== undefined) config.maxTurns = next.maxTurns;

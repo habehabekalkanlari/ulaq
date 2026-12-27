@@ -20,6 +20,7 @@ export * from "./sessions";
 export * from "./jobs";
 export * from "./lessons";
 export * from "./evolution";
+export * from "./memory-facts";
 export * from "./judge";
 export * from "./proposer";
 export * from "./probe";

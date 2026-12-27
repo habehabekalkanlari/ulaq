@@ -21,6 +21,13 @@ import { SkillUsageStore, runCurator } from "./curator";
 import { JobStore, type BotStatus, type JobRecord, type JobOutputRecord, type JobStatus } from "./jobs";
 import { LessonStore, isLikelyCorrection, learnFromJob } from "./lessons";
 import { EvolutionStore, evolutionEnabled, proposeLessonFromTask } from "./evolution";
+import {
+  MemoryFactStore,
+  extractFactsFromTask,
+  formatKnownFacts,
+  memoryEnabled,
+  recallFacts,
+} from "./memory-facts";
 import { judgeJob, shouldJudgeJob, type ToolEvidence } from "./judge";
 import {
   MAX_BOT_ADDITIONS,
@@ -188,6 +195,10 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
     (sharedDb
       ? new SuggestionStore(sharedDb, { ownsDb: false })
       : new SuggestionStore(dbPath, { ownsDb: true }));
+  const memoryFacts =
+    sharedDb
+      ? new MemoryFactStore(sharedDb, { ownsDb: false })
+      : new MemoryFactStore(dbPath, { ownsDb: true });
   // Önceki çalışmadan yarıda kalan işler yarim_kaldi olarak işaretlenir; otomatik başlatılmaz.
   jobs.recoverInterrupted();
   const memory = new MemoryStore(config.home);
@@ -842,6 +853,7 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
               const extraPrompt = [
                 responder.systemPrompt,
                 additionsPrompt,
+                memoryEnabled(config) ? formatKnownFacts(recallFacts(memoryFacts, text, 10)) : "",
                 attempt > 0 && retryFeedback
                   ? `## Yargıç reddi\n${retryFeedback}`
                   : "",
@@ -1150,6 +1162,30 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
                 }
               } catch (err) {
                 logError(config.home, "evolution", `öneri kaydedilemedi: ${errorMessage(err)}`);
+              }
+            }
+            // Zamanlı hafıza: görev tamamlanınca TEK çağrıyla kalıcı bilgi çıkarımı.
+            // Hata sessizce yutulur; görev yanıtı ve durum kodu etkilenmez.
+            if (finalDone && finalDone.stopReason !== "aborted" && memoryEnabled(config)) {
+              try {
+                const facts = sharedDb
+                  ? new MemoryFactStore(sharedDb, { ownsDb: false })
+                  : new MemoryFactStore(dbPath);
+                try {
+                  await extractFactsFromTask({
+                    config,
+                    store: facts,
+                    task: finishedJob?.task ?? jobTask,
+                    summary: typeof finalDone.text === "string" ? finalDone.text : "",
+                    source: `job:${actId}`,
+                    model: rpModel,
+                    fallback: rpFallback,
+                  });
+                } finally {
+                  if (!sharedDb) facts.close();
+                }
+              } catch (err) {
+                logError(config.home, "memory-facts", `bilgi kaydedilemedi: ${errorMessage(err)}`);
               }
             }
             if (finishedJob && finishedJob.finishedAt !== null) activeActivityId = undefined;
@@ -2058,6 +2094,7 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
       server.stop(true);
       suggestionStore.close();
       lessonStore.close();
+      memoryFacts.close();
       store.close();
       jobs.close();
     },

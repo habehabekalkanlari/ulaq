@@ -169,6 +169,17 @@ models:
     expect(loadConfig({ cwd: work }).evolution.enabled).toBe(true);
   });
 
+  test("memory.enabled varsayılan olarak açıktır; memory.enabled: false kapatır", () => {
+    writeFileSync(join(home, "config.yaml"), "base_url: http://x/v1\nmodel: m\n");
+    expect(loadConfig({ cwd: work }).memory).toEqual({ enabled: true });
+
+    writeFileSync(join(home, "config.yaml"), "base_url: http://x/v1\nmodel: m\nmemory:\n  enabled: false\n");
+    expect(loadConfig({ cwd: work }).memory).toEqual({ enabled: false });
+
+    writeFileSync(join(home, "config.yaml"), 'base_url: http://x/v1\nmodel: m\nmemory:\n  enabled: "false"\n');
+    expect(loadConfig({ cwd: work }).memory.enabled).toBe(false);
+  });
+
   test("context_limit, compaction_threshold ve fallback varsayılanları", () => {
     const config = loadConfig({ cwd: work });
     expect(config.contextLimit).toBe(8192);

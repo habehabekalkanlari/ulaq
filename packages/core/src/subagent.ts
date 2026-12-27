@@ -5,6 +5,7 @@ import { botMemoryDir, listBots, type BotProfile } from "./bots";
 import type { UlaqConfig } from "./config";
 import { SkillUsageStore } from "./curator";
 import { EvolutionStore, evolutionEnabled, proposeLessonFromTask } from "./evolution";
+import { MemoryFactStore, extractFactsFromTask, memoryEnabled } from "./memory-facts";
 import { errorMessage, logError } from "./log";
 import { MemoryStore } from "./memory";
 import { streamCompletion, type ProviderFn } from "./provider";
@@ -255,6 +256,29 @@ export async function runSubagent(opts: RunSubagentOptions): Promise<RunSubagent
       } catch (err) {
         // Ders çıkarma başarısız olsa bile görev sonucu etkilenmez.
         logError(config.home, "evolution", `öneri kaydedilemedi: ${errorMessage(err)}`);
+      }
+    }
+
+    // Zamanlı hafıza: görev sonrası TEK çağrıyla kalıcı bilgi çıkarımı (hata sessizce yutulur).
+    if (memoryEnabled(config)) {
+      try {
+        const facts = new MemoryFactStore(join(config.home, "ulaq.db"));
+        try {
+          await extractFactsFromTask({
+            config,
+            store: facts,
+            task: opts.task,
+            summary,
+            source: opts.jobId ? `job:${opts.jobId}` : `subagent:${role.name}`,
+            model: opts.model,
+            fallback: opts.fallback,
+            provider: opts.provider,
+          });
+        } finally {
+          facts.close();
+        }
+      } catch (err) {
+        logError(config.home, "memory-facts", `bilgi kaydedilemedi: ${errorMessage(err)}`);
       }
     }
 

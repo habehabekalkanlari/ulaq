@@ -9,6 +9,7 @@ export interface ParsedArgs {
     | "version"
     | "cron"
     | "evrim"
+    | "hafiza"
     | "gateway"
     | "durum"
     | "run"
@@ -37,6 +38,7 @@ const COMMANDS = new Set([
   "version",
   "cron",
   "evrim",
+  "hafiza",
   "gateway",
   "durum",
   "run",
@@ -124,6 +126,9 @@ Kullanım:
   ulaq evrim listele                       Ders önerilerini (onay kuyruğu) listele
   ulaq evrim onayla <id>                   Ders önerisini onayla (skill dosyasına ekle)
   ulaq evrim reddet <id>                   Ders önerisini reddet
+  ulaq hafiza listele                      Zamanlı hafıza kayıtlarını listele
+  ulaq hafiza ara <sorgu>                  İlgili aktif bilgileri ara
+  ulaq hafiza unut <id>                    Bilgiyi silmeden superseded yap
   ulaq gateway                             Telegram gateway'ini başlat (config: telegram.token + allowed_users)
   ulaq durum                               Bot durumlarını ve bekleyen onayları göster
   ulaq run <bot> "<görev>"                 Botla tek seferlik görev çalıştır (çalışan sunucuya bağlanır)

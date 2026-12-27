@@ -19,6 +19,7 @@ import {
 } from "./commands";
 import { runCronCli } from "./cron-cli";
 import { runEvolutionCli } from "./evolution-cli";
+import { runMemoryCli } from "./memory-cli";
 import { resolveServerAddress } from "./server-url";
 import { LineReader } from "./line-reader";
 import {
@@ -413,6 +414,11 @@ async function main(): Promise<void> {
   if (rawArgs[0] === "evrim") {
     const config = loadConfig();
     process.exitCode = await runEvolutionCli(config, rawArgs.slice(1));
+    return;
+  }
+  if (rawArgs[0] === "hafiza" || rawArgs[0] === "hafıza") {
+    const config = loadConfig();
+    process.exitCode = await runMemoryCli(config, rawArgs.slice(1));
     return;
   }
   const args = parseArgs(rawArgs);
