@@ -18,6 +18,7 @@ import {
   runBotCommand,
 } from "./commands";
 import { runCronCli } from "./cron-cli";
+import { runEvolutionCli } from "./evolution-cli";
 import { resolveServerAddress } from "./server-url";
 import { LineReader } from "./line-reader";
 import {
@@ -407,6 +408,11 @@ async function main(): Promise<void> {
   if (rawArgs[0] === "cron") {
     const config = loadConfig();
     process.exitCode = await runCronCli(config, rawArgs.slice(1));
+    return;
+  }
+  if (rawArgs[0] === "evrim") {
+    const config = loadConfig();
+    process.exitCode = await runEvolutionCli(config, rawArgs.slice(1));
     return;
   }
   const args = parseArgs(rawArgs);

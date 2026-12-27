@@ -8,6 +8,7 @@ export interface ParsedArgs {
     | "help"
     | "version"
     | "cron"
+    | "evrim"
     | "gateway"
     | "durum"
     | "run"
@@ -35,6 +36,7 @@ const COMMANDS = new Set([
   "help",
   "version",
   "cron",
+  "evrim",
   "gateway",
   "durum",
   "run",
@@ -119,6 +121,9 @@ Kullanım:
   ulaq cron add <zamanlama> <prompt...>    Zamanlanmış LLM görevi ekle
   ulaq cron add <zamanlama> --script "..." Script modu: tokensız komut
   ulaq cron remove <id>                    Zamanlanmış görevi kaldır
+  ulaq evrim listele                       Ders önerilerini (onay kuyruğu) listele
+  ulaq evrim onayla <id>                   Ders önerisini onayla (skill dosyasına ekle)
+  ulaq evrim reddet <id>                   Ders önerisini reddet
   ulaq gateway                             Telegram gateway'ini başlat (config: telegram.token + allowed_users)
   ulaq durum                               Bot durumlarını ve bekleyen onayları göster
   ulaq run <bot> "<görev>"                 Botla tek seferlik görev çalıştır (çalışan sunucuya bağlanır)

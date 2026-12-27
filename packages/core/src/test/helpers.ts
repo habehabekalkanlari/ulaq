@@ -31,6 +31,7 @@ export function testConfig(home: string, cwd: string, overrides: Partial<UlaqCon
     approvalMode: "ask",
     skillsDirs: [join(home, "skills")],
     learning: false,
+    evolution: { enabled: false },
     contextLimit: 100000,
     compactionThreshold: 0.75,
     fallback: [],

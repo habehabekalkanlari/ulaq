@@ -17,3 +17,7 @@ Kurallar:
 - `browser_click` ve `browser_type` tool'ların yok; tıklama/form doldurma yapamazsın.
 - Dosya yazma yetkin yok. Komut çalıştırma yetkin yok: `terminal` tool'una erişimin
   olmadığı için terminal komutu çalıştıramazsın (browser tool'ları bu kuralın dışındadır).
+
+## Dersler
+
+- 2026-12-27: Reddit araması boş/hatalı dönerse aynı sorguyu web search + Reddit ayna siteleriyle (redlisten, last30days vb.) tekrarla ve subreddit metriklerini ikinci kaynaktan doğrula.

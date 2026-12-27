@@ -20,6 +20,7 @@ import { CronScheduler, CronStore, cronFilePath } from "./cron";
 import { SkillUsageStore, runCurator } from "./curator";
 import { JobStore, type BotStatus, type JobRecord, type JobOutputRecord, type JobStatus } from "./jobs";
 import { LessonStore, isLikelyCorrection, learnFromJob } from "./lessons";
+import { EvolutionStore, evolutionEnabled, proposeLessonFromTask } from "./evolution";
 import { judgeJob, shouldJudgeJob, type ToolEvidence } from "./judge";
 import {
   MAX_BOT_ADDITIONS,
@@ -817,7 +818,7 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
                   config,
                   onSkillUse: (skill) => skillUsage.recordUse(skill),
                 }),
-                createDelegateTool(),
+                createDelegateTool({ jobId: actId }),
                 ...mcp.toolDefs(),
               ],
               responder.tools,
@@ -1122,6 +1123,33 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
                 } catch (err) {
                   logError(config.home, "proposer", `öneri kaydedilemedi: ${errorMessage(err)}`);
                 }
+              }
+            }
+            // Self-evolution Faz 1: direkt bot görevi tamamlanınca TEK çağrıyla ders önerisi.
+            // Aynı görev kimliği (actId) için alt ajan ya da önceki adım öneri açtıysa tekrar açılmaz.
+            if (finalDone && finalDone.stopReason !== "aborted" && evolutionEnabled(config)) {
+              try {
+                const evolution = sharedDb
+                  ? new EvolutionStore(sharedDb, { ownsDb: false })
+                  : new EvolutionStore(dbPath);
+                try {
+                  await proposeLessonFromTask({
+                    config,
+                    store: evolution,
+                    botId: responder.id,
+                    botName: responder.name,
+                    task: finishedJob?.task ?? jobTask,
+                    summary: typeof finalDone.text === "string" ? finalDone.text : "",
+                    jobId: actId,
+                    skills,
+                    model: rpModel,
+                    fallback: rpFallback,
+                  });
+                } finally {
+                  if (!sharedDb) evolution.close();
+                }
+              } catch (err) {
+                logError(config.home, "evolution", `öneri kaydedilemedi: ${errorMessage(err)}`);
               }
             }
             if (finishedJob && finishedJob.finishedAt !== null) activeActivityId = undefined;

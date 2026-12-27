@@ -155,6 +155,20 @@ models:
     expect(loadConfig({ cwd: work }).learning).toBe(true);
   });
 
+  test("evolution.enabled varsayılan olarak açıktır; evolution.enabled: false kapatır", () => {
+    writeFileSync(join(home, "config.yaml"), "base_url: http://x/v1\nmodel: m\n");
+    expect(loadConfig({ cwd: work }).evolution).toEqual({ enabled: true });
+
+    writeFileSync(join(home, "config.yaml"), "base_url: http://x/v1\nmodel: m\nevolution:\n  enabled: false\n");
+    expect(loadConfig({ cwd: work }).evolution).toEqual({ enabled: false });
+
+    writeFileSync(join(home, "config.yaml"), 'base_url: http://x/v1\nmodel: m\nevolution:\n  enabled: "false"\n');
+    expect(loadConfig({ cwd: work }).evolution.enabled).toBe(false);
+
+    writeFileSync(join(home, "config.yaml"), "base_url: http://x/v1\nmodel: m\nevolution:\n  enabled: true\n");
+    expect(loadConfig({ cwd: work }).evolution.enabled).toBe(true);
+  });
+
   test("context_limit, compaction_threshold ve fallback varsayılanları", () => {
     const config = loadConfig({ cwd: work });
     expect(config.contextLimit).toBe(8192);

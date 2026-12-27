@@ -30,6 +30,8 @@ export interface UlaqConfig {
   searchUrl?: string;
   /** Tur sonrası arka plan öğrenme incelemesi (hafıza/skill). */
   learning: boolean;
+  /** Self-evolution: görev sonrası ders önerisi + onay kuyruğu (varsayılan açık). */
+  evolution: EvolutionConfig;
   /** Yaklaşık bağlam penceresi (token tahmini); aşılmaya yaklaşınca eski turlar özetlenir. */
   contextLimit: number;
   /** Sıkıştırma eşiği (0-1): tahmini token > contextLimit * eşik olduğunda tetiklenir. */
@@ -56,6 +58,12 @@ export interface UlaqConfig {
 }
 
 export type ApprovalMode = "ask" | "auto" | "deny";
+
+/** Self-evolution ayarları (Faz 1: ders çıkarma + onay kuyruğu). */
+export interface EvolutionConfig {
+  /** Görev bitince modele ders sorulup öneri kuyruğuna yazılsın mı (varsayılan true). */
+  enabled: boolean;
+}
 
 export type BrowserProvider = "none" | "cloakbrowser";
 
@@ -183,6 +191,9 @@ api_key: \${ULAQ_API_KEY}
 port: ${DEFAULT_PORT}
 # Tur sonrası arka plan öğrenme incelemesi (hafıza/skill güncelleme)
 learning: true
+# Self-evolution: görev sonrası ders önerisi onay kuyruğu (skill dosyasına onaysız dokunulmaz)
+evolution:
+  enabled: true
 # Agent tur bütçeleri, terminal zaman aşımı ve onay modu (ask | auto | deny)
 # max_turns: 25
 # subagent_max_turns: 15
@@ -287,6 +298,14 @@ export function loadConfig(opts: { cwd?: string; writeDefault?: boolean } = {}):
           rawLearning === "hayir"
         );
 
+  const evolutionEnabledRaw =
+    raw.evolution && typeof raw.evolution === "object" && !Array.isArray(raw.evolution)
+      ? (raw.evolution as Record<string, unknown>).enabled
+      : undefined;
+  const evolution: EvolutionConfig = {
+    enabled: parseBool(evolutionEnabledRaw ?? raw.evolution_enabled, true),
+  };
+
   const contextLimitNum = Number(raw.context_limit ?? DEFAULT_CONTEXT_LIMIT);
   const contextLimit =
     Number.isFinite(contextLimitNum) && contextLimitNum > 0
@@ -362,6 +381,7 @@ export function loadConfig(opts: { cwd?: string; writeDefault?: boolean } = {}):
     skillsDirs,
     searchUrl: raw.search_url ? expandEnv(String(raw.search_url)) : undefined,
     learning,
+    evolution,
     contextLimit,
     compactionThreshold,
     fallback,
@@ -524,6 +544,7 @@ export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unk
     contextLimit?: number;
     compactionThreshold?: number;
     learning?: boolean;
+    evolution?: EvolutionConfig;
     baseUrl?: string;
     port?: number;
     searchUrl?: string | null;
@@ -728,6 +749,18 @@ export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unk
       throw new Error("learning true/false olmalı");
     }
     next.learning = patch.learning;
+  }
+
+  const evolutionPick = pick("evolution", "evolutionEnabled", "evolution_enabled");
+  if (evolutionPick.found) {
+    let rawEvo = evolutionPick.value;
+    if (rawEvo && typeof rawEvo === "object" && !Array.isArray(rawEvo)) {
+      rawEvo = (rawEvo as Record<string, unknown>).enabled;
+    }
+    if (typeof rawEvo !== "boolean") {
+      throw new Error("evolution.enabled true/false olmalı");
+    }
+    next.evolution = { enabled: rawEvo };
   }
 
   const baseUrlPick = pick("baseUrl", "base_url");
@@ -980,6 +1013,7 @@ export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unk
   if (next.contextLimit !== undefined) doc.set("context_limit", next.contextLimit);
   if (next.compactionThreshold !== undefined) doc.set("compaction_threshold", next.compactionThreshold);
   if (next.learning !== undefined) doc.set("learning", next.learning);
+  if (next.evolution !== undefined) doc.set("evolution", { enabled: next.evolution.enabled });
   if (next.port !== undefined) doc.set("port", next.port);
   if (next.searchUrl === null) doc.delete("search_url");
   else if (typeof next.searchUrl === "string") doc.set("search_url", next.searchUrl);
@@ -1025,6 +1059,7 @@ export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unk
   if (next.contextLimit !== undefined) config.contextLimit = next.contextLimit;
   if (next.compactionThreshold !== undefined) config.compactionThreshold = next.compactionThreshold;
   if (next.learning !== undefined) config.learning = next.learning;
+  if (next.evolution !== undefined) config.evolution = { enabled: next.evolution.enabled };
   if (next.port !== undefined) config.port = next.port;
   if (next.searchUrl !== undefined) config.searchUrl = next.searchUrl ?? undefined;
   if (next.maxTurns !== undefined) config.maxTurns = next.maxTurns;
