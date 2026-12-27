@@ -359,10 +359,18 @@ describe("MCP lazy sunucu başlatma, config ve bot seçimi", () => {
     }
   });
 
-  test("bot profillerine mcp araç adı yazılabilir; varsayılanlarda mcp aracı yoktur", () => {
+  test("bot profillerine mcp araç adı yazılabilir; varsayılanlarda yalnızca kodcu context7 araçları vardır", () => {
     const bots = listBots(config);
     for (const bot of bots) {
-      expect(bot.tools.some((t) => t.startsWith("mcp_"))).toBe(false);
+      const mcpTools = bot.tools.filter((t) => t.startsWith("mcp_"));
+      if (bot.id === "kodcu") {
+        expect(mcpTools).toEqual([
+          "mcp_context7_resolve-library-id",
+          "mcp_context7_query-docs",
+        ]);
+      } else {
+        expect(mcpTools).toEqual([]);
+      }
     }
     const created = createBot(config, {
       id: "mcp-bot",
