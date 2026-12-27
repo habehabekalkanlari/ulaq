@@ -448,6 +448,7 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
       approvalMode: config.approvalMode,
       browser: config.browser,
       browserHeadless: config.browserHeadless,
+      browserEnabled: config.browserEnabled,
       browserScreenshotEnabled: config.browserScreenshotEnabled !== false,
       browserLicenseConfigured: Boolean((process.env.CLOAKBROWSER_LICENSE_KEY ?? "").trim()),
       apiKeyConfigured: Boolean(config.api_key),

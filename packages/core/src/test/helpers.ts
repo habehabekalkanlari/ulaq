@@ -39,6 +39,7 @@ export function testConfig(home: string, cwd: string, overrides: Partial<UlaqCon
     fallback: [],
     mcpServers: [],
     browser: "none",
+    browserEnabled: false,
     browserHeadless: false,
     browserScreenshotEnabled: true,
     liveModel: "gemini-3.8-live",

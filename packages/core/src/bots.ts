@@ -196,10 +196,26 @@ function normalizeFallback(value: unknown): string[] {
   ];
 }
 
+const BROWSER_TOOL_NAMES = [
+  "browser_open",
+  "browser_read",
+  "browser_click",
+  "browser_type",
+  "browser_snapshot",
+  "browser_screenshot",
+];
+
 const DEFAULT_ROLE_TOOLS: Record<string, string[]> = {
-  kodcu: ["read_file", "write_file", "list_files", "terminal", "skill_view"],
+  kodcu: ["read_file", "write_file", "list_files", "terminal", "skill_view", ...BROWSER_TOOL_NAMES],
   elestirmen: ["read_file", "list_files", "web_search", "skill_view"],
-  arastirmaci: ["web_search", "read_file", "list_files", "skill_view", "agent_reach"],
+  arastirmaci: [
+    "web_search",
+    "read_file",
+    "list_files",
+    "skill_view",
+    "agent_reach",
+    ...BROWSER_TOOL_NAMES,
+  ],
   testci: ["read_file", "write_file", "list_files", "terminal", "skill_view"],
   "hata-avcisi": ["read_file", "list_files", "web_search", "skill_view"],
 };

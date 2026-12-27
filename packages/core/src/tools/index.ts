@@ -59,9 +59,9 @@ export function createToolRegistry(opts: ToolRegistryOptions): ToolDef[] {
     createSettingsTool(),
     agentReachTool,
   ];
-  // Tarayıcı backend'i seçili değilse tool'lar registry'ye hiç eklenmez.
-  // Ekran görüntüsü ayrı izinle kapatılabilir; kapalıyken tool listede görünmez.
-  if (opts.config?.browser === "cloakbrowser") {
+  // Tarayıcı araçları: Playwright (sistem Chrome/Chromium) varsayılan açık (browser.enabled);
+  // eski cloakbrowser sağlayıcısı seçiliyse de eklenir. Ekran görüntüsü ayrı izinle kapatılabilir.
+  if (opts.config && (opts.config.browserEnabled !== false || opts.config.browser === "cloakbrowser")) {
     list.push(
       ...createBrowserTools(undefined, undefined, {
         screenshotEnabled: opts.config.browserScreenshotEnabled !== false,
@@ -96,6 +96,7 @@ export function allToolNames(): string[] {
   const browserTools = [
     "browser_open",
     "browser_read",
+    "browser_snapshot",
     "browser_click",
     "browser_type",
     "browser_screenshot",

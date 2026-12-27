@@ -235,3 +235,35 @@ export function checkWritePath(target: string, opts: SandboxScanOptions = {}): S
   if (mode === "strict") return { verdict: "deny", reason: `strict mod: ${reason}` };
   return { verdict: "ask", reason };
 }
+
+const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0"]);
+
+export function isLocalHostname(hostname: string): boolean {
+  const h = String(hostname ?? "").trim().toLowerCase().replace(/\.$/, "");
+  return LOCAL_HOSTNAMES.has(h) || h.endsWith(".localhost");
+}
+
+/**
+ * Tarayıcı URL güvenliği: yalnızca http/https kabul edilir (diğerleri deny);
+ * localhost/127.0.0.1 gibi yerel adresler ask (strict'te deny) olur.
+ */
+export function checkBrowserUrl(rawUrl: string, opts: SandboxScanOptions = {}): SandboxResult {
+  const raw = String(rawUrl ?? "").trim();
+  if (!raw) return { verdict: "deny", reason: "URL boş" };
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return { verdict: "deny", reason: `Geçersiz URL: ${raw}` };
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return { verdict: "deny", reason: "Yalnızca http/https URL'leri açılabilir." };
+  }
+  const mode: SandboxMode = opts.mode === "strict" ? "strict" : "normal";
+  if (isLocalHostname(parsed.hostname)) {
+    const reason = `yerel adres (${parsed.hostname}) — localhost/127.0.0.1 onay gerektirir`;
+    if (mode === "strict") return { verdict: "deny", reason: `strict mod: ${reason}` };
+    return { verdict: "ask", reason };
+  }
+  return { verdict: "allow", reason: "" };
+}

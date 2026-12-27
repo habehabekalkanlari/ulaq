@@ -46,7 +46,9 @@ export interface UlaqConfig {
   mcpServers: import("./mcp").McpServerConfig[];
   /** Opsiyonel tarayıcı backend'i; varsayılan "none" (tool'lar görünmez). */
   browser: BrowserProvider;
-  /** Tarayıcı headless modda açılsın mı (varsayılan false). */
+  /** Playwright tarayıcı araçları açık mı (browser.enabled; varsayılan true). */
+  browserEnabled: boolean;
+  /** Tarayıcı headless modda açılsın mı (browser.headless; varsayılan true). */
   browserHeadless: boolean;
   /** browser_screenshot tool'u açık mı (varsayılan true). */
   browserScreenshotEnabled: boolean;
@@ -106,7 +108,8 @@ export const DEFAULT_TERMINAL_TIMEOUT_MS = 30_000;
 export const MAX_TERMINAL_TIMEOUT_MS = 120_000;
 export const DEFAULT_APPROVAL_MODE: ApprovalMode = "ask";
 export const DEFAULT_BROWSER: BrowserProvider = "none";
-export const DEFAULT_BROWSER_HEADLESS = false;
+export const DEFAULT_BROWSER_ENABLED = true;
+export const DEFAULT_BROWSER_HEADLESS = true;
 export const DEFAULT_BROWSER_SCREENSHOT_ENABLED = true;
 export const DEFAULT_LIVE_MODEL = "gemini-3.8-live";
 export const GEMINI_LIVE_WS_URL =
@@ -248,10 +251,15 @@ sandbox:
 #   token: \${ULAQ_TELEGRAM_TOKEN}
 #   allowed_users: [123456789]
 # search_url: http://localhost:8888   # isteğe bağlı SearXNG adresi
-# Tarayıcı aracı (opsiyonel): none | cloakbrowser (varsayılan none)
+# Tarayıcı araçları (Playwright + sistemde kurulu Chrome/Chromium; tarayıcı indirilmez)
+# browser.enabled: araçlar modele görünür mü (varsayılan true)
+# browser.headless: görünmez pencere (varsayılan true)
+# browser: none   # isteğe bağlı sağlayıcı: cloakbrowser (lisans) | none
 # Lisans anahtarı CLOAKBROWSER_LICENSE_KEY ortam değişkeninden okunur, dosyaya yazılmaz.
-# browser: none
-# browser_headless: false
+# browser:
+#   enabled: true
+#   headless: true
+# browser_headless: true
 # browser_screenshot_enabled: true
 `;
 }
@@ -379,8 +387,24 @@ export function loadConfig(opts: { cwd?: string; writeDefault?: boolean } = {}):
     (process.env.GEMINI_API_KEY ? "GEMINI_API_KEY" : process.env.GOOGLE_API_KEY ? "GOOGLE_API_KEY" : undefined);
   const liveModelRaw = String(raw.live_model ?? raw.gemini_live_model ?? "").trim();
   const liveModel = liveModelRaw || DEFAULT_LIVE_MODEL;
-  const browser = parseBrowserProvider(raw.browser);
-  const browserHeadless = parseBool(raw.browser_headless, DEFAULT_BROWSER_HEADLESS);
+  const rawBrowser = raw.browser;
+  const browserRawIsMap = Boolean(
+    rawBrowser && typeof rawBrowser === "object" && !Array.isArray(rawBrowser),
+  );
+  const browser = parseBrowserProvider(
+    browserRawIsMap ? (rawBrowser as Record<string, unknown>).provider : rawBrowser,
+  );
+  const browserEnabledRaw = browserRawIsMap
+    ? (rawBrowser as Record<string, unknown>).enabled
+    : raw.browser_enabled;
+  const browserEnabled = parseBool(browserEnabledRaw, DEFAULT_BROWSER_ENABLED);
+  const nestedHeadless = browserRawIsMap
+    ? (rawBrowser as Record<string, unknown>).headless
+    : undefined;
+  const browserHeadless = parseBool(
+    nestedHeadless ?? raw.browser_headless,
+    DEFAULT_BROWSER_HEADLESS,
+  );
   const browserScreenshotEnabled = parseBool(
     raw.browser_screenshot_enabled,
     DEFAULT_BROWSER_SCREENSHOT_ENABLED,
@@ -438,6 +462,7 @@ export function loadConfig(opts: { cwd?: string; writeDefault?: boolean } = {}):
     fallback,
     mcpServers,
     browser,
+    browserEnabled,
     browserHeadless,
     browserScreenshotEnabled,
     liveModel,
@@ -613,6 +638,7 @@ export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unk
     telegramAllowedUsers?: string[];
     rawTelegram?: Record<string, unknown> | null;
     browser?: BrowserProvider;
+    browserEnabled?: boolean;
     browserHeadless?: boolean;
     browserScreenshotEnabled?: boolean;
     liveModel?: string;
@@ -1003,10 +1029,37 @@ export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unk
 
   const browserPick = pick("browser");
   if (browserPick.found) {
-    if (browserPick.value !== "none" && browserPick.value !== "cloakbrowser") {
-      throw new Error("browser none veya cloakbrowser olmalı");
+    const val = browserPick.value;
+    if (val && typeof val === "object" && !Array.isArray(val)) {
+      const rec = val as Record<string, unknown>;
+      if (rec.enabled !== undefined) {
+        if (typeof rec.enabled !== "boolean") throw new Error("browser.enabled true/false olmalı");
+        next.browserEnabled = rec.enabled;
+      }
+      if (rec.headless !== undefined) {
+        if (typeof rec.headless !== "boolean") throw new Error("browser_headless true/false olmalı");
+        next.browserHeadless = rec.headless;
+      }
+      if (rec.provider !== undefined) {
+        if (rec.provider !== "none" && rec.provider !== "cloakbrowser") {
+          throw new Error("browser none veya cloakbrowser olmalı");
+        }
+        next.browser = rec.provider;
+      }
+    } else {
+      if (val !== "none" && val !== "cloakbrowser") {
+        throw new Error("browser none veya cloakbrowser olmalı");
+      }
+      next.browser = val;
     }
-    next.browser = browserPick.value;
+  }
+
+  const browserEnabledPick = pick("browserEnabled", "browser_enabled");
+  if (browserEnabledPick.found) {
+    if (typeof browserEnabledPick.value !== "boolean") {
+      throw new Error("browser.enabled true/false olmalı");
+    }
+    next.browserEnabled = browserEnabledPick.value;
   }
 
   const browserHeadlessPick = pick("browserHeadless", "browser_headless");
@@ -1121,7 +1174,23 @@ export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unk
   }
   if (next.rawMcpServers !== undefined) doc.set("mcp_servers", next.rawMcpServers);
   if (next.browser !== undefined) doc.set("browser", next.browser);
-  if (next.browserHeadless !== undefined) doc.set("browser_headless", next.browserHeadless);
+  if (next.browserEnabled !== undefined || next.browserHeadless !== undefined) {
+    const nestedBrowserPatch =
+      hasOwn(patch, "browser") &&
+      Boolean(patch.browser) &&
+      typeof patch.browser === "object" &&
+      !Array.isArray(patch.browser);
+    if (nestedBrowserPatch) {
+      doc.set("browser", {
+        enabled: next.browserEnabled ?? config.browserEnabled,
+        headless: next.browserHeadless ?? config.browserHeadless,
+        ...(next.browser !== undefined ? { provider: next.browser } : {}),
+      });
+    } else {
+      if (next.browserEnabled !== undefined) doc.set("browser_enabled", next.browserEnabled);
+      if (next.browserHeadless !== undefined) doc.set("browser_headless", next.browserHeadless);
+    }
+  }
   if (next.browserScreenshotEnabled !== undefined) {
     doc.set("browser_screenshot_enabled", next.browserScreenshotEnabled);
   }
@@ -1172,6 +1241,7 @@ export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unk
   }
   if (next.mcpServers !== undefined) config.mcpServers = next.mcpServers;
   if (next.browser !== undefined) config.browser = next.browser;
+  if (next.browserEnabled !== undefined) config.browserEnabled = next.browserEnabled;
   if (next.browserHeadless !== undefined) config.browserHeadless = next.browserHeadless;
   if (next.browserScreenshotEnabled !== undefined) {
     config.browserScreenshotEnabled = next.browserScreenshotEnabled;
