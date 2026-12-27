@@ -11,6 +11,7 @@ export interface ParsedArgs {
     | "evrim"
     | "hafiza"
     | "sandbox"
+    | "mcp"
     | "gateway"
     | "durum"
     | "run"
@@ -41,6 +42,7 @@ const COMMANDS = new Set([
   "evrim",
   "hafiza",
   "sandbox",
+  "mcp",
   "gateway",
   "durum",
   "run",
@@ -132,6 +134,8 @@ Kullanım:
   ulaq hafiza ara <sorgu>                  İlgili aktif bilgileri ara
   ulaq hafiza unut <id>                    Bilgiyi silmeden superseded yap
   ulaq sandbox test "<komut>"              Komutu sandbox kurallarıyla tara (çalıştırmaz)
+  ulaq mcp listele                         MCP sunucularını ve araç sayılarını listele
+  ulaq mcp test <sunucu>                   MCP sunucusuna bağlanıp araçlarını bas
   ulaq gateway                             Telegram gateway'ini başlat (config: telegram.token + allowed_users)
   ulaq durum                               Bot durumlarını ve bekleyen onayları göster
   ulaq run <bot> "<görev>"                 Botla tek seferlik görev çalıştır (çalışan sunucuya bağlanır)

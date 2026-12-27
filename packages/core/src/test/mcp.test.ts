@@ -199,10 +199,10 @@ describe("McpManager", () => {
 
     const names = manager.toolDefs().map((d) => d.name);
     expect(names).toEqual([
-      "mcp__mock__echo",
-      "mcp__mock__topla",
-      "mcp__mock__patlat",
-      "mcp__mock__kapali",
+      "mcp_mock_echo",
+      "mcp_mock_topla",
+      "mcp_mock_patlat",
+      "mcp_mock_kapali",
     ]);
   });
 
@@ -211,7 +211,7 @@ describe("McpManager", () => {
     openManagers.push(manager);
     await manager.connectAll(3000);
     const defs = manager.toolDefs();
-    const echo = defs.find((d) => d.name === "mcp__mock__echo")!;
+    const echo = defs.find((d) => d.name === "mcp_mock_echo")!;
     expect(echo.description).toContain("[MCP:mock]");
     expect(echo.parameters).toMatchObject({ type: "object" });
     const ctx: any = { cwd: work, sessionId: "s", config, requestApproval: async () => ({ approved: false }) };
@@ -220,12 +220,12 @@ describe("McpManager", () => {
     expect(ok).toMatchObject({ output: "echo:ulaq", isError: false });
     expect(ok.summary).toContain("mcp:");
 
-    const patlat = defs.find((d) => d.name === "mcp__mock__patlat")!;
+    const patlat = defs.find((d) => d.name === "mcp_mock_patlat")!;
     const bad = await patlat.execute({}, ctx);
     expect(bad.isError).toBe(true);
     expect(bad.output).toBe("hata detayı");
 
-    const kapali = defs.find((d) => d.name === "mcp__mock__kapali")!;
+    const kapali = defs.find((d) => d.name === "mcp_mock_kapali")!;
     const rpcErr = await kapali.execute({}, ctx);
     expect(rpcErr.isError).toBe(true);
     expect(rpcErr.output).toContain("MCP tool hatası");
@@ -244,7 +244,7 @@ describe("McpManager", () => {
       callTool: async () => ({ output: "ok", isError: false }),
     } as unknown as McpClient;
     const defs = mcpToolDefs(fake);
-    expect(defs[0].name).toBe("mcp__benim_sunucum_1__oku_dosya");
+    expect(defs[0].name).toBe("mcp_benim_sunucum_1_oku_dosya");
     expect(defs[0].parameters).toEqual({ type: "object", properties: {} });
   });
 });
@@ -255,7 +255,7 @@ describe("agent + MCP tool'ları", () => {
     openManagers.push(manager);
     await manager.connectAll(3000);
     const scripted = scriptedProvider([
-      { toolCalls: [{ id: "m1", name: "mcp__mock__echo", arguments: { text: "agent" } }] },
+      { toolCalls: [{ id: "m1", name: "mcp_mock_echo", arguments: { text: "agent" } }] },
       { text: "MCP tamam" },
     ]);
     const session = store.createSession({ title: "Yeni sohbet" });
@@ -267,16 +267,19 @@ describe("agent + MCP tool'ları", () => {
       userMessage: { role: "user", content: "mcp dene" },
       provider: scripted.provider,
       extraTools: manager.toolDefs(),
+      onApproval: async () => ({ approved: true }),
     })) {
       events.push(ev);
     }
 
     const toolNames = (scripted.requests[0].tools as any[]).map((t) => t.name);
-    expect(toolNames).toContain("mcp__mock__echo");
+    expect(toolNames).toContain("mcp_mock_echo");
     expect(toolNames).toContain("terminal");
-    const start = ofType(events, "tool_call_start").find((e) => e.name === "mcp__mock__echo")!;
-    expect(start.requiresApproval).toBe(false);
-    const result = ofType(events, "tool_result").find((e) => e.name === "mcp__mock__echo")!;
+    // MCP aracı dış kod çalıştırır: sandbox ask onayına düşer.
+    expect(ofType(events, "approval_request")).toHaveLength(1);
+    const start = ofType(events, "tool_call_start").find((e) => e.name === "mcp_mock_echo")!;
+    expect(start.requiresApproval).toBe(true);
+    const result = ofType(events, "tool_result").find((e) => e.name === "mcp_mock_echo")!;
     expect(result).toMatchObject({ output: "echo:agent", isError: false });
     expect(ofType(events, "done")[0]).toMatchObject({ text: "MCP tamam", stopReason: "complete" });
     expect(
@@ -289,9 +292,12 @@ describe("agent + MCP tool'ları", () => {
 
 describe("server MCP entegrasyonu", () => {
   test("sunucu başlangıçta MCP sunucusuna bağlanır, chat MCP tool'unu kullanabilir", async () => {
-    const cfg = testConfig(home, work, { mcpServers: [goodServer()] });
+    const cfg = testConfig(home, work, {
+      mcpServers: [goodServer()],
+      mcpAutoApprove: ["mock"],
+    });
     mockProvider = startMockProvider([
-      { toolCalls: [{ id: "c1", name: "mcp__mock__echo", arguments: { text: "sunucu" } }] },
+      { toolCalls: [{ id: "c1", name: "mcp_mock_echo", arguments: { text: "sunucu" } }] },
       { text: "MCP cevabı işlendi" },
     ]);
     cfg.base_url = mockProvider.url;
@@ -308,14 +314,14 @@ describe("server MCP entegrasyonu", () => {
         body: JSON.stringify({ message: "mcp testi" }),
       });
       const events = await readSse(res);
-      const start = events.find((e) => e.type === "tool_call_start" && e.name === "mcp__mock__echo");
+      const start = events.find((e) => e.type === "tool_call_start" && e.name === "mcp_mock_echo");
       expect(start).toBeTruthy();
-      const result = events.find((e) => e.type === "tool_result" && e.name === "mcp__mock__echo");
+      const result = events.find((e) => e.type === "tool_result" && e.name === "mcp_mock_echo");
       expect(result.output).toBe("echo:sunucu");
       expect(result.isError).toBe(false);
       expect(events.some((e) => e.type === "done" && e.text === "MCP cevabı işlendi")).toBe(true);
       expect(mockProvider.requests[0].tools.map((t: any) => t.function?.name ?? t.name)).toContain(
-        "mcp__mock__echo",
+        "mcp_mock_echo",
       );
 
       const configRes = await (await fetch(`${app.url}/api/config`)).json();

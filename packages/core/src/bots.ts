@@ -447,7 +447,7 @@ function validateProfileFields(
 
   // Bilinmeyen tool adı reddedilsin.
   const knownTools = new Set(allToolNames());
-  const unknownTools = tools.filter((t) => !knownTools.has(t));
+  const unknownTools = tools.filter((t) => !knownTools.has(t) && !/^mcp_[a-z0-9_-]+$/i.test(t));
   if (unknownTools.length > 0) {
     throw new Error(`Bilinmeyen tool: ${unknownTools.join(", ")}. Mevcut tool'lar: ${allToolNames().join(", ")}`);
   }

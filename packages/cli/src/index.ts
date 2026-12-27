@@ -21,6 +21,7 @@ import { runCronCli } from "./cron-cli";
 import { runEvolutionCli } from "./evolution-cli";
 import { runMemoryCli } from "./memory-cli";
 import { runSandboxCli } from "./sandbox-cli";
+import { runMcpCli } from "./mcp-cli";
 import { resolveServerAddress } from "./server-url";
 import { LineReader } from "./line-reader";
 import {
@@ -425,6 +426,11 @@ async function main(): Promise<void> {
   if (rawArgs[0] === "sandbox") {
     const config = loadConfig();
     process.exitCode = await runSandboxCli(config, rawArgs.slice(1));
+    return;
+  }
+  if (rawArgs[0] === "mcp") {
+    const config = loadConfig();
+    process.exitCode = await runMcpCli(config, rawArgs.slice(1));
     return;
   }
   const args = parseArgs(rawArgs);

@@ -394,13 +394,33 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
     if (updated) notifyJob(updated);
   };
 
-  // MCP sunucularına bağlan (uyumsuz/başlamayan sunucular loglanır ve atlanır)
+  // MCP sunucuları lazy başlar: süreçler ilk ihtiyaçta (await mcpReady) aktive edilir.
   const mcpEnabled = opts.mcp !== false;
-  const mcp = new McpManager(mcpEnabled ? config.mcpServers : [], { home: config.home });
-  const mcpReady = mcp.connectAll().catch((err) => {
-    logError(config.home, "mcp", `connectAll failed: ${errorMessage(err)}`);
-    return mcp.statuses;
+  const mcp = new McpManager(mcpEnabled ? config.mcpServers : [], {
+    home: config.home,
+    autoApprove: config.mcpAutoApprove,
   });
+  const startMcp = () =>
+    mcp.ensureAll().catch((err) => {
+      logError(config.home, "mcp", `connectAll failed: ${errorMessage(err)}`);
+      return mcp.statuses;
+    });
+  let mcpStarted: Promise<McpServerStatus[]> | null = null;
+  const mcpReady = {
+    then: (onFulfilled?: any, onRejected?: any) => {
+      mcpStarted ??= startMcp();
+      return mcpStarted.then(onFulfilled, onRejected);
+    },
+    catch: (onRejected?: any) => {
+      mcpStarted ??= startMcp();
+      return mcpStarted.catch(onRejected);
+    },
+    finally: (onFinally?: any) => {
+      mcpStarted ??= startMcp();
+      return mcpStarted.finally(onFinally);
+    },
+    [Symbol.toStringTag]: "Promise",
+  } as unknown as Promise<McpServerStatus[]>;
 
   // Başlangıçta eski skill'leri arşivle (30 gündür kullanılmayanlar).
   try {
@@ -498,7 +518,11 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
     }
     if (mcpEnabled && mcpTouched) {
       try {
-        await mcp.reconfigure(config.mcpServers);
+        mcpStarted = mcp.reconfigure(config.mcpServers).catch((err) => {
+          logError(config.home, "mcp", `reconfigure failed: ${errorMessage(err)}`);
+          return mcp.statuses;
+        });
+        await mcpStarted;
       } catch (err) {
         logError(config.home, "mcp", `reconfigure failed: ${errorMessage(err)}`);
       }
@@ -1490,6 +1514,7 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
       }
       const suggestion = started.suggestion;
       broadcast({ type: "suggestions_updated", botId: suggestion.botId });
+      await mcpReady;
       const sourceJob = suggestion.sourceJobId
         ? jobs.getJob(suggestion.sourceJobId)
         : null;

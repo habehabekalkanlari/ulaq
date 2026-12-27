@@ -44,6 +44,8 @@ export interface UlaqConfig {
   fallback: string[];
   /** Başlangıçta bağlanılacak MCP sunucuları (stdio). */
   mcpServers: import("./mcp").McpServerConfig[];
+  /** Sandbox ask onayından muaf MCP sunucu adları (config: mcp.auto_approve). */
+  mcpAutoApprove: string[];
   /** Opsiyonel tarayıcı backend'i; varsayılan "none" (tool'lar görünmez). */
   browser: BrowserProvider;
   /** Playwright tarayıcı araçları açık mı (browser.enabled; varsayılan true). */
@@ -237,7 +239,17 @@ sandbox:
 # fallback:
 #   - ollama
 #   - gpt-4o-mini
-# MCP sunucuları (stdio): başlangıçta bağlanır, tool'ları agent'a eklenir
+# MCP sunucuları (stdio, JSON-RPC). Süreçler lazy başlar; boşta 5 dk sonra kapanır,
+# çökerse bir kez yeniden başlatılır. Araçlar mcp_<sunucu>_<araç> adıyla görünür ve
+# sandbox ask onayına düşer; mcp.auto_approve onay istemeyecek sunucuları listeler.
+# mcp:
+#   auto_approve: []
+#   servers:
+#     context7:
+#       command: npx
+#       args: ["-y", "@upstash/context7-mcp"]
+#       enabled: false
+# Eski biçim (mcp_servers listesi) da desteklenir:
 # mcp_servers:
 #   - name: dosyalar
 #     command: npx
@@ -376,7 +388,29 @@ export function loadConfig(opts: { cwd?: string; writeDefault?: boolean } = {}):
   const fallback: string[] = Array.isArray(raw.fallback)
     ? raw.fallback.map((x: any) => String(x ?? "").trim()).filter(Boolean)
     : [];
-  const mcpServers = parseMcpServers(raw.mcp_servers);
+  const rawMcp = raw.mcp && typeof raw.mcp === "object" && !Array.isArray(raw.mcp)
+    ? (raw.mcp as Record<string, unknown>)
+    : {};
+  const legacyMcp = parseMcpServers(raw.mcp_servers);
+  const mapMcp = parseMcpServers(rawMcp.servers);
+  // Yeni mcp.servers haritası aynı adlı eski kaydı ezer; sıra korunur.
+  const mergedMcp = [...legacyMcp];
+  for (const srv of mapMcp) {
+    const idx = mergedMcp.findIndex((s) => s.name === srv.name);
+    if (idx >= 0) mergedMcp[idx] = srv;
+    else mergedMcp.push(srv);
+  }
+  const mcpServers = mergedMcp;
+  const mcpAutoApproveRaw = Array.isArray(rawMcp.auto_approve)
+    ? rawMcp.auto_approve
+    : Array.isArray(raw.mcp_auto_approve)
+      ? raw.mcp_auto_approve
+      : [];
+  const mcpAutoApprove = [
+    ...new Set(
+      mcpAutoApproveRaw.map((x: unknown) => String(x ?? "").trim()).filter(Boolean),
+    ),
+  ];
   const rawGeminiKeyEnv = envRefName(raw.gemini_api_key);
   const geminiApiKey =
     expandEnv(raw.gemini_api_key !== undefined ? String(raw.gemini_api_key) : "").trim() ||
@@ -461,6 +495,7 @@ export function loadConfig(opts: { cwd?: string; writeDefault?: boolean } = {}):
     compactionThreshold,
     fallback,
     mcpServers,
+    mcpAutoApprove,
     browser,
     browserEnabled,
     browserHeadless,
@@ -510,13 +545,15 @@ export function parseMcpServers(raw: unknown): import("./mcp").McpServerConfig[]
         env[k] = String(v);
       }
     }
-    out.push({
+    const entryOut: import("./mcp").McpServerConfig = {
       name,
       command,
       args,
       env,
       cwd: typeof item.cwd === "string" ? item.cwd : undefined,
-    });
+    };
+    if (typeof item.enabled === "boolean") entryOut.enabled = item.enabled;
+    out.push(entryOut);
   }
   return out;
 }
