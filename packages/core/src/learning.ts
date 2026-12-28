@@ -1,7 +1,7 @@
-import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildFallbackChain, type UlaqConfig } from "./config";
 import { SkillUsageStore, runCurator } from "./curator";
+import { EvolutionStore } from "./evolution";
 import { errorMessage, logError } from "./log";
 import {
   MEMORY_LIMIT,
@@ -12,6 +12,7 @@ import {
   type MemoryKind,
 } from "./memory";
 import { streamCompletion, streamWithFallback, type CompletionRequest } from "./provider";
+import { checkWritePath, sandboxEnabled } from "./sandbox";
 import { scanSkills, type SkillEntry, type SkillIndexEntry } from "./skills";
 import type { ProviderEvent } from "./types";
 
@@ -449,9 +450,15 @@ export interface ApplyReviewContext {
   config: UlaqConfig;
   memory: MemoryStore;
   skills?: SkillEntry[];
+  /** Onay kuyruğu deposu; verilmezse ~/.ulaq/ulaq.db kullanılır. */
+  evolution?: EvolutionStore;
+  botId?: string;
 }
 
-/** Review action'larını hafıza dosyalarına ve skills/ altına uygular; hataları biriktirir. */
+/**
+ * Review action'larını hafıza dosyalarına uygular; skill_create/skill_update
+ * onaysız diske yazılmaz, evolution onay kuyruğuna proposal olarak düşer.
+ */
 export function applyReviewActions(
   actions: ReviewAction[],
   ctx: ApplyReviewContext,
@@ -462,6 +469,12 @@ export function applyReviewActions(
     (ctx.skills ?? scanSkills(ctx.config.skillsDirs)).map((s) => [s.name, s]),
   );
   const homeSkillsDir = join(ctx.config.home, "skills");
+  const hasSkillActions = actions.some(
+    (a) => a.type === "skill_create" || a.type === "skill_update",
+  );
+  const ownsEvolution = hasSkillActions && !ctx.evolution;
+  const evolutionStore =
+    ctx.evolution ?? (hasSkillActions ? new EvolutionStore(join(ctx.config.home, "ulaq.db")) : null);
 
   for (const action of actions) {
     try {
@@ -543,8 +556,26 @@ export function applyReviewActions(
           errors.push(`${action.type}: "${action.name}" için gövde boş`);
           continue;
         }
-        mkdirSync(join(targetPath, ".."), { recursive: true });
-        writeFileSync(targetPath, skillFileContent(name, description, body));
+        if (sandboxEnabled(ctx.config)) {
+          const check = checkWritePath(targetPath, {
+            cwd: ctx.config.cwd,
+            projectRoot: ctx.config.cwd,
+            home: ctx.config.home,
+            mode: ctx.config.sandbox?.mode ?? "normal",
+          });
+          if (check.verdict !== "allow") {
+            errors.push(`${action.type}: Sandbox yazmayı engelledi: ${check.reason}`);
+            continue;
+          }
+        }
+        evolutionStore!.createProposal({
+          botId: ctx.botId ?? "ulaq",
+          skillPath: targetPath,
+          kind: "skill_file",
+          op: existing ? "update" : "create",
+          content: skillFileContent(name, description, body),
+          reason: `${action.type}: ${slug}`,
+        });
         skillMap.set(name, { name, description, path: targetPath, body: body.trim() });
         if (slug !== name && !skillMap.has(slug)) {
           skillMap.set(slug, { name, description, path: targetPath, body: body.trim() });
@@ -556,6 +587,7 @@ export function applyReviewActions(
       errors.push(`${(action as any).type}: ${errorMessage(err)}`);
     }
   }
+  if (ownsEvolution) evolutionStore?.close();
   return { applied, errors };
 }
 

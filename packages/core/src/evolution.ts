@@ -11,6 +11,8 @@ import { scanSkills, type SkillEntry } from "./skills";
 
 export type EvolutionProposalStatus = "pending" | "approved" | "rejected";
 
+export type EvolutionProposalKind = "lesson" | "skill_file";
+
 /** Self-evolution Faz 1: skill dosyasına eklenecek tek ders önerisi (onay kuyruğu). */
 export interface LessonProposal {
   id: string;
@@ -23,15 +25,24 @@ export interface LessonProposal {
   createdAt: number;
   /** Öneriyi tetikleyen görev kimliği (act_...); aynı görev için tek proposal garantisi. */
   sourceJobId: string | null;
+  /** "lesson": diff eklemesi; "skill_file": tam SKILL.md içeriği (learning skill action'ları). */
+  kind: EvolutionProposalKind;
+  /** skill_file önerisinin onayda yazılacak tam dosya içeriği. */
+  content: string | null;
+  /** skill_file için create/update. */
+  op: "create" | "update" | null;
 }
 
 export interface CreateProposalInput {
   id?: string;
   botId: string;
   skillPath: string;
-  diff: string;
-  reason: string;
+  diff?: string;
+  reason?: string;
   sourceJobId?: string | null;
+  kind?: EvolutionProposalKind;
+  content?: string;
+  op?: "create" | "update";
 }
 
 /** Görev bitince modele sorulan tek soru. */
@@ -46,11 +57,14 @@ CREATE TABLE IF NOT EXISTS evolution_proposals (
   id TEXT PRIMARY KEY,
   bot_id TEXT NOT NULL,
   skill_path TEXT NOT NULL,
-  diff TEXT NOT NULL,
+  diff TEXT NOT NULL DEFAULT '',
   reason TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'pending',
   created_at INTEGER NOT NULL,
-  source_job_id TEXT
+  source_job_id TEXT,
+  kind TEXT NOT NULL DEFAULT 'lesson',
+  content TEXT,
+  op TEXT
 );
 `;
 const INDEX_SCHEMA = `
@@ -66,15 +80,20 @@ export function evolutionEnabled(config: Pick<UlaqConfig, "evolution">): boolean
 }
 
 function mapProposal(row: any): LessonProposal {
+  const kind: EvolutionProposalKind = row.kind === "skill_file" ? "skill_file" : "lesson";
+  const op = row.op === "create" || row.op === "update" ? row.op : null;
   return {
     id: row.id,
     botId: row.bot_id,
     skillPath: row.skill_path,
-    diff: row.diff,
+    diff: row.diff ?? "",
     reason: row.reason ?? "",
     status: row.status as EvolutionProposalStatus,
     createdAt: row.created_at,
     sourceJobId: row.source_job_id ?? null,
+    kind,
+    content: typeof row.content === "string" ? row.content : null,
+    op,
   };
 }
 
@@ -293,8 +312,11 @@ export class EvolutionStore {
       }
     }
     this.db.exec(TABLE_SCHEMA);
-    // Eski şemalı (source_job_id'siz) veritabanları için güvenli migration.
+    // Eski şemalı veritabanları için güvenli migration.
     this.ensureColumn("source_job_id", "source_job_id TEXT");
+    this.ensureColumn("kind", "kind TEXT NOT NULL DEFAULT 'lesson'");
+    this.ensureColumn("content", "content TEXT");
+    this.ensureColumn("op", "op TEXT");
     this.db.exec(INDEX_SCHEMA);
   }
 
@@ -308,11 +330,17 @@ export class EvolutionStore {
   createProposal(input: CreateProposalInput, now?: number): LessonProposal {
     const botId = String(input.botId ?? "").trim() || "bot";
     const skillPath = String(input.skillPath ?? "").trim();
+    const kind: EvolutionProposalKind = input.kind === "skill_file" ? "skill_file" : "lesson";
+    const content =
+      kind === "skill_file" ? String(input.content ?? "") : null;
+    const op =
+      kind === "skill_file" ? (input.op === "update" ? "update" : "create") : null;
     const diff = String(input.diff ?? "").trim();
     const reason = String(input.reason ?? "").replace(/\s+/g, " ").trim();
     const sourceJobId = String(input.sourceJobId ?? "").trim() || null;
     if (!skillPath) throw new Error("skillPath gerekli");
-    if (!diff) throw new Error("diff gerekli");
+    if (kind === "lesson" && !diff) throw new Error("diff gerekli");
+    if (kind === "skill_file" && !content?.trim()) throw new Error("content gerekli");
     if (sourceJobId && this.getProposalByJob(sourceJobId)) {
       throw new Error(`Bu görev için zaten öneri var: ${sourceJobId}`);
     }
@@ -328,10 +356,10 @@ export class EvolutionStore {
     this.db
       .query(
         `INSERT INTO evolution_proposals
-           (id, bot_id, skill_path, diff, reason, status, created_at, source_job_id)
-         VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)`,
+           (id, bot_id, skill_path, diff, reason, status, created_at, source_job_id, kind, content, op)
+         VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)`,
       )
-      .run(id, botId, skillPath, diff, reason, ts, sourceJobId);
+      .run(id, botId, skillPath, diff, reason, ts, sourceJobId, kind, content, op);
     return this.getProposal(id)!;
   }
 
@@ -488,6 +516,22 @@ export function approveProposal(
     return { ok: false, status: p.status, applied: false, message: `Öneri zaten ${p.status}: ${id}` };
   }
   try {
+    if (p.kind === "skill_file") {
+      const content = p.content ?? "";
+      if (!content.trim()) {
+        return { ok: false, applied: false, skillPath: p.skillPath, message: "Skill içeriği boş." };
+      }
+      mkdirSync(dirname(p.skillPath), { recursive: true });
+      writeFileSync(p.skillPath, content);
+      store.setStatus(p.id, "approved");
+      return {
+        ok: true,
+        status: "approved",
+        applied: true,
+        skillPath: p.skillPath,
+        message: `Skill yazıldı: ${p.skillPath}`,
+      };
+    }
     const content = existsSync(p.skillPath) ? readFileSync(p.skillPath, "utf8") : skillSkeleton(p.skillPath);
     const res = appendLessonsToContent(content, p.diff);
     if (res.added.length === 0) {
@@ -531,11 +575,12 @@ export function formatProposalList(proposals: LessonProposal[]): string {
   if (proposals.length === 0) return "Ders önerisi yok.";
   return proposals
     .map((p, i) => {
-      const bullets = diffAdditions(p.diff);
+      const bullets = p.kind === "skill_file" ? [] : diffAdditions(p.diff);
       const lines = [
-        `${i + 1}. ${p.id} · ${p.status} · ${p.botId} · ${lessonDate(p.createdAt)}`,
+        `${i + 1}. ${p.id} · ${p.status} · ${p.botId} · ${lessonDate(p.createdAt)}${p.kind === "skill_file" ? ` · skill_${p.op ?? "create"}` : ""}`,
         `   skill: ${p.skillPath}`,
         ...bullets.map((b) => `   ders: ${lessonTextOfBullet(b)}`),
+        p.kind === "skill_file" && p.reason ? `   işlem: ${p.reason}` : "",
         p.reason ? `   neden: ${p.reason}` : "",
       ].filter(Boolean);
       return lines.join("\n");
