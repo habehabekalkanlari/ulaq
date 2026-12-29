@@ -1,0 +1,15 @@
+{
+  "name": "ulaq-librechat-bridge",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Ulaq <-> LibreChat MCP köprüsü. Ulaq ana package.json/bun.lock dosyalarından bağımsızdır.",
+  "scripts": {
+    "start": "bun run mcp-server.ts",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.20.0",
+    "zod": "^3.23.8"
+  }
+}
