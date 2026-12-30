@@ -1,6 +1,6 @@
 import type { InboxItem, InboxKind } from "../types";
 
-export interface OpenUIInboxCardProps {
+export interface InboxCardsCardProps {
   item: InboxItem;
   onAnswer?: (id: string, answer: string) => void;
   onDismiss?: (id: string) => void;
@@ -13,7 +13,7 @@ const KIND_STYLES: Record<InboxKind, { label: string; color: string; icon: strin
   done: { label: "Bitti", color: "#62d38f", icon: "✔" },
 };
 
-export function OpenUIInboxCard({ item, onAnswer, onDismiss }: OpenUIInboxCardProps) {
+export function InboxCardsCard({ item, onAnswer, onDismiss }: InboxCardsCardProps) {
   const style = KIND_STYLES[item.kind];
   const isWaiting = item.kind === "approval" || item.kind === "question";
   const isResolved = item.resolved !== undefined;

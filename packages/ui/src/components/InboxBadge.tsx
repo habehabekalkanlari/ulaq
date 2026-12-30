@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { OpenUIInboxCard } from "./OpenUIInbox";
+import { InboxCardsCard } from "./InboxCards";
 import type { BotProfileInfo, InboxItem, InboxKind } from "../types";
 
 export interface InboxBadgeProps {
@@ -82,7 +82,7 @@ export default function InboxBadge({ items, bots, onAnswer, onDismiss }: InboxBa
               {useOpenUI && (
                 <div className="openui-inbox-list">
                   {goodItems.map((item) => (
-                    <OpenUIInboxCard
+                    <InboxCardsCard
                       key={item.id}
                       item={item}
                       onAnswer={onAnswer}
