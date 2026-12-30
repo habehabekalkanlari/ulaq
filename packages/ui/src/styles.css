@@ -4047,18 +4047,62 @@ button:disabled {
 
 .inbox-kind-approval {
   border-color: rgba(232, 180, 92, 0.4);
+  background: linear-gradient(135deg, rgba(232, 180, 92, 0.08), transparent);
+}
+.inbox-kind-approval .inbox-kind-label {
+  color: #e8b45c;
+}
+.inbox-kind-approval::before {
+  content: "✓";
+  position: absolute;
+  left: 12px;
+  color: #e8b45c;
+  font-weight: bold;
 }
 
 .inbox-kind-question {
   border-color: rgba(122, 162, 247, 0.4);
+  background: linear-gradient(135deg, rgba(122, 162, 247, 0.08), transparent);
+}
+.inbox-kind-question .inbox-kind-label {
+  color: #7aa2f7;
+}
+.inbox-kind-question::before {
+  content: "?";
+  position: absolute;
+  left: 12px;
+  color: #7aa2f7;
+  font-weight: bold;
 }
 
 .inbox-kind-error {
   border-color: rgba(255, 122, 122, 0.4);
+  background: linear-gradient(135deg, rgba(255, 122, 122, 0.08), transparent);
+}
+.inbox-kind-error .inbox-kind-label {
+  color: #ff7a7a;
+}
+.inbox-kind-error::before {
+  content: "×";
+  position: absolute;
+  left: 12px;
+  color: #ff7a7a;
+  font-weight: bold;
 }
 
 .inbox-kind-done {
   border-color: rgba(98, 211, 143, 0.35);
+  background: linear-gradient(135deg, rgba(98, 211, 143, 0.08), transparent);
+}
+.inbox-kind-done .inbox-kind-label {
+  color: #62d38f;
+}
+.inbox-kind-done::before {
+  content: "✔";
+  position: absolute;
+  left: 12px;
+  color: #62d38f;
+  font-weight: bold;
 }
 
 .inbox-meta {
