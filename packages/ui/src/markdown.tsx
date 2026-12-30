@@ -1,4 +1,5 @@
 import { Fragment, type ReactNode } from "react";
+import { OpenUIBlock, isValidOpenUILang } from "./components/OpenUIBlock";
 
 function isSafeUrl(url: string): boolean {
   const clean = url.trim();
@@ -193,6 +194,11 @@ export function Markdown({ text }: { text: string }) {
         i++;
       }
       if (i < lines.length) i++;
+      const blockContent = code.join("\n");
+      if (lang === "openui" && isValidOpenUILang(blockContent)) {
+        nodes.push(<OpenUIBlock key={nextKey("openui")} code={blockContent} />);
+        continue;
+      }
       nodes.push(
         <pre
           key={nextKey("pre")}
@@ -200,7 +206,7 @@ export function Markdown({ text }: { text: string }) {
           data-lang={lang}
           aria-label={lang ? `${lang} kod bloğu` : "kod bloğu"}
         >
-          <code>{code.join("\n")}</code>
+          <code>{blockContent}</code>
         </pre>,
       );
       continue;

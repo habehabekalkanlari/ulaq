@@ -1,6 +1,7 @@
 import type { UlaqConfig } from "./config";
 import { MEMORY_LIMIT, USER_LIMIT } from "./memory";
 import type { SkillIndexEntry } from "./skills";
+import { OPENUI_SYSTEM_PROMPT } from "../../ui/src/lib/openui-library";
 
 export interface SystemPromptInput {
   config: UlaqConfig;
@@ -106,6 +107,8 @@ export function buildSystemPrompt(input: SystemPromptInput): string {
   } else {
     parts.push("## Skills\n(no skills installed)");
   }
+
+  parts.push(`## OpenUI görsel yanıt\n${OPENUI_SYSTEM_PROMPT}`);
 
   parts.push(
     [
