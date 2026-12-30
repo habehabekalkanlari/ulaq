@@ -1474,6 +1474,24 @@ describe("Composer", () => {
     { id: "b", label: "Model B" },
   ];
 
+  test("model seçici tek kez render olur", () => {
+    const { container } = render(
+      <Composer
+        models={models}
+        model="a"
+        onModelChange={() => {}}
+        onSend={() => {}}
+        onStop={() => {}}
+        streaming={false}
+      />,
+    );
+
+    expect(screen.getAllByLabelText("Model seç")).toHaveLength(1);
+    expect(container.querySelectorAll("select.model-select")).toHaveLength(1);
+    expect(container.querySelectorAll(".composer-model-badge")).toHaveLength(0);
+    expect(screen.getAllByText("Model A")).toHaveLength(1);
+  });
+
   test("metin gönderir, Enter gönderir, Shift+Enter göndermez", () => {
     const onSend = mock((_text: string, _images: string[]) => {});
     render(

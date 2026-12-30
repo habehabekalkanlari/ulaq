@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { BorderBeam } from "border-beam";
 import { Liquid } from "liquid-gooey";
 import {
@@ -7,7 +7,6 @@ import {
   avatarTypeForProfile,
   ComposerVoiceBeam,
   MetalRing,
-  ModelBadge,
   useTabHidden,
 } from "./effects";
 import type { BotProfileInfo } from "../types";
@@ -233,10 +232,6 @@ export default function Composer({
 
   // Beam her zaman akar; yalnızca sekme arka plandayken duraklar.
   const beamActive = !hidden;
-  const modelLabel = useMemo(
-    () => models.find((m) => m.id === model)?.label ?? model,
-    [models, model],
-  );
   return (
     <div className="composer-area">
       <ComposerVoiceBeam active={listening} stream={voiceStream}>
@@ -426,7 +421,6 @@ export default function Composer({
                     </Liquid.Item>
                   </Liquid>
                 </div>
-                <ModelBadge label={modelLabel} className="composer-model-badge" />
                 <select
                   className="model-select"
                   aria-label="Model seç"
