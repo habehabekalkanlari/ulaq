@@ -1,10 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import NumberFlow from "@number-flow/react";
 import { BorderBeam } from "border-beam";
 import { buildHandoffMessage } from "../handoff";
 import Markdown from "../markdown";
-import { artifactForTool, screenshotsForTool, statusLabel, summarizeArgs } from "../history";
+import { artifactForTool, screenshotsForTool, statusLabel, toolGroupDuration, toolStepLabel } from "../history";
 import {
   activityForItem,
   activityLabel,
@@ -115,7 +115,7 @@ export function ToolCard({ tool, onApproval, onOpenArtifact }: ToolCardProps) {
   const [expanded, setExpanded] = useState(isError);
   const artifact = artifactForTool(tool);
   const screenshots = screenshotsForTool(tool);
-  const argSummary = summarizeArgs(tool.args);
+  const stepLabel = toolStepLabel(tool);
   const hasArgs = Boolean(tool.args && Object.keys(tool.args).length > 0);
   const canExpand =
     Boolean(tool.output) || Boolean(tool.description) || Boolean(tool.summary) || hasArgs;
@@ -146,12 +146,13 @@ export function ToolCard({ tool, onApproval, onOpenArtifact }: ToolCardProps) {
             </span>
           </>
         )}
-        <span className="tool-name">{tool.name}</span>
-        {argSummary && <span className="tool-args">{argSummary}</span>}
+        <span className="tool-step-label">{stepLabel}</span>
         <span className={`tool-status ${tool.status}`}>
           {statusLabel(tool.status)}
         </span>
       </button>
+
+      {tool.note && <div className="tool-note">{tool.note}</div>}
 
       <AnimatePresence initial={false}>
         {canExpand && expanded && (
@@ -248,6 +249,99 @@ export function ToolCard({ tool, onApproval, onOpenArtifact }: ToolCardProps) {
           </button>
         </div>
       )}
+    </div>
+  );
+}
+
+export interface ToolGroupProps {
+  tools: UiToolCall[];
+  onApproval(tool: UiToolCall, decision: ApprovalDecision): void | Promise<void>;
+  onOpenArtifact(artifact: Artifact): void;
+}
+
+/**
+ * Ardışık tool çağrılarını Claude/Gemini tarzı tek katlanabilir grupta toplar:
+ * çalışırken açık ve canlı, sessizce bitince kendiliğinden katlanır.
+ */
+export function ToolGroup({ tools, onApproval, onOpenArtifact }: ToolGroupProps) {
+  const active = tools.some(
+    (t) => t.status === "running" || t.status === "pending" || t.status === "awaiting_approval",
+  );
+  const hasError = tools.some((t) => t.status === "error" || t.status === "denied");
+  const [open, setOpen] = useState(active || hasError);
+  const wasActive = useRef(active);
+
+  useEffect(() => {
+    if (wasActive.current && !active && !hasError) setOpen(false);
+    wasActive.current = active;
+  }, [active, hasError]);
+
+  const durationMs = toolGroupDuration(tools);
+  const durationText =
+    durationMs === null ? null : durationMs < 1000 ? "<1 sn" : `${Math.round(durationMs / 1000)} sn`;
+  const status: UiToolCall["status"] = active
+    ? tools.some((t) => t.status === "awaiting_approval")
+      ? "awaiting_approval"
+      : "running"
+    : hasError
+      ? "error"
+      : "done";
+  const icon =
+    status === "done" ? "✓" : status === "error" ? "✗" : status === "awaiting_approval" ? "!" : "…";
+  const label =
+    status === "running"
+      ? `çalışıyor · ${tools.length} adım`
+      : status === "awaiting_approval"
+        ? `onay bekliyor · ${tools.length} adım`
+        : status === "error"
+          ? `${tools.length} adım · hata`
+          : durationText !== null
+            ? `${tools.length} adım · ${durationText}`
+            : `${tools.length} adım`;
+
+  return (
+    <div
+      className={`tool-group tool-group-${status}${open ? " open" : ""}`}
+      data-status={status}
+    >
+      <button
+        type="button"
+        className="tool-group-head"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className={`tool-dot ${status}`} aria-hidden="true" />
+        <span className={`tool-group-icon ${status}`} aria-hidden="true">
+          {icon}
+        </span>
+        <span className="tool-group-label">{label}</span>
+        <span className="tool-group-chevron" aria-hidden="true">
+          ▾
+        </span>
+      </button>
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.div
+            key="steps"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={SPRING}
+            style={{ overflow: "hidden" }}
+          >
+            <div className="tool-group-body">
+              {tools.map((tool) => (
+                <ToolCard
+                  key={tool.id}
+                  tool={tool}
+                  onApproval={onApproval}
+                  onOpenArtifact={onOpenArtifact}
+                />
+              ))}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
@@ -508,14 +602,20 @@ export function AssistantBlock({
         )}
         {item.tools.length > 0 && (
           <div className="tools">
-            {item.tools.map((tool) => (
-              <ToolCard
-                key={tool.id}
-                tool={tool}
+            {item.tools.length > 1 ? (
+              <ToolGroup
+                tools={item.tools}
                 onApproval={onApproval}
                 onOpenArtifact={onOpenArtifact}
               />
-            ))}
+            ) : (
+              <ToolCard
+                key={item.tools[0].id}
+                tool={item.tools[0]}
+                onApproval={onApproval}
+                onOpenArtifact={onOpenArtifact}
+              />
+            )}
           </div>
         )}
         {!item.streaming && item.usage && (

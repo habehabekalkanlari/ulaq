@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import ArtifactPanel from "../components/ArtifactPanel";
 import OutputPanel, { classifyDiffLine } from "../components/OutputPanel";
 import Composer from "../components/Composer";
-import MessageList, { SubagentCard, ToolCard } from "../components/Message";
+import MessageList, { SubagentCard, ToolCard, ToolGroup } from "../components/Message";
 import SettingsPanel from "../components/SettingsPanel";
 import Sidebar from "../components/Sidebar";
 import Suggestions from "../components/Suggestions";
@@ -1094,8 +1094,8 @@ describe("ToolCard", () => {
     render(
       <ToolCard tool={baseTool} onApproval={onApproval} onOpenArtifact={onOpenArtifact} />,
     );
-    expect(screen.getByText("terminal")).toBeTruthy();
-    expect(screen.getByText("ls -la")).toBeTruthy();
+    expect(screen.getByText("Çalıştırdı: ls -la")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /ls -la/ }).textContent).toContain("ls -la");
     expect(screen.getByText("onay bekliyor")).toBeTruthy();
     expect(screen.getByText("Run command: ls -la")).toBeTruthy();
 
@@ -1121,17 +1121,17 @@ describe("ToolCard", () => {
     );
     expect(screen.getByText("hata", { selector: ".tool-status" })).toBeTruthy();
     expect(container.querySelector(".tool-card")?.className).toContain("tool-is-error");
-    expect(screen.getByRole("button", { name: /read_file/ }).getAttribute("aria-expanded")).toBe(
+    expect(screen.getByRole("button", { name: /Okudu: a.txt/ }).getAttribute("aria-expanded")).toBe(
       "true",
     );
     expect(screen.getByText(/Dosya bulunamadı/)).toBeTruthy();
     expect(screen.getByText("hata", { selector: ".tool-summary" })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: /read_file/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Okudu: a.txt/ }));
     expect(screen.queryByText(/Dosya bulunamadı/)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /read_file/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Okudu: a.txt/ }));
     expect(screen.getByText(/Dosya bulunamadı/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /read_file/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Okudu: a.txt/ }));
     expect(screen.queryByText(/Dosya bulunamadı/)).toBeNull();
 
     rerender(
@@ -1142,7 +1142,7 @@ describe("ToolCard", () => {
       />,
     );
     expect(screen.getByText("reddedildi")).toBeTruthy();
-    expect(screen.getByRole("button", { name: /read_file/ }).getAttribute("aria-expanded")).toBe(
+    expect(screen.getByRole("button", { name: /Okudu: a.txt/ }).getAttribute("aria-expanded")).toBe(
       "false",
     );
   });
@@ -1156,9 +1156,9 @@ describe("ToolCard", () => {
       output: "export const x = 1;",
     };
     render(<ToolCard tool={tool} onApproval={() => {}} onOpenArtifact={() => {}} />);
-    const button = screen.getByRole("button", { name: /read_file/ });
-    expect(button.textContent).toContain("read_file");
-    expect(button.textContent).toContain("agent.ts");
+    const button = screen.getByRole("button", { name: /Okudu: agent.ts/ });
+    expect(button.textContent).toContain("Okudu: agent.ts");
+    expect(button.textContent).not.toContain("read_file");
     expect(button.textContent).toContain("✓");
     expect(button.getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByText(/export const x = 1/)).toBeNull();
@@ -1180,7 +1180,7 @@ describe("ToolCard", () => {
     const { rerender } = render(
       <ToolCard tool={base} onApproval={() => {}} onOpenArtifact={() => {}} />,
     );
-    expect(screen.getByRole("button", { name: /terminal/ }).getAttribute("aria-expanded")).toBe(
+    expect(screen.getByRole("button", { name: /Çalıştırdı: bun test/ }).getAttribute("aria-expanded")).toBe(
       "false",
     );
     rerender(
@@ -1190,10 +1190,10 @@ describe("ToolCard", () => {
         onOpenArtifact={() => {}}
       />,
     );
-    expect(screen.getByRole("button", { name: /terminal/ }).getAttribute("aria-expanded")).toBe(
+    expect(screen.getByRole("button", { name: /Çalıştırdı: bun test/ }).getAttribute("aria-expanded")).toBe(
       "true",
     );
-    expect(screen.getByRole("button", { name: /terminal/ }).textContent).toContain("✗");
+    expect(screen.getByRole("button", { name: /Çalıştırdı: bun test/ }).textContent).toContain("✗");
     expect(screen.getByText(/1 fail/)).toBeTruthy();
   });
 
@@ -1230,6 +1230,126 @@ describe("ToolCard", () => {
     render(<ToolCard tool={tool} onApproval={() => {}} onOpenArtifact={() => {}} />);
     const img = screen.getByRole("img", { name: "Tarayıcı ekran görüntüsü" });
     expect(img.getAttribute("src")).toBe("/api/screenshots/browser-1.png");
+  });
+});
+
+describe("ToolGroup", () => {
+  const step = (id: string, over: Partial<UiToolCall> = {}): UiToolCall => ({
+    id,
+    name: "web_search",
+    args: { query: "omarchy" },
+    status: "done",
+    ...over,
+  });
+
+  test("bitmiş ardışık tool'lar katlanmış grupta gelir; tıklayınca insan dilli adımlar açılır", () => {
+    const tools = [
+      step("t1", { startedAt: 1000, endedAt: 2000 }),
+      step("t2", {
+        name: "read_file",
+        args: { path: "https://techaeris.com/yazi" },
+        startedAt: 2000,
+        endedAt: 4000,
+      }),
+      step("t3", { name: "terminal", args: { command: "bun test" }, startedAt: 4000, endedAt: 5200 }),
+    ];
+    const { container } = render(
+      <ToolGroup tools={tools} onApproval={() => {}} onOpenArtifact={() => {}} />,
+    );
+    const head = screen.getByRole("button", { name: /adım/ });
+    expect(head.getAttribute("aria-expanded")).toBe("false");
+    expect(head.textContent).toContain("3 adım");
+    expect(head.textContent).toContain("✓");
+    expect(head.textContent).toContain("4 sn");
+    expect(container.querySelectorAll(".tool-card").length).toBe(0);
+
+    fireEvent.click(head);
+    expect(head.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("Web'de aradı: omarchy")).toBeTruthy();
+    expect(screen.getByText("Sayfayı okudu: techaeris.com")).toBeTruthy();
+    expect(container.querySelectorAll(".tool-card").length).toBe(3);
+
+    // ikinci tıklama: ham JSON adımın detayında
+    fireEvent.click(screen.getByText("Web'de aradı: omarchy"));
+    expect(screen.getByLabelText("web_search argümanları").textContent).toContain('"query": "omarchy"');
+    expect(screen.getByText("Çalıştırdı: bun test")).toBeTruthy();
+  });
+
+  test("çalışırken grup açık ve canlıdır, bitince kendiliğinden katlanır", () => {
+    const tools = [step("t1", { status: "done" }), step("t2", { status: "running" })];
+    const { rerender } = render(
+      <ToolGroup tools={tools} onApproval={() => {}} onOpenArtifact={() => {}} />,
+    );
+    const head = screen.getByRole("button", { name: /adım/ });
+    expect(head.getAttribute("aria-expanded")).toBe("true");
+    expect(head.textContent).toContain("çalışıyor");
+
+    rerender(
+      <ToolGroup
+        tools={[
+          step("t1", { startedAt: 0, endedAt: 500 }),
+          step("t2", { status: "done", startedAt: 500, endedAt: 900 }),
+        ]}
+        onApproval={() => {}}
+        onOpenArtifact={() => {}}
+      />,
+    );
+    expect(head.getAttribute("aria-expanded")).toBe("false");
+    expect(head.textContent).toContain("2 adım");
+    expect(head.textContent).toContain("<1 sn");
+  });
+
+  test("hata olunca grup açık kalır ve başlık hatayı gösterir", () => {
+    const tools = [step("t1"), step("t2", { status: "error", output: "patladı" })];
+    const { container } = render(
+      <ToolGroup tools={tools} onApproval={() => {}} onOpenArtifact={() => {}} />,
+    );
+    const head = screen.getByRole("button", { name: /adım/ });
+    expect(head.getAttribute("aria-expanded")).toBe("true");
+    expect(head.textContent).toContain("hata");
+    expect(head.textContent).toContain("✗");
+    expect(container.querySelector(".tool-group")?.className).toContain("tool-group-error");
+  });
+
+  test("ara cümle adımın altında küçük not olarak görünür", () => {
+    render(
+      <ToolGroup
+        tools={[step("t1", { note: "Reddit kanalı boş döndü." }), step("t2")]}
+        onApproval={() => {}}
+        onOpenArtifact={() => {}}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /adım/ }));
+    expect(screen.getByText("Reddit kanalı boş döndü.")).toBeTruthy();
+    expect(document.querySelector(".tool-note")?.className).toContain("tool-note");
+  });
+
+  test("MessageList iki ve daha fazla tool'u grupta, tek tool'u yalnız kartta gösterir", () => {
+    const base = {
+      id: "a1",
+      kind: "assistant" as const,
+      text: "",
+      reasoning: "",
+      tools: [],
+    };
+    const { container, rerender } = render(
+      <MessageList
+        items={[{ ...base, tools: [step("t1")] }]}
+        onApproval={() => {}}
+        onOpenArtifact={() => {}}
+      />,
+    );
+    expect(container.querySelector(".tool-group")).toBeNull();
+    expect(container.querySelectorAll(".tool-card").length).toBe(1);
+
+    rerender(
+      <MessageList
+        items={[{ ...base, tools: [step("t1"), step("t2")] }]}
+        onApproval={() => {}}
+        onOpenArtifact={() => {}}
+      />,
+    );
+    expect(container.querySelector(".tool-group")).toBeTruthy();
   });
 });
 

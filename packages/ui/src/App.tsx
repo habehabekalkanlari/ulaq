@@ -650,6 +650,35 @@ export default function App() {
       let botStarts = 0;
       const toolCallMeta = new Map<string, { name: string; args: Record<string, unknown> }>();
       const localAssistantIds = new Set<string>([placeholderId]);
+      // Ara cümle yakalama: tool_result'tan sonra gelen ve yeni tool çağrısıyla
+      // kesilen metin, ana akıştan çekilip ilgili adımın notu olur.
+      let curTextLen = 0;
+      let noteBuffer: string | null = null;
+      let noteStartLen = 0;
+      let lastToolId: string | null = null;
+      let afterTool = false;
+
+      const flushNote = () => {
+        const note = noteBuffer?.trim();
+        // Notun hedefi ve kesim noktası updater çalışmadan sabitlenir;
+        // state updater'ları render sırasında geç çağrılır.
+        const targetId = lastToolId;
+        const cut = Math.min(noteStartLen, curTextLen);
+        if (note && targetId) {
+          updateCurrent((it) => ({
+            ...it,
+            text: cut < it.text.length ? it.text.slice(0, cut) : it.text,
+            tools: it.tools.map((t) =>
+              t.id === targetId
+                ? { ...t, note: t.note ? `${t.note} ${note}` : note }
+                : t,
+            ),
+          }));
+        }
+        noteBuffer = null;
+        afterTool = false;
+        lastToolId = null;
+      };
 
       const updateCurrent = (fn: (item: AssistantItem) => AssistantItem) => {
         const targetId = currentAssistantId;
@@ -666,6 +695,7 @@ export default function App() {
                 setCurrentId((prev) => prev ?? ev.sessionId);
                 break;
               case "bot_start": {
+                flushNote();
                 const botId = typeof ev.botId === "string" ? ev.botId : activeBotId;
                 currentBotId = botId;
                 setBotStatuses((prev) => ({ ...prev, [botId]: "calisiyor" }));
@@ -689,6 +719,7 @@ export default function App() {
                   const nextAssistantId = nextId("a");
                   localAssistantIds.add(nextAssistantId);
                   currentAssistantId = nextAssistantId;
+                  curTextLen = 0;
                   setItems((prev) => [
                     ...prev,
                     {
@@ -736,9 +767,11 @@ export default function App() {
               }
               case "turn_start":
                 if (ev.turn > 1) {
+                  flushNote();
                   const continuationId = nextId("a");
                   localAssistantIds.add(continuationId);
                   currentAssistantId = continuationId;
+                  curTextLen = 0;
                   setItems((prev) => [
                     ...prev,
                     {
@@ -756,6 +789,11 @@ export default function App() {
                 }
                 break;
               case "text_delta":
+                if (afterTool) {
+                  if (noteBuffer === null) noteStartLen = curTextLen;
+                  noteBuffer = (noteBuffer ?? "") + ev.text;
+                }
+                curTextLen += ev.text.length;
                 updateCurrent((it) => ({ ...it, text: it.text + ev.text }));
                 break;
               case "reasoning_delta":
@@ -765,7 +803,9 @@ export default function App() {
                 }));
                 break;
               case "tool_call_start":
+                flushNote();
                 if (typeof ev.id === "string") {
+                  lastToolId = ev.id;
                   toolCallMeta.set(ev.id, {
                     name: typeof ev.name === "string" ? ev.name : "",
                     args:
@@ -783,6 +823,7 @@ export default function App() {
                       name: ev.name,
                       args: ev.args ?? {},
                       status: ev.requiresApproval ? "pending" : "running",
+                      startedAt: Date.now(),
                     },
                   ],
                 }));
@@ -838,6 +879,8 @@ export default function App() {
                 }));
                 break;
               case "tool_result":
+                afterTool = true;
+                if (typeof ev.id === "string") lastToolId = ev.id;
                 if (ev.name === "terminal") {
                   const meta = typeof ev.id === "string" ? toolCallMeta.get(ev.id) : undefined;
                   const command =
@@ -878,6 +921,7 @@ export default function App() {
                       summary: ev.summary,
                       isError: ev.isError,
                       artifact: ev.artifact ?? t.artifact,
+                      endedAt: Date.now(),
                     };
                   }),
                 }));

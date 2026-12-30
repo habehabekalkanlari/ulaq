@@ -290,6 +290,54 @@ describe("App", () => {
     expect(state.chatBodies[0].message).toContain("klasördeki dosyaları listele");
   });
 
+  test("ara cümleler grup içinde küçük not olur, ana akışta yer tutmaz", async () => {
+    state.scripts.push([
+      { type: "session", sessionId: "s-not" },
+      { type: "turn_start", turn: 1 },
+      { type: "text_delta", text: "Bakıyorum." },
+      {
+        type: "tool_call_start",
+        id: "c1",
+        name: "web_search",
+        args: { query: "omarchy" },
+        requiresApproval: false,
+      },
+      { type: "tool_result", id: "c1", name: "web_search", output: "sonuç yok" },
+      { type: "text_delta", text: "Reddit kanalı boş döndü. Başka kanala bakayım." },
+      {
+        type: "tool_call_start",
+        id: "c2",
+        name: "web_search",
+        args: { query: "omarchy linux" },
+        requiresApproval: false,
+      },
+      { type: "tool_result", id: "c2", name: "web_search", output: "2 sonuç" },
+      { type: "text_delta", text: "\n\nİki sonuç buldum." },
+      { type: "turn_end", turn: 1, finishReason: "stop" },
+      {
+        type: "done",
+        sessionId: "s-not",
+        text: "İki sonuç buldum.",
+        turns: 1,
+        stopReason: "complete",
+      },
+    ]);
+    render(<App />);
+    await screen.findByText("Merhaba. Bugün ne kuralım?");
+    await sendMessage("ara");
+
+    // grup: 2 adım; mock script anında aktığı için bitmiş (katlanmış) hali görülür
+    await screen.findByText(/2 adım ·/);
+
+    // adımlar insan dilli; ara cümle ana akışta değil, adımın notunda
+    fireEvent.click(screen.getByRole("button", { name: /2 adım/ }));
+    expect(screen.getAllByText("Web'de aradı: omarchy").length).toBe(1);
+    expect(screen.getAllByText("Web'de aradı: omarchy linux").length).toBe(1);
+    expect(screen.getByText("Reddit kanalı boş döndü. Başka kanala bakayım.")).toBeTruthy();
+    expect(screen.getByText("İki sonuç buldum.")).toBeTruthy();
+    expect(screen.queryByText(/Reddit kanalı boş döndü/)?.closest(".msg-text")).toBeNull();
+  });
+
   test("terminal onayı: Onayla POST eder, tool kartı tamamlanır ve çıktı açılır", async () => {
     state.scripts.push([
       { type: "session", sessionId: "s-onay" },
@@ -353,9 +401,9 @@ describe("App", () => {
     expect(replies[1].querySelector(".avatar-spacer")).toBeTruthy();
     expect(replies[1].querySelector(".avatar")).toBeNull();
 
-    // çıktıyı aç
+    // çıktıyı aç (adım satırı: insan dilli etiket)
     expect(screen.queryByText(/exit_code: 0/)).toBeNull();
-    fireEvent.click(screen.getByText("terminal").closest("button")!);
+    fireEvent.click(screen.getByText("Çalıştırdı: echo hi").closest("button")!);
     expect(screen.getByText(/exit_code: 0/)).toBeTruthy();
     expect(screen.getByText("$ echo hi → çıkış 0")).toBeTruthy();
   });
@@ -918,7 +966,7 @@ describe("App", () => {
 
     await screen.findByText("eski cevap");
     expect(screen.getByText("eski soru")).toBeTruthy();
-    expect(screen.getByText("terminal")).toBeTruthy();
+    expect(screen.getByText("Çalıştırdı: ls")).toBeTruthy();
     const toggle = screen.getByRole("button", { name: "Düşünce" });
     fireEvent.click(toggle);
     expect(screen.getByText("eski düşünce")).toBeTruthy();

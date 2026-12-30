@@ -153,3 +153,126 @@ export function statusLabel(status: UiToolCall["status"]): string {
       return "reddedildi";
   }
 }
+
+function stepHost(value: string): string {
+  try {
+    return new URL(/^https?:\/\//i.test(value) ? value : `https://${value}`)
+      .hostname.replace(/^www\./, "");
+  } catch {
+    return value;
+  }
+}
+
+function stepBasename(value: string): string {
+  const parts = value.split("?")[0].split("/").filter(Boolean);
+  return parts[parts.length - 1] ?? value;
+}
+
+function stepTrim(value: string, max = 48): string {
+  const text = value.replace(/\s+/g, " ").trim();
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+/** Bilinen kaynak adlarının doğru Türkçe ekleri ("Reddit'te aradı"). */
+const STEP_SITES: Array<[RegExp, string]> = [
+  [/reddit/i, "Reddit'te"],
+  [/twitter|(^|\s)x(\s|$)/i, "X'te"],
+  [/youtube/i, "YouTube'da"],
+  [/github/i, "GitHub'da"],
+  [/hacker|ycombinator|\bhn\b/i, "Hacker News'te"],
+  [/stack\s?overflow/i, "Stack Overflow'da"],
+  [/wikipedia/i, "Vikipedi'de"],
+];
+
+/** Tool çağrısını insan dilinde tek satıra indirger ("Reddit'te aradı: omarchy"). */
+export function toolStepLabel(tool: Pick<UiToolCall, "name" | "args">): string {
+  const name = (tool.name ?? "").toLowerCase();
+  const args = (tool.args ?? {}) as Record<string, unknown>;
+  const str = (key: string): string =>
+    typeof args[key] === "string" ? (args[key] as string).trim() : "";
+
+  if (name.includes("reach")) {
+    const source = ["source", "site", "channel", "platform", "network"]
+      .map(str)
+      .find(Boolean);
+    const site = source ? STEP_SITES.find(([re]) => re.test(source))?.[1] : undefined;
+    const query = ["query", "q", "search", "topic", "keyword"].map(str).find(Boolean);
+    if (site && query) return `${site} aradı: ${stepTrim(query)}`;
+    if (query) return `Web'de aradı: ${stepTrim(query)}`;
+    if (source) return `Kaynak taradı: ${stepTrim(source, 32)}`;
+    return "Ağda aradı";
+  }
+  if (name === "web_search" || (name.includes("search") && str("query"))) {
+    return `Web'de aradı: ${stepTrim(str("query"))}`;
+  }
+  if (name === "read_file" || name === "read" || name === "browser_read") {
+    const target = str("path") || str("url");
+    if (!target) return "Okudu";
+    if (/^https?:\/\//i.test(target)) return `Sayfayı okudu: ${stepHost(target)}`;
+    return `Okudu: ${stepBasename(target)}`;
+  }
+  if (name === "browser_open") {
+    const url = str("url");
+    return url ? `Sayfayı açtı: ${stepHost(url)}` : "Sayfa açtı";
+  }
+  if (name === "browser_click") {
+    const target = str("selector") || str("ref") || str("text");
+    return target ? `Tıkladı: ${stepTrim(target, 32)}` : "Tıkladı";
+  }
+  if (name === "browser_type") {
+    const text = str("text") || str("value");
+    return text ? `Forma yazdı: ${stepTrim(text, 32)}` : "Forma yazı yazdı";
+  }
+  if (name === "browser_screenshot") return "Ekran görüntüsü aldı";
+  if (name === "terminal") {
+    const command = str("command").split("\n")[0];
+    return command ? `Çalıştırdı: ${stepTrim(command, 56)}` : "Komut çalıştırdı";
+  }
+  if (name === "write_file") {
+    const path = str("path");
+    return path ? `Yazdı: ${stepBasename(path)}` : "Dosya yazdı";
+  }
+  if (name === "list_files") {
+    const path = str("path");
+    return `Listeledi: ${path ? stepBasename(path) : "."}`;
+  }
+  if (name === "get_weather") {
+    const city = str("city") || str("location");
+    return city ? `Hava durumuna baktı: ${city}` : "Hava durumuna baktı";
+  }
+  if (name === "get_currency") {
+    return `Kur baktı: ${str("from") || "USD"} → ${str("to") || "TRY"}`;
+  }
+  if (name === "get_time") return "Saate ve tarihe baktı";
+  if (name === "get_system_status") return "Sistem durumuna baktı";
+  if (name === "media_control") {
+    const action = str("action");
+    return action ? `Medyayı kontrol etti: ${action}` : "Medyayı kontrol etti";
+  }
+  if (name === "quick_note") return "Not aldı";
+  if (name === "memory") {
+    const action = str("action");
+    return /search|get|list/i.test(action) ? "Hafızada aradı" : "Hafızayı güncelledi";
+  }
+  if (name === "skill_view") {
+    const skill = str("name") || str("skill");
+    return skill ? `Skill okudu: ${stepBasename(skill)}` : "Skill okudu";
+  }
+  if (name === "cron") return "Zamanlanmış iş yönetti";
+  if (name === "settings") return "Ayarları güncelledi";
+  if (name === "delegate_task") {
+    const role = str("role");
+    return role ? `Görevi devretti: ${role}` : "Görev devretti";
+  }
+  return tool.name || "Araç";
+}
+
+/** Grubun toplam süresi: ilk başlangıçtan son bitişe kadar (ms); veri yoksa null. */
+export function toolGroupDuration(
+  tools: Array<Pick<UiToolCall, "startedAt" | "endedAt">>,
+): number | null {
+  const starts = tools.map((t) => t.startedAt).filter((v): v is number => typeof v === "number");
+  const ends = tools.map((t) => t.endedAt).filter((v): v is number => typeof v === "number");
+  if (ends.length === 0 || starts.length === 0) return null;
+  return Math.max(0, Math.max(...ends) - Math.min(...starts));
+}

@@ -34,6 +34,7 @@ Tek yönlü koyu tema. Renk hiyerarşisi nötr; renk yalnızca durum ve odak iç
 - **Öneri kartı**: varsayılan / hover (kenarlık güçlenir, 1px yukarı) / active / focus-visible.
 - **Composer**: boş (gönder devre dışı, gri) / yazılabilir (beyaz gönder) / streaming (gönder yerine durdur) / disabled (sunucu yok) / görsel ekli (önizleme rozetleri + kaldır) / hata (yükleme hatası).
 - **Tool kartı**: `pending` (gri) → `awaiting_approval` (sarı, onay paneli: Onayla / Reddet / Bu oturumda hep onayla) → `running` (mavi nabız) → `done` (yeşil) / `error` / `denied` (kırmızı). Başlığa tıklama çıktıyı açar/kapar (`aria-expanded`); `write_file` tamamlanınca "Dosyayı aç".
+- **Tool grubu**: bir asistan cevabında iki ve daha fazla ardışık çağrı tek katlanabilir kartta toplanır; başlıkta durum + adım sayısı + toplam süre ("✓ 5 adım · 12 sn") gösterilir, satır adımlar insan dilli tek cümledir ("Reddit'te aradı: omarchy"), ham JSON/çıktı adımın ikinci tıklamasında açılır. Çalışırken grup açık, sessizce bitince kendiliğinden katlanır; hata varsa açık kalır. Tool'lar arasındaki ara cümleler ana akıştan çekilip ilgili adımın altında küçük not olur.
 - **Reasoning**: varsayılan kapalı; "Düşünce" / "Düşünceyi gizle" (`aria-expanded`), monospace gövde, en fazla 280px kaydırmalı.
 - **Artifact paneli**: yalnız artifact varken; başlık (dosya adı + yol), Kopyala, kapat (`aria-label="Paneli kapat"`), monospace içerik.
 - **Hata banner'ı**: `role="alert"`, kapatma butonu; bağlantı yoksa composer devre dışı.

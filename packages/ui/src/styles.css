@@ -1517,6 +1517,120 @@ button:disabled {
   overflow: hidden;
 }
 
+/* Tool grubu: ardışık çağrılar tek katlanabilir kartta toplanır. */
+
+.tool-group {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.tool-group-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  background: none;
+  border: none;
+  text-align: left;
+  font-size: 12.5px;
+}
+
+.tool-group-head:hover {
+  background: var(--surface-2);
+}
+
+.tool-group-icon {
+  font-size: 12px;
+  line-height: 1;
+  color: var(--text-3);
+  flex-shrink: 0;
+}
+
+.tool-group-icon.done {
+  color: var(--ok);
+}
+
+.tool-group-icon.error {
+  color: var(--danger);
+}
+
+.tool-group-icon.running,
+.tool-group-icon.pending {
+  color: var(--focus);
+}
+
+.tool-group-icon.awaiting_approval {
+  color: var(--warn);
+}
+
+.tool-group-label {
+  color: var(--text-2);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tool-group-chevron {
+  color: var(--text-3);
+  font-size: 10px;
+  transition: transform 0.15s ease;
+}
+
+.tool-group.open .tool-group-chevron {
+  transform: rotate(-90deg);
+}
+
+.tool-group-body {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border);
+}
+
+/* Grup içindeki adım satırları kart görünümünden çıplak satıra iner. */
+
+.tool-group .tool-card {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+}
+
+.tool-group .tool-card + .tool-card {
+  border-top: 1px solid var(--border);
+}
+
+.tool-group .tool-card.tool-is-error {
+  border: none;
+  border-left: 2px solid var(--danger);
+}
+
+.tool-group .tool-head {
+  padding: 7px 12px;
+}
+
+.tool-step-label {
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+
+.tool-note {
+  padding: 0 12px 8px 37px;
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+
+.tool-group .tool-note {
+  padding-top: 2px;
+}
+
 .tool-card.tool-is-error {
   border-color: rgba(255, 122, 122, 0.42);
   border-left: 2px solid var(--danger);

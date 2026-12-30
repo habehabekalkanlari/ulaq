@@ -15,6 +15,11 @@ export interface UiToolCall {
   summary?: string;
   isError?: boolean;
   artifact?: Artifact;
+  /** Adım zaman damgaları: grup süresi ("· 12 sn") için. */
+  startedAt?: number;
+  endedAt?: number;
+  /** İki tool çağrısı arasındaki ara cümle; grup içinde küçük not olarak görünür. */
+  note?: string;
 }
 
 export interface UserItem {
