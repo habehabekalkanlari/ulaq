@@ -1,0 +1,52 @@
+{
+  "skills": [
+    {
+      "id": "git-diff-review",
+      "name": "Git Diff Review",
+      "description": "Review code changes and identify risky blocks, security issues, and correctness gaps in git diffs.",
+      "triggers": [
+        "git diff",
+        "review",
+        "diff",
+        "code review",
+        "değişiklik",
+        "riskli kod",
+        "kod inceleme",
+        "commit"
+      ]
+    },
+    {
+      "id": "doc-grounding",
+      "name": "Documentation Grounding",
+      "description": "Produce verified answers grounded in documentation files, source code, or repository docs with citations.",
+      "triggers": [
+        "doc",
+        "documentation",
+        "docs",
+        "readme",
+        "dokümantasyon",
+        "dosya",
+        "kaynak",
+        "doğrulama",
+        "grounding"
+      ]
+    },
+    {
+      "id": "safe-shell-exec",
+      "name": "Safe Shell Execution",
+      "description": "Generate and validate safe terminal commands for Linux/Arch/Hyprland environments.",
+      "triggers": [
+        "shell",
+        "terminal",
+        "bash",
+        "command",
+        "komut",
+        "arch",
+        "hyprland",
+        "linux",
+        "safe",
+        "güvenli"
+      ]
+    }
+  ]
+}
