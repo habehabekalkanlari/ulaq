@@ -33,6 +33,13 @@ import type {
 
 export type StopReason = "complete" | "max_turns" | "aborted";
 
+/** Sağlayıcının bildirdiği token kullanımı; yoksa alanlar 0 kalır ve olaya eklenmez. */
+export interface TokenUsage {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+}
+
 export type AgentEvent =
   | { type: "session"; sessionId: string; title: string }
   | { type: "turn_start"; turn: number }
@@ -48,7 +55,7 @@ export type AgentEvent =
   | { type: "approval_request"; id: string; callId?: string; tool: string; args: Record<string, unknown>; description: string }
   | { type: "approval_resolved"; id: string; callId?: string; approved: boolean; remember?: boolean }
   | { type: "tool_result"; id: string; name: string; output: string; isError: boolean; summary?: string; artifact?: Artifact }
-  | { type: "turn_end"; turn: number; finishReason: string }
+  | { type: "turn_end"; turn: number; finishReason: string; usage?: TokenUsage }
   | { type: "model_fallback"; from: string; to: string; reason: string; turn?: number }
   | {
       type: "context_compacted";
@@ -59,7 +66,7 @@ export type AgentEvent =
       summarized: boolean;
       summaryError?: string;
     }
-  | { type: "done"; sessionId: string; text: string; turns: number; stopReason: StopReason }
+  | { type: "done"; sessionId: string; text: string; turns: number; stopReason: StopReason; usage?: TokenUsage }
   | { type: "error"; message: string }
   | SubagentUiEvent;
 
@@ -271,6 +278,7 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
   let turns = 0;
   let lastText = "";
   let stopReason: StopReason = "complete";
+  let totalUsage: TokenUsage | undefined;
   // Fallback bir kez tetiklendikten sonra çalıştırma boyunca o modelden devam edilir.
   let activeModelIndex = 0;
 
@@ -330,6 +338,7 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
     let text = "";
     let reasoning = "";
     let finishReason = "stop";
+    let turnUsage: TokenUsage | undefined;
     let partialCalls: Array<ToolCall | undefined> = [];
 
     const pendingEvents: AgentEvent[] = [];
@@ -382,6 +391,14 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
           if (ev.argumentsDelta) call.function.arguments += ev.argumentsDelta;
         } else if (ev.type === "finish") {
           finishReason = ev.finishReason;
+          if (ev.usage && (ev.usage.prompt_tokens || ev.usage.completion_tokens)) {
+            turnUsage = {
+              promptTokens: ev.usage.prompt_tokens ?? 0,
+              completionTokens: ev.usage.completion_tokens ?? 0,
+              totalTokens:
+                (ev.usage.prompt_tokens ?? 0) + (ev.usage.completion_tokens ?? 0),
+            };
+          }
         }
       }
     } catch (err) {
@@ -418,7 +435,17 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
     });
     messages.push(assistantMsg);
 
-    yield { type: "turn_end", turn: turns, finishReason };
+    yield { type: "turn_end", turn: turns, finishReason, usage: turnUsage };
+
+    if (turnUsage) {
+      totalUsage = totalUsage
+        ? {
+            promptTokens: totalUsage.promptTokens + turnUsage.promptTokens,
+            completionTokens: totalUsage.completionTokens + turnUsage.completionTokens,
+            totalTokens: totalUsage.totalTokens + turnUsage.totalTokens,
+          }
+        : turnUsage;
+    }
 
     if (toolCalls.length === 0) {
       stopReason = "complete";
@@ -659,7 +686,7 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
     if (stopReason === "aborted") break;
   }
 
-  yield { type: "done", sessionId, text: lastText, turns, stopReason };
+  yield { type: "done", sessionId, text: lastText, turns, stopReason, usage: totalUsage };
 
   // Öğrenme incelemesi ana cevabı geciktirmeden arka planda çalışır.
   if (

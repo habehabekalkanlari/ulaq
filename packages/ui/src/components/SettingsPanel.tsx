@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import { api } from "../api";
 import type {
   ApprovalMode,
@@ -1100,13 +1101,23 @@ export default function SettingsPanel({
   const configTab = tab !== "memory" && tab !== "scheduled" && tab !== "bots";
 
   return (
-    <div className="settings-backdrop" role="presentation" onClick={onClose}>
-      <section
+    <motion.div
+      className="settings-backdrop"
+      role="presentation"
+      onClick={onClose}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.18 }}
+    >
+      <motion.section
         className="settings-panel"
         role="dialog"
         aria-modal="true"
         aria-label="Ayarlar"
         onClick={(e) => e.stopPropagation()}
+        initial={{ opacity: 0, x: 40, scale: 0.98 }}
+        animate={{ opacity: 1, x: 0, scale: 1 }}
+        transition={{ type: "spring", stiffness: 320, damping: 30 }}
       >
         <header className="settings-header">
           <div>
@@ -1152,6 +1163,15 @@ export default function SettingsPanel({
             role="tabpanel"
             aria-labelledby={`settings-tab-${tab}`}
           >
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div
+                key={tab}
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ type: "spring", stiffness: 380, damping: 34 }}
+                style={{ display: "flex", flexDirection: "column", gap: 18, minWidth: 0 }}
+              >
             {tab === "general" && (
               <>
                 <div className="settings-field">
@@ -2588,6 +2608,8 @@ export default function SettingsPanel({
                 </div>
               </>
             )}
+              </motion.div>
+            </AnimatePresence>
           </div>
 
           {configTab && (
@@ -2613,7 +2635,7 @@ export default function SettingsPanel({
             </footer>
           )}
         </form>
-      </section>
-    </div>
+      </motion.section>
+    </motion.div>
   );
 }

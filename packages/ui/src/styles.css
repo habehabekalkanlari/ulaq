@@ -1228,6 +1228,22 @@ button:disabled {
   color: var(--text-3);
 }
 
+/* Token kullanımı (NumberFlow sayaçları) */
+
+.msg-usage {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.msg-usage-unit {
+  margin-left: 2px;
+}
+
 /* Subagent cards */
 
 .fallback-note {
@@ -1563,6 +1579,20 @@ button:disabled {
   }
 }
 
+/* Hareketi azalt tercihi: CSS animasyon/geçişlerini neredeyse sıfırla (DESIGN.md).
+   Motion bileşenleri MotionConfig reducedMotion="user" ile, NumberFlow varsayılan
+   olarak bu tercihe saygı duyar. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 .tool-name {
   font-family: var(--mono);
   font-weight: 600;
@@ -1585,6 +1615,24 @@ button:disabled {
   color: var(--text-3);
   font-size: 11.5px;
   flex-shrink: 0;
+}
+
+.tool-status.running,
+.tool-status.pending {
+  color: var(--focus);
+}
+
+.tool-status.done {
+  color: var(--ok);
+}
+
+.tool-status.error,
+.tool-status.denied {
+  color: var(--danger);
+}
+
+.tool-status.awaiting_approval {
+  color: var(--warn);
 }
 
 .tool-status-icon {
@@ -2248,18 +2296,6 @@ button:disabled {
   display: flex;
   flex-direction: column;
   box-shadow: -20px 0 50px rgba(0, 0, 0, 0.5);
-  animation: settings-in 0.18s ease-out;
-}
-
-@keyframes settings-in {
-  from {
-    transform: translateX(24px);
-    opacity: 0;
-  }
-  to {
-    transform: translateX(0);
-    opacity: 1;
-  }
 }
 
 .settings-header {

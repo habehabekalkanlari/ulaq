@@ -11,12 +11,14 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
+    "@number-flow/react": "^0.6.2",
     "border-beam": "^1.4.1",
     "bot-avatars": "^0.2.2",
     "distortion-waves": "^0.1.0",
     "img-fx": "^0.5.1",
     "liquid-gooey": "^0.2.2",
     "metal-fx": "^2.0.11",
+    "motion": "^15.0.4",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "thinking-orbs": "^0.3.2",

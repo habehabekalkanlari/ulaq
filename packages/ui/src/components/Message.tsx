@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import NumberFlow from "@number-flow/react";
 import { BorderBeam } from "border-beam";
 import { buildHandoffMessage } from "../handoff";
 import Markdown from "../markdown";
@@ -104,6 +106,8 @@ function formatArgs(args: Record<string, unknown>): string {
   }
 }
 
+const SPRING = { type: "spring", stiffness: 380, damping: 32 } as const;
+
 export function ToolCard({ tool, onApproval, onOpenArtifact }: ToolCardProps) {
   const isError = tool.status === "error";
   const hidden = useTabHidden();
@@ -144,24 +148,37 @@ export function ToolCard({ tool, onApproval, onOpenArtifact }: ToolCardProps) {
         )}
         <span className="tool-name">{tool.name}</span>
         {argSummary && <span className="tool-args">{argSummary}</span>}
-        <span className="tool-status sr-only">{statusLabel(tool.status)}</span>
+        <span className={`tool-status ${tool.status}`}>
+          {statusLabel(tool.status)}
+        </span>
       </button>
 
-      {canExpand && expanded && (
-        <div className="tool-detail">
-          {tool.summary && <div className="tool-summary">{tool.summary}</div>}
-          {hasArgs && (
-            <pre className="tool-args-full" aria-label={`${tool.name} argümanları`}>
-              {formatArgs(tool.args)}
-            </pre>
-          )}
-          {tool.output && (
-            <pre className="tool-output" aria-label={`${tool.name} çıktısı`}>
-              {tool.output}
-            </pre>
-          )}
-        </div>
-      )}
+      <AnimatePresence initial={false}>
+        {canExpand && expanded && (
+          <motion.div
+            key="detail"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={SPRING}
+            style={{ overflow: "hidden" }}
+          >
+            <div className="tool-detail">
+              {tool.summary && <div className="tool-summary">{tool.summary}</div>}
+              {hasArgs && (
+                <pre className="tool-args-full" aria-label={`${tool.name} argümanları`}>
+                  {formatArgs(tool.args)}
+                </pre>
+              )}
+              {tool.output && (
+                <pre className="tool-output" aria-label={`${tool.name} çıktısı`}>
+                  {tool.output}
+                </pre>
+              )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {tool.status === "awaiting_approval" && (
         <BorderBeam
@@ -296,8 +313,17 @@ export function SubagentCard({ subagent }: { subagent: UiSubagent }) {
               {open ? "Özeti gizle" : "Özeti göster"}
             </button>
           </div>
-          {open && (
-            <div className="subagent-detail" aria-label={`${subagent.role} ayrıntıları`}>
+          <AnimatePresence initial={false}>
+            {open && (
+            <motion.div
+              key="detail"
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: "auto", opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={SPRING}
+              style={{ overflow: "hidden" }}
+            >
+              <div className="subagent-detail" aria-label={`${subagent.role} ayrıntıları`}>
               <div className="subagent-detail-row">
                 <span className="subagent-detail-label">görev</span>
                 <span className="subagent-detail-value">{subagent.task}</span>
@@ -316,8 +342,10 @@ export function SubagentCard({ subagent }: { subagent: UiSubagent }) {
                   {subagent.summary}
                 </pre>
               )}
-            </div>
+              </div>
+            </motion.div>
           )}
+          </AnimatePresence>
         </div>
       )}
     </div>
@@ -339,11 +367,22 @@ function ReasoningBlock({ text }: { text: string }) {
         </span>
         <span>{open ? "Düşünceyi gizle" : "Düşünce"}</span>
       </button>
-      {open && (
-        <div className="reasoning-body" aria-label="Model düşüncesi">
-          {text}
-        </div>
-      )}
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.div
+            key="body"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={SPRING}
+            style={{ overflow: "hidden" }}
+          >
+            <div className="reasoning-body" aria-label="Model düşüncesi">
+              {text}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
@@ -477,6 +516,15 @@ export function AssistantBlock({
                 onOpenArtifact={onOpenArtifact}
               />
             ))}
+          </div>
+        )}
+        {!item.streaming && item.usage && (
+          <div className="msg-usage" aria-label="Token kullanımı">
+            <span aria-hidden="true">↑</span>
+            <NumberFlow value={item.usage.promptTokens} />
+            <span aria-hidden="true">↓</span>
+            <NumberFlow value={item.usage.completionTokens} />
+            <span className="msg-usage-unit">token</span>
           </div>
         )}
         {item.note && <div className="msg-note">{item.note}</div>}

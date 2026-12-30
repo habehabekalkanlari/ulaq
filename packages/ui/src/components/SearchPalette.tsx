@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { motion } from "motion/react";
 import { api } from "../api";
 import type {
   GroupedSearchHit,
@@ -157,14 +158,25 @@ export default function SearchPalette({
 
   let itemCounter = -1;
   return (
-    <div
+    <motion.div
       className="search-palette-backdrop"
       role="presentation"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.15 }}
     >
-      <div className="search-palette" role="dialog" aria-modal="true" aria-label="Arama paleti">
+      <motion.div
+        className="search-palette"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Arama paleti"
+        initial={{ opacity: 0, scale: 0.96, y: 10 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        transition={{ type: "spring", stiffness: 360, damping: 28 }}
+      >
         <div className="search-palette-head">
           <span className="search-palette-icon" aria-hidden="true">
             ⌕
@@ -253,7 +265,7 @@ export default function SearchPalette({
             </div>
           )}
         </div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }

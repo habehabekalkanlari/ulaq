@@ -58,6 +58,8 @@ export interface AssistantItem {
   compactionNote?: string;
   /** Aynı kullanıcı isteğine ait devam turu: avatar tekrar çizilmez. */
   continuation?: boolean;
+  /** Sunucunun bildirdiği token kullanımı (canlı akışta dolar; eski kayıtlarda yok). */
+  usage?: { promptTokens: number; completionTokens: number; totalTokens: number };
 }
 
 export interface JudgeResultItem {

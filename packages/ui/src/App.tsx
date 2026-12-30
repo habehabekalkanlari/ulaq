@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { MotionConfig, motion } from "motion/react";
 import { api, streamChat, streamEvents } from "./api";
 import { historyToItems } from "./history";
 import ArtifactPanel from "./components/ArtifactPanel";
@@ -89,6 +90,8 @@ export default function App() {
   const [botWave, setBotWave] = useState(0);
   const [settingsWave, setSettingsWave] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
+  // Sohbet alanı sayfa geçişi: yeni sohbet/oturum/bot değişiminde artar.
+  const [pageKey, setPageKey] = useState(0);
   const controllersRef = useRef<Set<AbortController>>(new Set());
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const voiceUserIdRef = useRef<string | null>(null);
@@ -510,6 +513,7 @@ export default function App() {
     setArtifact(null);
     setError(null);
     setSidebarOpen(false);
+    setPageKey((k) => k + 1);
   }, [abortAllStreams, stopVoiceSession]);
 
   const handleSelectBot = useCallback(
@@ -522,6 +526,7 @@ export default function App() {
       setArtifact(null);
       setError(null);
       setSidebarOpen(false);
+      setPageKey((k) => k + 1);
       // Avatar merkezli dalga geçişi.
       setBotWave((n) => n + 1);
     },
@@ -559,6 +564,7 @@ export default function App() {
       setArtifact(null);
       setError(null);
       setSidebarOpen(false);
+      setPageKey((k) => k + 1);
     } catch (err) {
       setError(`Oturum yüklenemedi: ${(err as Error).message}`);
     }
@@ -974,6 +980,7 @@ export default function App() {
                 updateCurrent((it) => ({
                   ...it,
                   streaming: false,
+                  usage: ev.usage ?? it.usage,
                   note:
                     ev.stopReason === "max_turns"
                       ? `Tur bütçesi doldu (${ev.turns} tur).`
@@ -1253,6 +1260,7 @@ export default function App() {
 
   return (
     <VoiceProvider value={voice}>
+      <MotionConfig reducedMotion="user">
       <div className="app">
         <Sidebar
           sessions={sessions}
@@ -1338,21 +1346,28 @@ export default function App() {
 
           <div className={`chat-scroll${voice.active ? " chat-listening" : ""}`} ref={scrollRef}>
             <WaveTransition trigger={botWave} type="center" className="phx-wave phx-wave-center">
-              {items.length === 0 ? (
-                <Suggestions
-                  cwd={config?.cwd}
-                  onPick={(prompt) => void handleSend(prompt, [])}
-                />
-              ) : (
-                <MessageList
-                  items={items}
-                  bots={bots}
-                  onApproval={handleApproval}
-                  onOpenArtifact={handleOpenArtifact}
-                  listening={voice.active}
-                  onSendToBot={handleSendToBot}
-                />
-              )}
+              <motion.div
+                key={pageKey}
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ type: "spring", stiffness: 320, damping: 30 }}
+              >
+                {items.length === 0 ? (
+                  <Suggestions
+                    cwd={config?.cwd}
+                    onPick={(prompt) => void handleSend(prompt, [])}
+                  />
+                ) : (
+                  <MessageList
+                    items={items}
+                    bots={bots}
+                    onApproval={handleApproval}
+                    onOpenArtifact={handleOpenArtifact}
+                    listening={voice.active}
+                    onSendToBot={handleSendToBot}
+                  />
+                )}
+              </motion.div>
             </WaveTransition>
           </div>
 
@@ -1450,6 +1465,7 @@ export default function App() {
           </div>
         )}
       </div>
+      </MotionConfig>
     </VoiceProvider>
   );
 }
