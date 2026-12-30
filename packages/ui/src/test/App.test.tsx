@@ -848,7 +848,7 @@ describe("App", () => {
     await sendMessage("devam");
 
     await screen.findByText("Devam ediyorum.");
-    expect(screen.getByText("Bağlam sıkıştırıldı: 3 eski mesaj özetlendi.")).toBeTruthy();
+    expect(screen.getByText("— 3 mesaj özetlendi —")).toBeTruthy();
   });
 
   test("subagent olayları UI kartını günceller (çalışıyor → bitti + özet)", async () => {

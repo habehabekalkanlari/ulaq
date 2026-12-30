@@ -162,4 +162,35 @@ describe("SessionStore", () => {
     // afterEach için tekrar açık bir store bırak
     store = new SessionStore(tmpPath);
   });
+
+  test("compaction kalıcıdır: özetlenen mesajlar geçmişte tekrar gelmez", () => {
+    const s = store.createSession({ title: "Sıkıştırma" });
+    for (let i = 0; i < 5; i++) {
+      store.appendMessage(s.id, { role: i % 2 ? "assistant" : "user", content: `mesaj ${i}` });
+    }
+    const ids = store.getMessages(s.id).map((m) => m.id);
+    expect(store.getHistoryEntries(s.id)).toHaveLength(5);
+
+    store.setCompaction(s.id, {
+      summarizedUntil: ids[2],
+      summary: "İlk üç mesajın özeti.",
+      summarizedCount: 3,
+    });
+
+    const entries = store.getHistoryEntries(s.id);
+    // özet mesajı + id'si işaretin üstünde kalan 2 mesaj
+    expect(entries).toHaveLength(3);
+    expect(entries[0].message.content).toContain("İlk üç mesajın özeti.");
+    expect(entries.slice(1).map((e) => e.id)).toEqual([ids[3], ids[4]]);
+    // DB'deki mesajlar silinmez: UI geçmişi tam görmeye devam eder
+    expect(store.getMessages(s.id)).toHaveLength(5);
+
+    // yeniden açınca da geçerli
+    store.close();
+    const reopened = new SessionStore(tmpPath);
+    expect(reopened.getHistoryEntries(s.id)).toHaveLength(3);
+    expect(reopened.getCompaction(s.id)?.summary).toContain("İlk üç");
+    reopened.close();
+    store = new SessionStore(tmpPath);
+  });
 });

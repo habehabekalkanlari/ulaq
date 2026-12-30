@@ -1484,17 +1484,18 @@ describe("MessageList", () => {
     expect(screen.getByText("Yedekten cevap.")).toBeTruthy();
   });
 
-  test("bağlam sıkıştırma notu (compactionNote) gösterilir", () => {
+  test("bağlam sıkıştırma notu tek satır soluk yazı olarak gösterilir", () => {
     const assistant: AssistantItem = {
       id: "a5",
       kind: "assistant",
       text: "Devam.",
       reasoning: "",
       tools: [],
-      compactionNote: "Bağlam sıkıştırıldı: 3 eski mesaj özetlendi.",
+      compactionNote: "— 3 mesaj özetlendi —",
     };
     render(<MessageList items={[assistant]} onApproval={() => {}} onOpenArtifact={() => {}} />);
-    expect(screen.getByText("Bağlam sıkıştırıldı: 3 eski mesaj özetlendi.")).toBeTruthy();
+    expect(screen.getByText("— 3 mesaj özetlendi —")).toBeTruthy();
+    expect(document.querySelector(".compaction-note")?.className).toContain("compaction-note");
   });
 
   test("streaming imleci ve not gösterilir", () => {

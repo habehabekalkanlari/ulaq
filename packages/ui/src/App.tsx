@@ -948,9 +948,7 @@ export default function App() {
               case "context_compacted":
                 updateCurrent((it) => ({
                   ...it,
-                  compactionNote: ev.summarized
-                    ? `Bağlam sıkıştırıldı: ${ev.removed} eski mesaj özetlendi.`
-                    : `Bağlam sıkıştırıldı: ${ev.removed} eski mesaj çıkarıldı.`,
+                  compactionNote: `— ${ev.removed} mesaj özetlendi —`,
                 }));
                 break;
               case "subagent_start":

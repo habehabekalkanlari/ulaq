@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
+import { compactionInsertText } from "./context";
 import type { ChatMessage, MessageContent } from "./types";
 
 export interface SessionRow {
@@ -78,6 +79,13 @@ CREATE TABLE IF NOT EXISTS messages (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, id);
+CREATE TABLE IF NOT EXISTS compaction (
+  session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+  summarized_until INTEGER NOT NULL,
+  summary TEXT NOT NULL,
+  summarized_count INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL
+);
 `;
 
 const FTS_SCHEMA = `CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
@@ -306,14 +314,75 @@ export class SessionStore {
 
   /** Ham ChatMessage listesi (sağlayıcıya gönderilecek geçmiş). */
   getHistory(sessionId: string): ChatMessage[] {
-    return this.getMessages(sessionId).map((m) => {
+    return this.getHistoryEntries(sessionId).map((e) => e.message);
+  }
+
+  /** Özetlenmiş eski mesajların yerine tek özet mesajı koyar; kalan mesajlar id'leriyle döner. */
+  getHistoryEntries(sessionId: string): Array<{ id: number; message: ChatMessage }> {
+    const rows = this.getMessages(sessionId);
+    const comp = this.getCompaction(sessionId);
+    const kept = comp ? rows.filter((m) => m.id > comp.summarizedUntil) : rows;
+    const toMessage = (m: StoredMessage): ChatMessage => {
       const out: ChatMessage = { role: m.role, content: m.content };
       if (m.reasoning) out.reasoning = m.reasoning;
       if (m.tool_calls) out.tool_calls = m.tool_calls;
       if (m.tool_call_id) out.tool_call_id = m.tool_call_id;
       if (m.name) out.name = m.name;
       return out;
-    });
+    };
+    const entries = kept.map((m) => ({ id: m.id, message: toMessage(m) }));
+    if (comp && comp.summarizedCount > 0) {
+      entries.unshift({
+        id: comp.summarizedUntil,
+        message: { role: "user", content: compactionInsertText(comp.summary) },
+      });
+    }
+    return entries;
+  }
+
+  /** Oturumun kalıcı sıkıştırma durumu; yoksa null. */
+  getCompaction(sessionId: string): {
+    summarizedUntil: number;
+    summary: string;
+    summarizedCount: number;
+  } | null {
+    const row = this.db
+      .query(
+        "SELECT summarized_until, summary, summarized_count FROM compaction WHERE session_id = ?",
+      )
+      .get(sessionId) as
+      | { summarized_until: number; summary: string; summarized_count: number }
+      | undefined;
+    if (!row) return null;
+    return {
+      summarizedUntil: row.summarized_until,
+      summary: row.summary,
+      summarizedCount: row.summarized_count,
+    };
+  }
+
+  /** Sıkıştırma durumunu kalıcılaştırır: aynı mesajlar bir daha özetlenmez. */
+  setCompaction(
+    sessionId: string,
+    state: { summarizedUntil: number; summary: string; summarizedCount: number },
+  ): void {
+    this.db
+      .query(
+        `INSERT INTO compaction (session_id, summarized_until, summary, summarized_count, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(session_id) DO UPDATE SET
+           summarized_until = excluded.summarized_until,
+           summary = excluded.summary,
+           summarized_count = excluded.summarized_count,
+           updated_at = excluded.updated_at`,
+      )
+      .run(
+        sessionId,
+        state.summarizedUntil,
+        state.summary,
+        state.summarizedCount,
+        this.nextTimestamp(),
+      );
   }
 
   /** Mesaj içeriklerinde arar: FTS5 varsa FTS5, yoksa LIKE. */

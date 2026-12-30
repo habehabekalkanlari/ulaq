@@ -3,6 +3,11 @@ import type { ChatMessage } from "./types";
 
 export const DEFAULT_KEEP_RECENT = 6;
 
+/** Özet mesajının bağlama ekleniş biçimi; kalıcı compaction kaydı da aynı biçimi kullanır. */
+export function compactionInsertText(summary: string): string {
+  return `[Önceki konuşmanın özeti — eski turlar bağlam için sıkıştırıldı]\n${summary}`;
+}
+
 export interface CompactionOptions {
   /** Yaklaşık token sınırı. */
   contextLimit: number;
@@ -22,6 +27,10 @@ export interface CompactionResult {
   summarized: boolean;
   summary?: string;
   summaryError?: string;
+  /** Bağlamdan çıkarılan mesajlar (kalıcı id işaretleme için). */
+  removedIds: ChatMessage[];
+  /** Bağlama eklenen özet/not mesajı. */
+  inserted?: ChatMessage;
 }
 
 /** Kaba token tahmini: ~4 karakter = 1 token + mesaj başına 4 token ek yük. */
@@ -47,6 +56,8 @@ export async function compactMessages(params: {
   messages: ChatMessage[];
   summarize: (oldMessages: ChatMessage[]) => Promise<string>;
   options: CompactionOptions;
+  /** Önceki sıkıştırmadan kalan özet mesajı; sadece o varsa yeniden özetleme yapılmaz. */
+  previousSummary?: ChatMessage;
 }): Promise<CompactionResult> {
   const { messages, summarize, options } = params;
   const tokensBefore = estimateTokens(messages);
@@ -59,6 +70,7 @@ export async function compactMessages(params: {
     tokensBefore,
     tokensAfter: tokensBefore,
     summarized: false,
+    removedIds: [],
   };
 
   if (messages.length < 4) return unchanged;
@@ -77,6 +89,13 @@ export async function compactMessages(params: {
   const old = conversation.slice(0, cut);
   const keep = conversation.slice(cut);
 
+  // Sadece önceki özet kesime takıldıysa yeni özetlenecek mesaj yoktur:
+  // aynı içerik tekrar tekrar summarize çağrısına gönderilmez.
+  const meaningfulCount = params.previousSummary
+    ? old.filter((m) => m !== params.previousSummary).length
+    : old.length;
+  if (meaningfulCount === 0) return unchanged;
+
   let summary = "";
   let summaryError: string | undefined;
   let summarized = false;
@@ -92,23 +111,25 @@ export async function compactMessages(params: {
   const inserted: ChatMessage = summarized
     ? {
         role: "user",
-        content: `[Önceki konuşmanın özeti — eski turlar bağlam için sıkıştırıldı]\n${summary}`,
+        content: compactionInsertText(summary),
       }
     : {
         role: "user",
-        content: `[Önceki ${old.length} mesaj bağlam sınırı nedeniyle çıkarıldı; özet üretilemedi.]`,
+        content: `[Önceki ${meaningfulCount} mesaj bağlam sınırı nedeniyle çıkarıldı; özet üretilemedi.]`,
       };
 
   const nextMessages: ChatMessage[] = [...head, inserted, ...keep];
   return {
     messages: nextMessages,
     compacted: true,
-    removedCount: old.length,
+    removedCount: meaningfulCount,
     keptCount: keep.length,
     tokensBefore,
     tokensAfter: estimateTokens(nextMessages),
     summarized,
     summary: summarized ? summary : undefined,
     summaryError,
+    removedIds: old,
+    inserted,
   };
 }

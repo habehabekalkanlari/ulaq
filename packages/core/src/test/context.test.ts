@@ -161,4 +161,64 @@ describe("compactMessages", () => {
     expect(result.summarized).toBe(false);
     expect(result.summaryError).toContain("Özet boş döndü");
   });
+
+  test("sadece önceki özet kesime takıldıysa yeniden özetlemez (her tur tetiklenme engeli)", async () => {
+    // İlk sıkıştırma: [sistem, özet, ...son 6] kalyor
+    const first = await compactMessages({
+      messages: [msg("system", "SİSTEM"), ...history(20)],
+      summarize: async () => "İLK ÖZET",
+      options: { contextLimit: 10, threshold: 0.1 },
+    });
+    expect(first.compacted).toBe(true);
+    const inserted = first.messages[1];
+    expect(inserted.content).toContain("İLK ÖZET");
+
+    // İkinci çağrıda yeni mesaj yok: previousSummary tek başına kesime takılırsa dokunma
+    let called = 0;
+    const second = await compactMessages({
+      messages: first.messages,
+      summarize: async () => {
+        called += 1;
+        return "YENİ ÖZET";
+      },
+      options: { contextLimit: 10, threshold: 0.1 },
+      previousSummary: inserted,
+    });
+    expect(second.compacted).toBe(false);
+    expect(called).toBe(0);
+    expect(second.messages).toBe(first.messages);
+  });
+
+  test("önceki özet + yeni mesajlar birlikte katlanır ve removed sayısı yeni mesajları sayar", async () => {
+    const first = await compactMessages({
+      messages: [msg("system", "SİSTEM"), ...history(20)],
+      summarize: async () => "İLK ÖZET",
+      options: { contextLimit: 10, threshold: 0.1 },
+    });
+    const inserted = first.messages[1];
+    // sonuca 3 yeni mesaj eklendi; eşik yine aşıyor
+    const grown = [...first.messages, ...history(3, "YENI")];
+    const second = await compactMessages({
+      messages: grown,
+      summarize: async (old) => `KATLANMIŞ(${old.some((m) => m === inserted) ? "özet-dahil" : "özet-yok"}:${old.length})`,
+      options: { contextLimit: 10, threshold: 0.1 },
+      previousSummary: inserted,
+    });
+    expect(second.compacted).toBe(true);
+    // removed: kesime takılan kept'ler (özet mesajı sayılmaz)
+    expect(second.removedCount).toBe(3);
+    expect(second.summary).toContain("özet-dahil");
+    expect(second.inserted?.content).toContain("KATLANMIŞ");
+  });
+
+  test("tokensAfter sıkıştırmadan sonra eşiğin altına iner (token hesabı güncel)", async () => {
+    const result = await compactMessages({
+      messages: [msg("system", "SİSTEM SABİT"), ...history(30)],
+      summarize: async () => "kısa özet",
+      options: { contextLimit: 1000, threshold: 0.7, keepRecent: 4 },
+    });
+    expect(result.compacted).toBe(true);
+    expect(result.tokensAfter).toBeLessThan(result.tokensBefore);
+    expect(result.tokensAfter).toBeLessThanOrEqual(1000 * 0.7 + estimateTokens([msg("system", "SİSTEM SABİT")]));
+  });
 });

@@ -216,9 +216,15 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
     .filter(Boolean)
     .join("\n\n");
 
+  // Kalıcı sıkıştırma durumunu güncellemek için her mesajın DB id'si izlenir.
+  const messageIdOf = new Map<ChatMessage, number>();
+  const historyEntries = store.getHistoryEntries(sessionId);
   let messages: ChatMessage[] = [
     { role: "system", content: systemPrompt },
-    ...store.getHistory(sessionId),
+    ...historyEntries.map((e) => {
+      messageIdOf.set(e.message, e.id);
+      return e.message;
+    }),
   ];
   const retryText = opts.retryFeedback?.trim();
   if (retryText) {
@@ -279,20 +285,27 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
   let lastText = "";
   let stopReason: StopReason = "complete";
   let totalUsage: TokenUsage | undefined;
+  // Sıkıştırma defteri: önceki özet mesajı ve kalıcı işaret durumu.
+  let lastSummaryMessage: ChatMessage | undefined;
+  const savedCompaction = store.getCompaction(sessionId);
+  let previousSummarizedUntil = savedCompaction?.summarizedUntil ?? 0;
+  let totalSummarizedCount = savedCompaction?.summarizedCount ?? 0;
   // Fallback bir kez tetiklendikten sonra çalıştırma boyunca o modelden devam edilir.
   let activeModelIndex = 0;
 
   /** Abort edilen çağrılar için transcript'te eksik tool cevabı bırakmayan sentetik mesaj. */
   const cancelToolCall = (call: ToolCall, name: string): string => {
     const content = "Çağrı iptal edildi (kullanıcı durdurdu); tool çalıştırılmadı.";
-    store.appendMessage(sessionId, {
+    const cancelStored = store.appendMessage(sessionId, {
       role: "tool",
       tool_call_id: call.id,
       name,
       content,
       bot_id: opts.botId ?? null,
     });
-    messages.push({ role: "tool", tool_call_id: call.id, name, content });
+    const cancelMsg: ChatMessage = { role: "tool", tool_call_id: call.id, name, content };
+    messageIdOf.set(cancelMsg, cancelStored.id);
+    messages.push(cancelMsg);
     transcriptParts.push(`Tool ${name} [iptal]: ${content}`);
     return content;
   };
@@ -318,9 +331,28 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
           contextLimit: config.contextLimit,
           threshold: config.compactionThreshold,
         },
+        previousSummary: lastSummaryMessage,
       });
       if (compaction.compacted) {
         messages = compaction.messages;
+        lastSummaryMessage = compaction.inserted;
+        // Özetlenen mesajların DB id'lerini kalıcı işaretle; sonraki
+        // çalıştırmada aynı mesajlar bir daha özetlenmez.
+        const summarizedIds = compaction.removedIds
+          .map((m) => messageIdOf.get(m))
+          .filter((id): id is number => typeof id === "number");
+        const summarizedUntil = summarizedIds.length
+          ? Math.max(...summarizedIds)
+          : previousSummarizedUntil;
+        if (compaction.summarized && summarizedUntil > previousSummarizedUntil) {
+          previousSummarizedUntil = summarizedUntil;
+          totalSummarizedCount += compaction.removedCount;
+          store.setCompaction(sessionId, {
+            summarizedUntil,
+            summary: compaction.summary ?? "",
+            summarizedCount: totalSummarizedCount,
+          });
+        }
         yield {
           type: "context_compacted",
           removed: compaction.removedCount,
@@ -426,13 +458,14 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
       tool_calls: toolCalls.length ? toolCalls : undefined,
     };
     // Geçmişe eklemeden önce reasoning'i sakla
-    store.appendMessage(sessionId, {
+    const assistantStored = store.appendMessage(sessionId, {
       role: "assistant",
       content: assistantMsg.content,
       reasoning: assistantMsg.reasoning,
       tool_calls: assistantMsg.tool_calls,
       bot_id: opts.botId ?? null,
     });
+    messageIdOf.set(assistantMsg, assistantStored.id);
     messages.push(assistantMsg);
 
     yield { type: "turn_end", turn: turns, finishReason, usage: turnUsage };
@@ -679,7 +712,8 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
         content: output,
         bot_id: opts.botId ?? null,
       };
-      store.appendMessage(sessionId, toolMsg);
+      const toolStored = store.appendMessage(sessionId, toolMsg);
+      messageIdOf.set(toolMsg, toolStored.id);
       messages.push(toolMsg);
     }
 

@@ -158,7 +158,7 @@ models:
   test("context_limit, compaction_threshold ve fallback varsayılanları", () => {
     const config = loadConfig({ cwd: work });
     expect(config.contextLimit).toBe(8192);
-    expect(config.compactionThreshold).toBe(0.75);
+    expect(config.compactionThreshold).toBe(0.7);
     expect(config.fallback).toEqual([]);
   });
 
@@ -189,7 +189,7 @@ models:
     );
     const config = loadConfig({ cwd: work });
     expect(config.contextLimit).toBe(8192);
-    expect(config.compactionThreshold).toBe(0.75);
+    expect(config.compactionThreshold).toBe(0.7);
     expect(config.fallback).toEqual([]);
 
     writeFileSync(
@@ -198,7 +198,7 @@ models:
     );
     const config2 = loadConfig({ cwd: work });
     expect(config2.contextLimit).toBe(8192);
-    expect(config2.compactionThreshold).toBe(0.75);
+    expect(config2.compactionThreshold).toBe(0.7);
   });
 
   test("mcp_servers varsayılan olarak boştur; config.yaml örneği mcp_servers içerir", () => {
