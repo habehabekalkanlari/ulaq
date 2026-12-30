@@ -18,7 +18,15 @@ import { loadConfig, publicModels, resolveModel, saveConfigSettings, ulaqHome, t
 import { getBrowserManager } from "./browser";
 import { CronScheduler, CronStore, cronFilePath } from "./cron";
 import { SkillUsageStore, runCurator } from "./curator";
-import { JobStore, type BotStatus, type JobRecord, type JobOutputRecord, type JobStatus } from "./jobs";
+import {
+  JobStore,
+  agentStateFromBotStatus,
+  type BotStatus,
+  type JobRecord,
+  type JobOutputRecord,
+  type JobStatus,
+} from "./jobs";
+import { Inbox } from "./inbox";
 import { LessonStore, isLikelyCorrection, learnFromJob } from "./lessons";
 import { judgeJob, shouldJudgeJob, type ToolEvidence } from "./judge";
 import {
@@ -48,6 +56,7 @@ export interface ServerOptions {
   jobs?: JobStore;
   lessons?: LessonStore;
   suggestions?: SuggestionStore;
+  inbox?: Inbox;
   port?: number;
   uiDistDir?: string;
   approvalTimeoutMs?: number;
@@ -70,6 +79,7 @@ export interface UlaqServer {
   jobs: JobStore;
   lessons: LessonStore;
   suggestions: SuggestionStore;
+  inbox: Inbox;
   scheduler: CronScheduler;
   mcp: McpManager;
   /** MCP bağlantılarının tamamlanması (başarısız sunucular hata olarak durur). */
@@ -193,6 +203,7 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
   // İlk açılışta varsayılan bot profillerini oluştur.
   listBots(config);
   const uiDistDir = opts.uiDistDir ?? resolve(import.meta.dir, "../../ui/dist");
+  const inbox = opts.inbox ?? new Inbox();
   const pendingApprovals = new Map<string, PendingApproval>();
   const sessionAllowlists = new Map<string, Set<string>>();
   const browserManager = getBrowserManager(config);
@@ -219,6 +230,8 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
       sendEventTo(controller, payload);
     }
   };
+
+  inbox.subscribe((ev) => broadcast(ev));
 
   const activityStatusFromJob = (status: JobStatus): ActivityStatus => {
     switch (status) {
@@ -304,10 +317,12 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
   const notifyJob = (job: JobRecord): void => {
     const activity = toActivityRecord(job);
     broadcast({ type: "job_update", job: activity });
+    const status = jobs.botStatus(job.bot);
     broadcast({
       type: "bot_status",
       botId: job.bot,
-      status: jobs.botStatus(job.bot),
+      status,
+      state: agentStateFromBotStatus(status),
       job: activity,
     });
   };
@@ -409,6 +424,8 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
   const resolveApproval = (id: string, decision: ApprovalDecision): boolean => {
     const pending = removePendingApproval(id);
     if (!pending) return false;
+    // Inbox satırı da düşsün (cevap inbox üzerinden verilmişse zaten düşmüştür).
+    inbox.answer(id, decision.approved ? "Onayla" : "Reddet");
     pending.resolve(decision);
     return true;
   };
@@ -730,7 +747,10 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
           } else if (anyEv.type === "approval_request") {
             if (recId) setActivityStatus(recId, "waiting_approval");
           } else if (anyEv.type === "approval_resolved") {
-            if (typeof anyEv.id === "string") removePendingApproval(anyEv.id);
+            if (typeof anyEv.id === "string") {
+              removePendingApproval(anyEv.id);
+              inbox.answer(anyEv.id, anyEv.approved === true ? "Onayla" : "Reddet");
+            }
             if (recId) setActivityStatus(recId, "running");
           } else if (anyEv.type === "error") {
             if (recId) finishActivity(recId, "error", String(anyEv.message ?? "hata"));
@@ -893,6 +913,14 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
                       },
                     });
                     broadcast({ type: "approval_added", approval: info });
+                    // Inbox satırı: cevap gelince onay kararına dönüşür.
+                    void inbox
+                      .approval(responder.id, approval.description || approval.tool, {
+                        id: approval.id,
+                      })
+                      .then((answer) => {
+                        resolveApproval(approval.id, { approved: answer === "Onayla" });
+                      });
                   });
                 },
               })) {
@@ -1039,6 +1067,25 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
               finishActivity(actId, "error", "model yanıtı tamamlanmadı");
             }
             activeActivityId = undefined;
+
+            if (rejected) {
+              inbox.error(
+                responder.id,
+                `Yargıç reddetti: ${finalJudge!.reason || "gerekçe yok"}`,
+              );
+            } else if (finalDone) {
+              if (finalDone.stopReason === "aborted") {
+                inbox.error(responder.id, "İş durduruldu");
+              } else {
+                const doneTitle =
+                  typeof finalDone.text === "string" && finalDone.text.trim()
+                    ? finalDone.text.trim().slice(0, 160)
+                    : store.getSession(sessionId)?.title || text || "İş tamamlandı";
+                inbox.done(responder.id, doneTitle);
+              }
+            } else if (runError) {
+              inbox.error(responder.id, runError);
+            }
 
             if (finalDone) {
               lastDone = finalDone;
@@ -1294,6 +1341,7 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
             approvals: listPendingApprovals(),
             suggestions: listPendingSuggestions(),
             activities: listActivities(),
+            inbox: inbox.list(),
           });
           heartbeat = setInterval(() => {
             try {
@@ -1325,9 +1373,38 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
       return json({ approvals: listPendingApprovals() });
     }
 
+    if (path === "/api/inbox" && req.method === "GET") {
+      return json({ items: inbox.list(), pending: inbox.pendingCount() });
+    }
+
+    const inboxMatch = /^\/api\/inbox\/([^/]+)$/.exec(path);
+    if (inboxMatch && req.method === "POST") {
+      const id = decodeURIComponent(inboxMatch[1]);
+      let body: any = {};
+      try {
+        body = await req.json();
+      } catch {
+        return errorJson("Geçersiz JSON", 400);
+      }
+      if (body && typeof body.dismiss === "boolean" && body.dismiss) {
+        if (!inbox.dismiss(id)) return errorJson("Inbox satırı bulunamadı", 404);
+        return json({ ok: true, id, dismissed: true });
+      }
+      const answer = typeof body?.answer === "string" ? body.answer.trim() : "";
+      if (!answer) return errorJson("Cevap boş olamaz", 400);
+      if (!inbox.answer(id, answer)) {
+        return errorJson("Inbox satırı bulunamadı (zaten cevaplanmış olabilir)", 404);
+      }
+      return json({ ok: true, id, answer });
+    }
+
     if (path === "/api/bot-status" && req.method === "GET") {
       const statuses = botStatusMap();
-      return json({ statuses, bots: statuses });
+      const states: Record<string, string> = {};
+      for (const [botId, status] of Object.entries(statuses)) {
+        states[botId] = agentStateFromBotStatus(status);
+      }
+      return json({ statuses, states, bots: statuses });
     }
 
     if (path === "/api/activity" && req.method === "GET") {
@@ -1400,9 +1477,11 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
       return json({
         bots: listBots(config).map((bot) => {
           const additionsCount = suggestionStore.countAdditions(bot.id);
+          const status = statuses[bot.id] ?? "bosta";
           return {
             ...bot,
-            status: statuses[bot.id] ?? "bosta",
+            status,
+            state: agentStateFromBotStatus(status),
             lessonCount: lessonStore.countLessons(bot.id),
             additionsCount,
             additionsLimit: MAX_BOT_ADDITIONS,
@@ -2007,6 +2086,7 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
     jobs,
     lessons: lessonStore,
     suggestions: suggestionStore,
+    inbox,
     scheduler,
     mcp,
     mcpReady,

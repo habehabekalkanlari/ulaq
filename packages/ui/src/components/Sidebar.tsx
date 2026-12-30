@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { BorderBeam } from "border-beam";
 import type {
   ActivityInfo,
+  AgentState,
   BotProfileInfo,
   BotStatus,
   BotSuggestion,
@@ -90,6 +91,24 @@ export const BOT_STATUS_LABEL: Record<BotStatus, string> = {
   yarim_kaldi: "yarım kaldı",
 };
 
+/** Eski Türkçe durumun sade ajan durumu karşılığı. */
+export const AGENT_STATE_BY_STATUS: Record<BotStatus, AgentState> = {
+  calisiyor: "working",
+  onay_bekliyor: "waiting",
+  bitti: "done",
+  hata: "error",
+  bosta: "idle",
+  yarim_kaldi: "error",
+};
+
+const BOT_STATUS_BY_AGENT_STATE: Record<AgentState, BotStatus> = {
+  working: "calisiyor",
+  waiting: "onay_bekliyor",
+  done: "bitti",
+  error: "hata",
+  idle: "bosta",
+};
+
 const SUGGESTION_KIND_LABEL: Record<SuggestionKind, string> = {
   system_prompt: "Sistem promptu eki",
   rule: "Kural",
@@ -144,6 +163,7 @@ function BotRow({
           ? "sleeping"
           : "idle";
   const awaiting = bot.enabled && state === "onay_bekliyor";
+  const agentState: AgentState = bot.enabled ? AGENT_STATE_BY_STATUS[state] : "idle";
   return (
     <button
       type="button"
@@ -156,6 +176,7 @@ function BotRow({
       data-bot-id={bot.id}
       data-bot-status={dataStatus}
       data-bot-state={bot.enabled ? state : "disabled"}
+      data-agent-state={agentState}
       onClick={() => onSelect?.(bot.id)}
     >
       <AgentAvatar
@@ -172,7 +193,7 @@ function BotRow({
         <span className="bot-item-status">{status}</span>
       </span>
       <span
-        className={`bot-color-dot bot-status-dot bot-status-${bot.enabled ? state : "bosta"}`}
+        className={`bot-color-dot bot-status-dot bot-status-${bot.enabled ? state : "bosta"} bot-state-dot bot-state-${agentState}`}
         data-bot-state={bot.enabled ? state : "disabled"}
         title={status}
         aria-hidden="true"
@@ -394,7 +415,11 @@ export default function Sidebar({
     if (!bot.enabled) return "bosta";
     if (awaitingBots.has(bot.id)) return "onay_bekliyor";
     if (workingBots.has(bot.id)) return "calisiyor";
-    return finishedStatusByBot.get(bot.id) ?? "bosta";
+    const finished = finishedStatusByBot.get(bot.id);
+    if (finished) return finished;
+    if (botStatuses && bot.id in botStatuses) return "bosta";
+    if (bot.state) return BOT_STATUS_BY_AGENT_STATE[bot.state] ?? "bosta";
+    return bot.status ?? "bosta";
   };
   const orderedBots = (bots ?? [])
     .map((bot, index) => ({ bot, index, state: botState(bot) }))

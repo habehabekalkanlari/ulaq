@@ -14,6 +14,26 @@ export type JobStatus =
 
 export type BotStatus = JobStatus | "bosta";
 
+/** Arayüzde gösterilen sade ajan durumu. */
+export type AgentState = "working" | "waiting" | "done" | "error" | "idle";
+
+/** Eski Türkçe bot durumunu sade ajan durumuna eşler. */
+export function agentStateFromBotStatus(status: BotStatus | string): AgentState {
+  switch (status) {
+    case "calisiyor":
+      return "working";
+    case "onay_bekliyor":
+      return "waiting";
+    case "bitti":
+      return "done";
+    case "hata":
+    case "yarim_kaldi":
+      return "error";
+    default:
+      return "idle";
+  }
+}
+
 export interface JobRecord {
   id: string;
   bot: string;

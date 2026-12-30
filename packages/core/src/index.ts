@@ -8,6 +8,7 @@ export * from "./learning";
 export * from "./log";
 export * from "./roles";
 export * from "./bots";
+export * from "./inbox";
 export * from "./mentions";
 export * from "./subagent";
 export * from "./cron";

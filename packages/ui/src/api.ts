@@ -16,6 +16,7 @@ import type {
   MemoryData,
   ModelTestInput,
   ModelTestResult,
+  InboxItem,
   OutputRecord,
   PendingApprovalInfo,
   SearchGroups,
@@ -338,6 +339,27 @@ export const api = {
   async listApprovals(): Promise<PendingApprovalInfo[]> {
     const data = await request<{ approvals: PendingApprovalInfo[] }>("/api/approvals");
     return data.approvals ?? [];
+  },
+
+  async listInbox(): Promise<InboxItem[]> {
+    const data = await request<{ items: InboxItem[] }>("/api/inbox");
+    return data.items ?? [];
+  },
+
+  async answerInbox(id: string, answer: string): Promise<void> {
+    await request(`/api/inbox/${encodeURIComponent(id)}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ answer }),
+    });
+  },
+
+  async dismissInbox(id: string): Promise<void> {
+    await request(`/api/inbox/${encodeURIComponent(id)}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ dismiss: true }),
+    });
   },
 
   async listBotStatuses(): Promise<Record<string, BotStatus>> {

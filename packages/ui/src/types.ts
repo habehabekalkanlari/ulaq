@@ -186,6 +186,8 @@ export interface BotProfileInfo {
   tools: string[];
   /** Sunucudan gelen canlı bot durumu (varsa). */
   status?: BotStatus;
+  /** Sade ajan durumu: working | waiting | done | error | idle. */
+  state?: AgentState;
   /** Botun kalıcı ders sayısı (varsa). */
   lessonCount?: number;
   /** Kabul edilmiş kalıcı prompt eki sayısı (varsa). */
@@ -362,6 +364,22 @@ export type BotStatus =
   | "hata"
   | "bosta"
   | "yarim_kaldi";
+
+/** Ajan kartındaki sade durum. */
+export type AgentState = "working" | "waiting" | "done" | "error" | "idle";
+
+export type InboxKind = "approval" | "question" | "error" | "done";
+
+/** Inbox'taki tek satır. */
+export interface InboxItem {
+  id: string;
+  agent: string;
+  kind: InboxKind;
+  title: string;
+  options?: string[];
+  createdAt: number;
+  resolved?: string;
+}
 
 export interface PendingApprovalInfo {
   id: string;

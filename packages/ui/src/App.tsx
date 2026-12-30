@@ -15,6 +15,7 @@ import { useGeminiVoice, type GeminiVoiceSession } from "./liveVoice";
 import MessageList from "./components/Message";
 import SettingsPanel from "./components/SettingsPanel";
 import Sidebar from "./components/Sidebar";
+import InboxBadge from "./components/InboxBadge";
 import Suggestions from "./components/Suggestions";
 import type {
   ApprovalDecision,
@@ -26,6 +27,7 @@ import type {
   ChatItem,
   ConfigUpdate,
   GroupedSearchHit,
+  InboxItem,
   JobSearchHit,
   OutputRecord,
   OutputSearchHit,
@@ -59,6 +61,7 @@ export default function App() {
   const [botStatuses, setBotStatuses] = useState<Record<string, BotStatus>>({});
   const [pendingApprovals, setPendingApprovals] = useState<PendingApprovalInfo[]>([]);
   const [pendingSuggestions, setPendingSuggestions] = useState<BotSuggestion[]>([]);
+  const [inboxItems, setInboxItems] = useState<InboxItem[]>([]);
   const [activeBotId, setActiveBotId] = useState("ulaq");
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [items, setItems] = useState<ChatItem[]>([]);
@@ -158,6 +161,11 @@ export default function App() {
     } catch {
       /* eski sunucu öneri ucu yoksa sessizce geç */
     }
+    try {
+      setInboxItems(await api.listInbox());
+    } catch {
+      /* eski sunucu inbox ucu yoksa sessizce geç */
+    }
   }, []);
 
   // Sunucu olay akışı: bot durumları ve onay kuyruğu anlık güncellenir.
@@ -170,6 +178,19 @@ export default function App() {
           if (ev.bots && typeof ev.bots === "object") setBotStatuses(ev.bots);
           if (Array.isArray(ev.approvals)) setPendingApprovals(ev.approvals);
           if (Array.isArray(ev.suggestions)) setPendingSuggestions(ev.suggestions);
+          if (Array.isArray(ev.inbox)) setInboxItems(ev.inbox);
+          break;
+        case "inbox_added":
+          if (ev.item && typeof ev.item.id === "string") {
+            setInboxItems((prev) =>
+              prev.some((i) => i.id === ev.item.id) ? prev : [...prev, ev.item],
+            );
+          }
+          break;
+        case "inbox_removed":
+          if (typeof ev.id === "string") {
+            setInboxItems((prev) => prev.filter((i) => i.id !== ev.id));
+          }
           break;
         case "suggestion_added":
           if (ev.suggestion && typeof ev.suggestion.id === "number") {
@@ -1082,6 +1103,37 @@ export default function App() {
     [pendingApprovals, applyApprovalToState, refreshLiveState],
   );
 
+  const handleInboxAnswer = useCallback(
+    async (id: string, answer: string) => {
+      const item = inboxItems.find((i) => i.id === id);
+      // Cevap verilince bot çalışmaya döner.
+      if (item?.agent) {
+        setBotStatuses((prev) => ({ ...prev, [item.agent]: "calisiyor" }));
+      }
+      try {
+        await api.answerInbox(id, answer);
+        setInboxItems((prev) => prev.filter((i) => i.id !== id));
+      } catch (err) {
+        setError(`Inbox cevabı gönderilemedi: ${(err as Error).message}`);
+        void refreshLiveState();
+      }
+    },
+    [inboxItems, refreshLiveState],
+  );
+
+  const handleInboxDismiss = useCallback(
+    async (id: string) => {
+      try {
+        await api.dismissInbox(id);
+        setInboxItems((prev) => prev.filter((i) => i.id !== id));
+      } catch (err) {
+        setError(`Inbox satırı kapatılamadı: ${(err as Error).message}`);
+        void refreshLiveState();
+      }
+    },
+    [refreshLiveState],
+  );
+
   const handleSuggestionProbe = useCallback(async (id: number) => {
     setPendingSuggestions((prev) =>
       prev.map((s) =>
@@ -1245,6 +1297,12 @@ export default function App() {
               <span className={`status-dot ${connected ? "ok" : "err"}`} aria-hidden="true" />
               <span>{connected ? "Core bağlı" : "Core bağlantısı yok"}</span>
             </div>
+            <InboxBadge
+              items={inboxItems}
+              bots={bots}
+              onAnswer={handleInboxAnswer}
+              onDismiss={handleInboxDismiss}
+            />
             <button
               type="button"
               className="icon-btn search-open-btn"
