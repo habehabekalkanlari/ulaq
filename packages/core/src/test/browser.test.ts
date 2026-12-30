@@ -538,7 +538,13 @@ describe("tarayıcı screenshot ayarı", () => {
     const direct = createBrowserTools(undefined, undefined, { screenshotEnabled: false }).map(
       (t) => t.name,
     );
-    expect(direct).toEqual(["browser_open", "browser_read", "browser_click", "browser_type"]);
+    expect(direct).toEqual([
+      "browser_open",
+      "browser_read",
+      "browser_snapshot",
+      "browser_click",
+      "browser_type",
+    ]);
     expect(createBrowserTools().map((t) => t.name)).toContain("browser_screenshot");
   });
 });

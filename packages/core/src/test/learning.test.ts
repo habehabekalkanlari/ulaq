@@ -15,6 +15,7 @@ import {
   slugifySkillName,
   type ReviewAction,
 } from "../learning";
+import { EvolutionStore, approveProposal } from "../evolution";
 import { MEMORY_LIMIT, MemoryStore, USER_LIMIT } from "../memory";
 import { scanSkills } from "../skills";
 import { tempDir, testConfig } from "./helpers";
@@ -217,7 +218,7 @@ describe("applyReviewActions", () => {
     expect(memory.read("user")).toContain("kısa not");
   });
 
-  test("skill_create yeni SKILL.md oluşturur; mevcut isimle gelirse günceller", () => {
+  test("skill_create dosyayı onaysız yazmaz; evolution onay kuyruğuna proposal düşer ve onayla yazılır", () => {
     const config = testConfig(home, work);
     const memory = new MemoryStore(home);
     const res = applyReviewActions(
@@ -234,6 +235,18 @@ describe("applyReviewActions", () => {
     expect(res.errors).toEqual([]);
     expect(res.applied).toEqual(["skill_create:hata-cozme"]);
     const file = join(home, "skills", "hata-cozme.md");
+    expect(existsSync(file)).toBe(false);
+
+    const store = new EvolutionStore(join(home, "ulaq.db"));
+    const pending = store.listProposals("pending");
+    expect(pending).toHaveLength(1);
+    expect(pending[0].kind).toBe("skill_file");
+    expect(pending[0].skillPath).toBe(file);
+    const approved = approveProposal(store, pending[0].id);
+    expect(approved.ok).toBe(true);
+    expect(approved.applied).toBe(true);
+    store.close();
+
     expect(existsSync(file)).toBe(true);
     const content = readFileSync(file, "utf8");
     expect(content).toContain("name: hata-cozme");
@@ -242,17 +255,23 @@ describe("applyReviewActions", () => {
     const scanned = scanSkills([join(home, "skills")]);
     expect(scanned.find((s) => s.name === "hata-cozme")?.description).toBe("Hata çözme rehberi");
 
-    // aynı isimle create → mevcut dosyayı günceller (kopya oluşturmaz)
+    // aynı isimle create → mevcut dosyayı güncelleyen yeni proposal (kopya oluşturmaz)
     const again = applyReviewActions(
       [{ type: "skill_create", name: "hata-cozme", description: "Yeni açıklama", body: "Yeni gövde" }],
       { config, memory, skills: scanned },
     );
     expect(again.errors).toEqual([]);
+    expect(readFileSync(file, "utf8")).not.toContain("Yeni gövde");
+    const store2 = new EvolutionStore(join(home, "ulaq.db"));
+    const newest = store2.listProposals("pending")[0];
+    expect(newest.skillPath).toBe(file);
+    expect(approveProposal(store2, newest.id).applied).toBe(true);
+    store2.close();
     expect(scanSkills([join(home, "skills")]).filter((s) => s.name === "hata-cozme")).toHaveLength(1);
     expect(readFileSync(file, "utf8")).toContain("Yeni gövde");
   });
 
-  test("skill_update mevcut skill'i günceller (eksik alan korunur), olmayanı oluşturur", () => {
+  test("skill_update mevcut skill'i onay kuyruğuna alır (eksik alan korunur), olmayanı oluşturur", () => {
     const config = testConfig(home, work, {
       skillsDirs: [join(home, "skills"), join(work, "skills")],
     });
@@ -262,6 +281,7 @@ describe("applyReviewActions", () => {
       "mevcut.md",
       "---\nname: mevcut\ndescription: Eski açıklama\n---\n\nEski gövde\n",
     );
+    const before = readFileSync(projectFile, "utf8");
     const skills = scanSkills(config.skillsDirs);
     expect(skills.some((s) => s.name === "mevcut")).toBe(true);
 
@@ -274,6 +294,19 @@ describe("applyReviewActions", () => {
     );
     expect(res.errors).toEqual([]);
     expect(res.applied).toEqual(["skill_update:mevcut", "skill_update:yeni-skill"]);
+    // Onaydan önce disk değişmez.
+    expect(readFileSync(projectFile, "utf8")).toBe(before);
+    const created = join(home, "skills", "yeni-skill.md");
+    expect(existsSync(created)).toBe(false);
+
+    const store = new EvolutionStore(join(home, "ulaq.db"));
+    const pending = store.listProposals("pending");
+    expect(pending).toHaveLength(2);
+    for (const p of pending) {
+      expect(p.kind).toBe("skill_file");
+      expect(approveProposal(store, p.id).applied).toBe(true);
+    }
+    store.close();
 
     const updated = readFileSync(projectFile, "utf8");
     expect(updated).toContain("name: mevcut");
@@ -281,7 +314,6 @@ describe("applyReviewActions", () => {
     expect(updated).toContain("Yeni gövde metni");
     expect(updated).not.toContain("Eski gövde");
 
-    const created = join(home, "skills", "yeni-skill.md");
     expect(existsSync(created)).toBe(true);
     expect(readFileSync(created, "utf8")).toContain("name: yeni-skill");
 
@@ -291,9 +323,46 @@ describe("applyReviewActions", () => {
       { config, memory, skills: scanSkills(config.skillsDirs) },
     );
     expect(descOnly.errors).toEqual([]);
+    expect(readFileSync(projectFile, "utf8")).toContain("Yeni gövde metni");
+    const store2 = new EvolutionStore(join(home, "ulaq.db"));
+    const p = store2.listProposals("pending")[0];
+    expect(p).toBeTruthy();
+    expect(approveProposal(store2, p.id).applied).toBe(true);
+    store2.close();
     const after = readFileSync(projectFile, "utf8");
     expect(after).toContain("description: Yeni açıklama");
     expect(after).toContain("Yeni gövde metni");
+  });
+
+  test("sandbox checkWritePath: proje/~/.ulaq dışındaki skill yazımı strict'te engellenir, kuyruğa alınmaz", () => {
+    const outside = tempDir("ulaq-outside-skills-");
+    try {
+      const externalFile = writeSkillFile(
+        outside.dir,
+        "disari.md",
+        "---\nname: disari\ndescription: Dışarı\n---\n\nGövde\n",
+      );
+      const before = readFileSync(externalFile, "utf8");
+      const config = testConfig(home, work, {
+        skillsDirs: [join(home, "skills"), outside.dir],
+        sandbox: { enabled: true, mode: "strict" },
+      });
+      const memory = new MemoryStore(home);
+      const skills = scanSkills(config.skillsDirs);
+      const res = applyReviewActions(
+        [{ type: "skill_update", name: "disari", body: "Değişmemeli" }],
+        { config, memory, skills },
+      );
+      expect(res.applied).toEqual([]);
+      expect(res.errors).toHaveLength(1);
+      expect(res.errors[0]).toContain("Sandbox");
+      expect(readFileSync(externalFile, "utf8")).toBe(before);
+      const store = new EvolutionStore(join(home, "ulaq.db"));
+      expect(store.listProposals()).toHaveLength(0);
+      store.close();
+    } finally {
+      outside.cleanup();
+    }
   });
 
   test("geçersiz skill adı ve boş skill gövdesi hata verir", () => {
@@ -352,6 +421,15 @@ describe("runLearningReview", () => {
 
     expect(new MemoryStore(home).read("memory")).toContain("bun+sqlite");
     expect(new MemoryStore(home).read("user")).toContain("Türkçe");
+    // skill_create/skill_update onaysız diske yazılmaz; onay kuyruğuna düşer.
+    expect(existsSync(join(homeSkills, "bakim.md"))).toBe(false);
+    expect(readFileSync(join(homeSkills, "mevcut.md"), "utf8")).toContain("Gövde");
+    const store = new EvolutionStore(join(home, "ulaq.db"));
+    const pending = store.listProposals("pending");
+    expect(pending).toHaveLength(2);
+    expect(pending.every((p) => p.kind === "skill_file")).toBe(true);
+    for (const p of pending) expect(approveProposal(store, p.id).applied).toBe(true);
+    store.close();
     expect(existsSync(join(homeSkills, "bakim.md"))).toBe(true);
     expect(readFileSync(join(homeSkills, "mevcut.md"), "utf8")).toContain("Güncel gövde");
   });

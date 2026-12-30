@@ -428,6 +428,7 @@ describe("createToolRegistry", () => {
         "get_time",
         "get_system_status",
         "quick_note",
+        "agent_reach",
       ].sort(),
     );
     const terminal = registry.find((t) => t.name === "terminal")!;

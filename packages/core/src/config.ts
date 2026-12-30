@@ -30,6 +30,12 @@ export interface UlaqConfig {
   searchUrl?: string;
   /** Tur sonrası arka plan öğrenme incelemesi (hafıza/skill). */
   learning: boolean;
+  /** Self-evolution: görev sonrası ders önerisi + onay kuyruğu (varsayılan açık). */
+  evolution: EvolutionConfig;
+  /** Zamanlı hafıza: görev/sohbet sonrası bilgi çıkarımı (varsayılan açık). */
+  memory: MemoryConfig;
+  /** Komut güvenliği / sandbox (varsayılan enabled=true, mode=normal). */
+  sandbox: SandboxConfig;
   /** Yaklaşık bağlam penceresi (token tahmini); aşılmaya yaklaşınca eski turlar özetlenir. */
   contextLimit: number;
   /** Sıkıştırma eşiği (0-1): tahmini token > contextLimit * eşik olduğunda tetiklenir. */
@@ -38,9 +44,13 @@ export interface UlaqConfig {
   fallback: string[];
   /** Başlangıçta bağlanılacak MCP sunucuları (stdio). */
   mcpServers: import("./mcp").McpServerConfig[];
+  /** Sandbox ask onayından muaf MCP sunucu adları (config: mcp.auto_approve). */
+  mcpAutoApprove: string[];
   /** Opsiyonel tarayıcı backend'i; varsayılan "none" (tool'lar görünmez). */
   browser: BrowserProvider;
-  /** Tarayıcı headless modda açılsın mı (varsayılan false). */
+  /** Playwright tarayıcı araçları açık mı (browser.enabled; varsayılan true). */
+  browserEnabled: boolean;
+  /** Tarayıcı headless modda açılsın mı (browser.headless; varsayılan true). */
   browserHeadless: boolean;
   /** browser_screenshot tool'u açık mı (varsayılan true). */
   browserScreenshotEnabled: boolean;
@@ -56,6 +66,28 @@ export interface UlaqConfig {
 }
 
 export type ApprovalMode = "ask" | "auto" | "deny";
+
+/** Self-evolution ayarları (Faz 1: ders çıkarma + onay kuyruğu). */
+export interface EvolutionConfig {
+  /** Görev bitince modele ders sorulup öneri kuyruğuna yazılsın mı (varsayılan true). */
+  enabled: boolean;
+}
+
+/** Zamanlı hafıza ayarları (memory_facts: görev/sohbet sonrası bilgi çıkarımı). */
+export interface MemoryConfig {
+  /** Görev/sohbet bitince modelden bilgi çıkarılsın mı (varsayılan true). */
+  enabled: boolean;
+}
+
+export type SandboxMode = "strict" | "normal";
+
+/** Komut güvenliği / sandbox ayarları (terminal taraması + yazma sınırı). */
+export interface SandboxConfig {
+  /** Tarama ve yazma sınırı açık mı (varsayılan true). */
+  enabled: boolean;
+  /** normal: ask kalıpları onaya düşer; strict: ask kalıpları da deny olur (varsayılan normal). */
+  mode: SandboxMode;
+}
 
 export type BrowserProvider = "none" | "cloakbrowser";
 
@@ -78,7 +110,8 @@ export const DEFAULT_TERMINAL_TIMEOUT_MS = 30_000;
 export const MAX_TERMINAL_TIMEOUT_MS = 120_000;
 export const DEFAULT_APPROVAL_MODE: ApprovalMode = "ask";
 export const DEFAULT_BROWSER: BrowserProvider = "none";
-export const DEFAULT_BROWSER_HEADLESS = false;
+export const DEFAULT_BROWSER_ENABLED = true;
+export const DEFAULT_BROWSER_HEADLESS = true;
 export const DEFAULT_BROWSER_SCREENSHOT_ENABLED = true;
 export const DEFAULT_LIVE_MODEL = "gemini-3.8-live";
 export const GEMINI_LIVE_WS_URL =
@@ -183,6 +216,17 @@ api_key: \${ULAQ_API_KEY}
 port: ${DEFAULT_PORT}
 # Tur sonrası arka plan öğrenme incelemesi (hafıza/skill güncelleme)
 learning: true
+# Self-evolution: görev sonrası ders önerisi onay kuyruğu (skill dosyasına onaysız dokunulmaz)
+evolution:
+  enabled: true
+# Zamanlı hafıza: görev/sohbet sonrası bilgi çıkarımı (memory_facts)
+memory:
+  enabled: true
+# Komut güvenliği / sandbox: tehlikeli komutları engeller, proje dışına yazmayı onaya düşürür
+# mode: normal (ask kalıpları onay ister) | strict (ask kalıpları da engellenir)
+sandbox:
+  enabled: true
+  mode: normal
 # Agent tur bütçeleri, terminal zaman aşımı ve onay modu (ask | auto | deny)
 # max_turns: 25
 # subagent_max_turns: 15
@@ -195,7 +239,17 @@ learning: true
 # fallback:
 #   - ollama
 #   - gpt-4o-mini
-# MCP sunucuları (stdio): başlangıçta bağlanır, tool'ları agent'a eklenir
+# MCP sunucuları (stdio, JSON-RPC). Süreçler lazy başlar; boşta 5 dk sonra kapanır,
+# çökerse bir kez yeniden başlatılır. Araçlar mcp_<sunucu>_<araç> adıyla görünür ve
+# sandbox ask onayına düşer; mcp.auto_approve onay istemeyecek sunucuları listeler.
+# mcp:
+#   auto_approve: []
+#   servers:
+#     context7:
+#       command: npx
+#       args: ["-y", "@upstash/context7-mcp"]
+#       enabled: false
+# Eski biçim (mcp_servers listesi) da desteklenir:
 # mcp_servers:
 #   - name: dosyalar
 #     command: npx
@@ -209,10 +263,15 @@ learning: true
 #   token: \${ULAQ_TELEGRAM_TOKEN}
 #   allowed_users: [123456789]
 # search_url: http://localhost:8888   # isteğe bağlı SearXNG adresi
-# Tarayıcı aracı (opsiyonel): none | cloakbrowser (varsayılan none)
+# Tarayıcı araçları (Playwright + sistemde kurulu Chrome/Chromium; tarayıcı indirilmez)
+# browser.enabled: araçlar modele görünür mü (varsayılan true)
+# browser.headless: görünmez pencere (varsayılan true)
+# browser: none   # isteğe bağlı sağlayıcı: cloakbrowser (lisans) | none
 # Lisans anahtarı CLOAKBROWSER_LICENSE_KEY ortam değişkeninden okunur, dosyaya yazılmaz.
-# browser: none
-# browser_headless: false
+# browser:
+#   enabled: true
+#   headless: true
+# browser_headless: true
 # browser_screenshot_enabled: true
 `;
 }
@@ -287,6 +346,35 @@ export function loadConfig(opts: { cwd?: string; writeDefault?: boolean } = {}):
           rawLearning === "hayir"
         );
 
+  const evolutionEnabledRaw =
+    raw.evolution && typeof raw.evolution === "object" && !Array.isArray(raw.evolution)
+      ? (raw.evolution as Record<string, unknown>).enabled
+      : undefined;
+  const evolution: EvolutionConfig = {
+    enabled: parseBool(evolutionEnabledRaw ?? raw.evolution_enabled, true),
+  };
+  const memoryEnabledRaw =
+    raw.memory && typeof raw.memory === "object" && !Array.isArray(raw.memory)
+      ? (raw.memory as Record<string, unknown>).enabled
+      : undefined;
+  const memory: MemoryConfig = {
+    enabled: parseBool(memoryEnabledRaw ?? raw.memory_enabled, true),
+  };
+  const sandboxModeRaw =
+    raw.sandbox && typeof raw.sandbox === "object" && !Array.isArray(raw.sandbox)
+      ? (raw.sandbox as Record<string, unknown>).mode
+      : raw.sandbox_mode;
+  const sandboxModeValue = String(sandboxModeRaw ?? "").trim().toLowerCase();
+  const sandbox: SandboxConfig = {
+    enabled: parseBool(
+      raw.sandbox && typeof raw.sandbox === "object" && !Array.isArray(raw.sandbox)
+        ? (raw.sandbox as Record<string, unknown>).enabled
+        : raw.sandbox_enabled,
+      true,
+    ),
+    mode: sandboxModeValue === "strict" ? "strict" : "normal",
+  };
+
   const contextLimitNum = Number(raw.context_limit ?? DEFAULT_CONTEXT_LIMIT);
   const contextLimit =
     Number.isFinite(contextLimitNum) && contextLimitNum > 0
@@ -300,7 +388,29 @@ export function loadConfig(opts: { cwd?: string; writeDefault?: boolean } = {}):
   const fallback: string[] = Array.isArray(raw.fallback)
     ? raw.fallback.map((x: any) => String(x ?? "").trim()).filter(Boolean)
     : [];
-  const mcpServers = parseMcpServers(raw.mcp_servers);
+  const rawMcp = raw.mcp && typeof raw.mcp === "object" && !Array.isArray(raw.mcp)
+    ? (raw.mcp as Record<string, unknown>)
+    : {};
+  const legacyMcp = parseMcpServers(raw.mcp_servers);
+  const mapMcp = parseMcpServers(rawMcp.servers);
+  // Yeni mcp.servers haritası aynı adlı eski kaydı ezer; sıra korunur.
+  const mergedMcp = [...legacyMcp];
+  for (const srv of mapMcp) {
+    const idx = mergedMcp.findIndex((s) => s.name === srv.name);
+    if (idx >= 0) mergedMcp[idx] = srv;
+    else mergedMcp.push(srv);
+  }
+  const mcpServers = mergedMcp;
+  const mcpAutoApproveRaw = Array.isArray(rawMcp.auto_approve)
+    ? rawMcp.auto_approve
+    : Array.isArray(raw.mcp_auto_approve)
+      ? raw.mcp_auto_approve
+      : [];
+  const mcpAutoApprove = [
+    ...new Set(
+      mcpAutoApproveRaw.map((x: unknown) => String(x ?? "").trim()).filter(Boolean),
+    ),
+  ];
   const rawGeminiKeyEnv = envRefName(raw.gemini_api_key);
   const geminiApiKey =
     expandEnv(raw.gemini_api_key !== undefined ? String(raw.gemini_api_key) : "").trim() ||
@@ -311,8 +421,24 @@ export function loadConfig(opts: { cwd?: string; writeDefault?: boolean } = {}):
     (process.env.GEMINI_API_KEY ? "GEMINI_API_KEY" : process.env.GOOGLE_API_KEY ? "GOOGLE_API_KEY" : undefined);
   const liveModelRaw = String(raw.live_model ?? raw.gemini_live_model ?? "").trim();
   const liveModel = liveModelRaw || DEFAULT_LIVE_MODEL;
-  const browser = parseBrowserProvider(raw.browser);
-  const browserHeadless = parseBool(raw.browser_headless, DEFAULT_BROWSER_HEADLESS);
+  const rawBrowser = raw.browser;
+  const browserRawIsMap = Boolean(
+    rawBrowser && typeof rawBrowser === "object" && !Array.isArray(rawBrowser),
+  );
+  const browser = parseBrowserProvider(
+    browserRawIsMap ? (rawBrowser as Record<string, unknown>).provider : rawBrowser,
+  );
+  const browserEnabledRaw = browserRawIsMap
+    ? (rawBrowser as Record<string, unknown>).enabled
+    : raw.browser_enabled;
+  const browserEnabled = parseBool(browserEnabledRaw, DEFAULT_BROWSER_ENABLED);
+  const nestedHeadless = browserRawIsMap
+    ? (rawBrowser as Record<string, unknown>).headless
+    : undefined;
+  const browserHeadless = parseBool(
+    nestedHeadless ?? raw.browser_headless,
+    DEFAULT_BROWSER_HEADLESS,
+  );
   const browserScreenshotEnabled = parseBool(
     raw.browser_screenshot_enabled,
     DEFAULT_BROWSER_SCREENSHOT_ENABLED,
@@ -362,11 +488,16 @@ export function loadConfig(opts: { cwd?: string; writeDefault?: boolean } = {}):
     skillsDirs,
     searchUrl: raw.search_url ? expandEnv(String(raw.search_url)) : undefined,
     learning,
+    evolution,
+    memory,
+    sandbox,
     contextLimit,
     compactionThreshold,
     fallback,
     mcpServers,
+    mcpAutoApprove,
     browser,
+    browserEnabled,
     browserHeadless,
     browserScreenshotEnabled,
     liveModel,
@@ -414,13 +545,15 @@ export function parseMcpServers(raw: unknown): import("./mcp").McpServerConfig[]
         env[k] = String(v);
       }
     }
-    out.push({
+    const entryOut: import("./mcp").McpServerConfig = {
       name,
       command,
       args,
       env,
       cwd: typeof item.cwd === "string" ? item.cwd : undefined,
-    });
+    };
+    if (typeof item.enabled === "boolean") entryOut.enabled = item.enabled;
+    out.push(entryOut);
   }
   return out;
 }
@@ -524,6 +657,9 @@ export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unk
     contextLimit?: number;
     compactionThreshold?: number;
     learning?: boolean;
+    evolution?: EvolutionConfig;
+    memory?: MemoryConfig;
+    sandbox?: SandboxConfig;
     baseUrl?: string;
     port?: number;
     searchUrl?: string | null;
@@ -539,6 +675,7 @@ export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unk
     telegramAllowedUsers?: string[];
     rawTelegram?: Record<string, unknown> | null;
     browser?: BrowserProvider;
+    browserEnabled?: boolean;
     browserHeadless?: boolean;
     browserScreenshotEnabled?: boolean;
     liveModel?: string;
@@ -730,6 +867,55 @@ export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unk
     next.learning = patch.learning;
   }
 
+  const evolutionPick = pick("evolution", "evolutionEnabled", "evolution_enabled");
+  if (evolutionPick.found) {
+    let rawEvo = evolutionPick.value;
+    if (rawEvo && typeof rawEvo === "object" && !Array.isArray(rawEvo)) {
+      rawEvo = (rawEvo as Record<string, unknown>).enabled;
+    }
+    if (typeof rawEvo !== "boolean") {
+      throw new Error("evolution.enabled true/false olmalı");
+    }
+    next.evolution = { enabled: rawEvo };
+  }
+
+  const memoryPick = pick("memory", "memoryEnabled", "memory_enabled");
+  if (memoryPick.found) {
+    let rawMem = memoryPick.value;
+    if (rawMem && typeof rawMem === "object" && !Array.isArray(rawMem)) {
+      rawMem = (rawMem as Record<string, unknown>).enabled;
+    }
+    if (typeof rawMem !== "boolean") {
+      throw new Error("memory.enabled true/false olmalı");
+    }
+    next.memory = { enabled: rawMem };
+  }
+
+  const sandboxPick = pick("sandbox", "sandboxEnabled", "sandbox_enabled");
+  const sandboxModePick = pick("sandboxMode", "sandbox_mode");
+  if (sandboxPick.found || sandboxModePick.found) {
+    let rawSb = sandboxPick.value;
+    let rawSbMode: unknown;
+    if (rawSb && typeof rawSb === "object" && !Array.isArray(rawSb)) {
+      rawSbMode = (rawSb as Record<string, unknown>).mode;
+      rawSb = (rawSb as Record<string, unknown>).enabled;
+    }
+    if (sandboxModePick.found) rawSbMode = sandboxModePick.value;
+    const current: SandboxConfig = config.sandbox ?? { enabled: true, mode: "normal" };
+    let enabled = current.enabled;
+    let mode = current.mode;
+    if (sandboxPick.found) {
+      if (typeof rawSb !== "boolean") throw new Error("sandbox.enabled true/false olmalı");
+      enabled = rawSb;
+    }
+    if (rawSbMode !== undefined) {
+      const m = String(rawSbMode ?? "").trim().toLowerCase();
+      if (m !== "strict" && m !== "normal") throw new Error("sandbox.mode strict veya normal olmalı");
+      mode = m;
+    }
+    next.sandbox = { enabled, mode };
+  }
+
   const baseUrlPick = pick("baseUrl", "base_url");
   if (baseUrlPick.found) {
     if (typeof baseUrlPick.value !== "string" || !baseUrlPick.value.trim()) {
@@ -880,10 +1066,37 @@ export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unk
 
   const browserPick = pick("browser");
   if (browserPick.found) {
-    if (browserPick.value !== "none" && browserPick.value !== "cloakbrowser") {
-      throw new Error("browser none veya cloakbrowser olmalı");
+    const val = browserPick.value;
+    if (val && typeof val === "object" && !Array.isArray(val)) {
+      const rec = val as Record<string, unknown>;
+      if (rec.enabled !== undefined) {
+        if (typeof rec.enabled !== "boolean") throw new Error("browser.enabled true/false olmalı");
+        next.browserEnabled = rec.enabled;
+      }
+      if (rec.headless !== undefined) {
+        if (typeof rec.headless !== "boolean") throw new Error("browser_headless true/false olmalı");
+        next.browserHeadless = rec.headless;
+      }
+      if (rec.provider !== undefined) {
+        if (rec.provider !== "none" && rec.provider !== "cloakbrowser") {
+          throw new Error("browser none veya cloakbrowser olmalı");
+        }
+        next.browser = rec.provider;
+      }
+    } else {
+      if (val !== "none" && val !== "cloakbrowser") {
+        throw new Error("browser none veya cloakbrowser olmalı");
+      }
+      next.browser = val;
     }
-    next.browser = browserPick.value;
+  }
+
+  const browserEnabledPick = pick("browserEnabled", "browser_enabled");
+  if (browserEnabledPick.found) {
+    if (typeof browserEnabledPick.value !== "boolean") {
+      throw new Error("browser.enabled true/false olmalı");
+    }
+    next.browserEnabled = browserEnabledPick.value;
   }
 
   const browserHeadlessPick = pick("browserHeadless", "browser_headless");
@@ -980,6 +1193,11 @@ export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unk
   if (next.contextLimit !== undefined) doc.set("context_limit", next.contextLimit);
   if (next.compactionThreshold !== undefined) doc.set("compaction_threshold", next.compactionThreshold);
   if (next.learning !== undefined) doc.set("learning", next.learning);
+  if (next.evolution !== undefined) doc.set("evolution", { enabled: next.evolution.enabled });
+  if (next.memory !== undefined) doc.set("memory", { enabled: next.memory.enabled });
+  if (next.sandbox !== undefined) {
+    doc.set("sandbox", { enabled: next.sandbox.enabled, mode: next.sandbox.mode });
+  }
   if (next.port !== undefined) doc.set("port", next.port);
   if (next.searchUrl === null) doc.delete("search_url");
   else if (typeof next.searchUrl === "string") doc.set("search_url", next.searchUrl);
@@ -993,7 +1211,23 @@ export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unk
   }
   if (next.rawMcpServers !== undefined) doc.set("mcp_servers", next.rawMcpServers);
   if (next.browser !== undefined) doc.set("browser", next.browser);
-  if (next.browserHeadless !== undefined) doc.set("browser_headless", next.browserHeadless);
+  if (next.browserEnabled !== undefined || next.browserHeadless !== undefined) {
+    const nestedBrowserPatch =
+      hasOwn(patch, "browser") &&
+      Boolean(patch.browser) &&
+      typeof patch.browser === "object" &&
+      !Array.isArray(patch.browser);
+    if (nestedBrowserPatch) {
+      doc.set("browser", {
+        enabled: next.browserEnabled ?? config.browserEnabled,
+        headless: next.browserHeadless ?? config.browserHeadless,
+        ...(next.browser !== undefined ? { provider: next.browser } : {}),
+      });
+    } else {
+      if (next.browserEnabled !== undefined) doc.set("browser_enabled", next.browserEnabled);
+      if (next.browserHeadless !== undefined) doc.set("browser_headless", next.browserHeadless);
+    }
+  }
   if (next.browserScreenshotEnabled !== undefined) {
     doc.set("browser_screenshot_enabled", next.browserScreenshotEnabled);
   }
@@ -1025,6 +1259,9 @@ export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unk
   if (next.contextLimit !== undefined) config.contextLimit = next.contextLimit;
   if (next.compactionThreshold !== undefined) config.compactionThreshold = next.compactionThreshold;
   if (next.learning !== undefined) config.learning = next.learning;
+  if (next.evolution !== undefined) config.evolution = { enabled: next.evolution.enabled };
+  if (next.memory !== undefined) config.memory = { enabled: next.memory.enabled };
+  if (next.sandbox !== undefined) config.sandbox = { ...next.sandbox };
   if (next.port !== undefined) config.port = next.port;
   if (next.searchUrl !== undefined) config.searchUrl = next.searchUrl ?? undefined;
   if (next.maxTurns !== undefined) config.maxTurns = next.maxTurns;
@@ -1041,6 +1278,7 @@ export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unk
   }
   if (next.mcpServers !== undefined) config.mcpServers = next.mcpServers;
   if (next.browser !== undefined) config.browser = next.browser;
+  if (next.browserEnabled !== undefined) config.browserEnabled = next.browserEnabled;
   if (next.browserHeadless !== undefined) config.browserHeadless = next.browserHeadless;
   if (next.browserScreenshotEnabled !== undefined) {
     config.browserScreenshotEnabled = next.browserScreenshotEnabled;

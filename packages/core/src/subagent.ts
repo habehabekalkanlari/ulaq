@@ -1,15 +1,19 @@
 import { randomUUID } from "node:crypto";
+import { join } from "node:path";
 import { runAgent } from "./agent";
 import { botMemoryDir, listBots, type BotProfile } from "./bots";
 import type { UlaqConfig } from "./config";
 import { SkillUsageStore } from "./curator";
+import { EvolutionStore, evolutionEnabled, proposeLessonFromTask } from "./evolution";
+import { MemoryFactStore, extractFactsFromTask, memoryEnabled } from "./memory-facts";
+import { errorMessage, logError } from "./log";
 import { MemoryStore } from "./memory";
 import { streamCompletion, type ProviderFn } from "./provider";
 import { loadRoles, type RoleDef } from "./roles";
 import { SessionStore } from "./sessions";
 import { scanSkills, type SkillEntry } from "./skills";
 import { getBrowserManager } from "./browser";
-import { createToolRegistry } from "./tools";
+import { createToolRegistry, isProfileOnlyTool } from "./tools";
 import type { SubagentUiEvent, ToolDef, ToolResult } from "./types";
 
 export const SUBAGENT_MAX_TURNS = 15;
@@ -29,6 +33,8 @@ export interface RunSubagentOptions {
   approvedTools?: Set<string>;
   /** Bot profili ile çalışıyorsa hafıza izole olarak profil klasöründen okunur/yazılır. */
   profile?: BotProfile;
+  /** Ana görevin kimliği (act_...): evolution önerilerinde görev başına tek kayıt için. */
+  jobId?: string | null;
   skills?: SkillEntry[];
   memory?: MemoryStore;
   signal?: AbortSignal;
@@ -129,7 +135,8 @@ export async function runSubagent(opts: RunSubagentOptions): Promise<RunSubagent
     (t) =>
       (t.name !== "memory" || Boolean(profile)) &&
       t.name !== "settings" &&
-      (allowed.has("*") || allowed.has(t.name)),
+      // "*" wildcard'ı profil-only tool'ları açmaz; profile açıkça yazılması gerekir.
+      (allowed.has(t.name) || (allowed.has("*") && !isProfileOnlyTool(t.name))),
   );
 
   const store = new SessionStore(":memory:");
@@ -223,6 +230,58 @@ export async function runSubagent(opts: RunSubagentOptions): Promise<RunSubagent
       turns,
       error,
     });
+
+    // Self-evolution Faz 1: görev sonrası TEK model çağrısıyla ders önerisi
+    // (yeni proposal onay kuyruğuna yazılır; skill dosyasına dokunulmaz).
+    if (evolutionEnabled(config)) {
+      try {
+        const evolution = new EvolutionStore(join(config.home, "ulaq.db"));
+        try {
+          await proposeLessonFromTask({
+            config,
+            store: evolution,
+            botId: profile?.id ?? role.name,
+            botName: profile?.name ?? role.description,
+            task: opts.task,
+            summary,
+            jobId: opts.jobId ?? null,
+            skills,
+            model: opts.model,
+            fallback: opts.fallback,
+            provider: opts.provider,
+          });
+        } finally {
+          evolution.close();
+        }
+      } catch (err) {
+        // Ders çıkarma başarısız olsa bile görev sonucu etkilenmez.
+        logError(config.home, "evolution", `öneri kaydedilemedi: ${errorMessage(err)}`);
+      }
+    }
+
+    // Zamanlı hafıza: görev sonrası TEK çağrıyla kalıcı bilgi çıkarımı (hata sessizce yutulur).
+    if (memoryEnabled(config)) {
+      try {
+        const facts = new MemoryFactStore(join(config.home, "ulaq.db"));
+        try {
+          await extractFactsFromTask({
+            config,
+            store: facts,
+            task: opts.task,
+            summary,
+            source: opts.jobId ? `job:${opts.jobId}` : `subagent:${role.name}`,
+            model: opts.model,
+            fallback: opts.fallback,
+            provider: opts.provider,
+          });
+        } finally {
+          facts.close();
+        }
+      } catch (err) {
+        logError(config.home, "memory-facts", `bilgi kaydedilemedi: ${errorMessage(err)}`);
+      }
+    }
+
     return { id, role: role.name, ok, summary, text, turns, toolCalls, error };
   } catch (err) {
     error = (err as Error)?.message ?? String(err);
@@ -273,7 +332,8 @@ function normalizeTasks(args: Record<string, any>): DelegateTaskInput[] | string
  * delegate_task tool'u: ana agent alt agent(lar) doğurur. Görevler paralel çalışır
  * (en fazla 4) ve sonuçlar özet olarak ana agent'a döner.
  */
-export function createDelegateTool(): ToolDef {
+export function createDelegateTool(opts: { jobId?: string | null } = {}): ToolDef {
+  const delegateJobId = String(opts.jobId ?? "").trim() || null;
   return {
     name: "delegate_task",
     description:
@@ -362,6 +422,7 @@ export function createDelegateTool(): ToolDef {
           autoDeny,
           approvedTools: ctx.approvedTools,
           profile,
+          jobId: delegateJobId,
           skills: ctx.skills,
           memory: profile ? undefined : ctx.memory,
           signal: ctx.signal,

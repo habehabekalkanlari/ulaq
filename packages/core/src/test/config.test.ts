@@ -155,6 +155,71 @@ models:
     expect(loadConfig({ cwd: work }).learning).toBe(true);
   });
 
+  test("evolution.enabled varsayılan olarak açıktır; evolution.enabled: false kapatır", () => {
+    writeFileSync(join(home, "config.yaml"), "base_url: http://x/v1\nmodel: m\n");
+    expect(loadConfig({ cwd: work }).evolution).toEqual({ enabled: true });
+
+    writeFileSync(join(home, "config.yaml"), "base_url: http://x/v1\nmodel: m\nevolution:\n  enabled: false\n");
+    expect(loadConfig({ cwd: work }).evolution).toEqual({ enabled: false });
+
+    writeFileSync(join(home, "config.yaml"), 'base_url: http://x/v1\nmodel: m\nevolution:\n  enabled: "false"\n');
+    expect(loadConfig({ cwd: work }).evolution.enabled).toBe(false);
+
+    writeFileSync(join(home, "config.yaml"), "base_url: http://x/v1\nmodel: m\nevolution:\n  enabled: true\n");
+    expect(loadConfig({ cwd: work }).evolution.enabled).toBe(true);
+  });
+
+  test("memory.enabled varsayılan olarak açıktır; memory.enabled: false kapatır", () => {
+    writeFileSync(join(home, "config.yaml"), "base_url: http://x/v1\nmodel: m\n");
+    expect(loadConfig({ cwd: work }).memory).toEqual({ enabled: true });
+
+    writeFileSync(join(home, "config.yaml"), "base_url: http://x/v1\nmodel: m\nmemory:\n  enabled: false\n");
+    expect(loadConfig({ cwd: work }).memory).toEqual({ enabled: false });
+
+    writeFileSync(join(home, "config.yaml"), 'base_url: http://x/v1\nmodel: m\nmemory:\n  enabled: "false"\n');
+    expect(loadConfig({ cwd: work }).memory.enabled).toBe(false);
+  });
+
+  test("sandbox varsayılan enabled=true, mode=normal; strict ve kapatma okunur", () => {
+    writeFileSync(join(home, "config.yaml"), "base_url: http://x/v1\nmodel: m\n");
+    expect(loadConfig({ cwd: work }).sandbox).toEqual({ enabled: true, mode: "normal" });
+
+    writeFileSync(
+      join(home, "config.yaml"),
+      "base_url: http://x/v1\nmodel: m\nsandbox:\n  enabled: false\n  mode: strict\n",
+    );
+    expect(loadConfig({ cwd: work }).sandbox).toEqual({ enabled: false, mode: "strict" });
+
+    writeFileSync(
+      join(home, "config.yaml"),
+      "base_url: http://x/v1\nmodel: m\nsandbox:\n  mode: saçma\n",
+    );
+    expect(loadConfig({ cwd: work }).sandbox).toEqual({ enabled: true, mode: "normal" });
+  });
+
+  test("browser.enabled ve browser.headless varsayılan true; nested ve eski anahtarlar okunur", () => {
+    writeFileSync(join(home, "config.yaml"), "base_url: http://x/v1\nmodel: m\n");
+    const def = loadConfig({ cwd: work });
+    expect(def.browserEnabled).toBe(true);
+    expect(def.browserHeadless).toBe(true);
+
+    writeFileSync(
+      join(home, "config.yaml"),
+      "base_url: http://x/v1\nmodel: m\nbrowser:\n  enabled: false\n  headless: false\n",
+    );
+    const nested = loadConfig({ cwd: work });
+    expect(nested.browserEnabled).toBe(false);
+    expect(nested.browserHeadless).toBe(false);
+    expect(nested.browser).toBe("none");
+
+    saveConfigSettings(nested, { browser: { enabled: true, headless: true } });
+    expect(nested.browserEnabled).toBe(true);
+    expect(nested.browserHeadless).toBe(true);
+    const yaml = readFileSync(join(home, "config.yaml"), "utf8");
+    expect(yaml).toContain("enabled: true");
+    expect(yaml).toContain("headless: true");
+  });
+
   test("context_limit, compaction_threshold ve fallback varsayılanları", () => {
     const config = loadConfig({ cwd: work });
     expect(config.contextLimit).toBe(8192);

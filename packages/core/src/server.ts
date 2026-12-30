@@ -28,6 +28,14 @@ import {
 } from "./jobs";
 import { Inbox } from "./inbox";
 import { LessonStore, isLikelyCorrection, learnFromJob } from "./lessons";
+import { EvolutionStore, evolutionEnabled, proposeLessonFromTask } from "./evolution";
+import {
+  MemoryFactStore,
+  extractFactsFromTask,
+  formatKnownFacts,
+  memoryEnabled,
+  recallFacts,
+} from "./memory-facts";
 import { judgeJob, shouldJudgeJob, type ToolEvidence } from "./judge";
 import {
   MAX_BOT_ADDITIONS,
@@ -197,6 +205,10 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
     (sharedDb
       ? new SuggestionStore(sharedDb, { ownsDb: false })
       : new SuggestionStore(dbPath, { ownsDb: true }));
+  const memoryFacts =
+    sharedDb
+      ? new MemoryFactStore(sharedDb, { ownsDb: false })
+      : new MemoryFactStore(dbPath, { ownsDb: true });
   // Önceki çalışmadan yarıda kalan işler yarim_kaldi olarak işaretlenir; otomatik başlatılmaz.
   jobs.recoverInterrupted();
   const memory = new MemoryStore(config.home);
@@ -397,13 +409,33 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
     if (updated) notifyJob(updated);
   };
 
-  // MCP sunucularına bağlan (uyumsuz/başlamayan sunucular loglanır ve atlanır)
+  // MCP sunucuları lazy başlar: süreçler ilk ihtiyaçta (await mcpReady) aktive edilir.
   const mcpEnabled = opts.mcp !== false;
-  const mcp = new McpManager(mcpEnabled ? config.mcpServers : [], { home: config.home });
-  const mcpReady = mcp.connectAll().catch((err) => {
-    logError(config.home, "mcp", `connectAll failed: ${errorMessage(err)}`);
-    return mcp.statuses;
+  const mcp = new McpManager(mcpEnabled ? config.mcpServers : [], {
+    home: config.home,
+    autoApprove: config.mcpAutoApprove,
   });
+  const startMcp = () =>
+    mcp.ensureAll().catch((err) => {
+      logError(config.home, "mcp", `connectAll failed: ${errorMessage(err)}`);
+      return mcp.statuses;
+    });
+  let mcpStarted: Promise<McpServerStatus[]> | null = null;
+  const mcpReady = {
+    then: (onFulfilled?: any, onRejected?: any) => {
+      mcpStarted ??= startMcp();
+      return mcpStarted.then(onFulfilled, onRejected);
+    },
+    catch: (onRejected?: any) => {
+      mcpStarted ??= startMcp();
+      return mcpStarted.catch(onRejected);
+    },
+    finally: (onFinally?: any) => {
+      mcpStarted ??= startMcp();
+      return mcpStarted.finally(onFinally);
+    },
+    [Symbol.toStringTag]: "Promise",
+  } as unknown as Promise<McpServerStatus[]>;
 
   // Başlangıçta eski skill'leri arşivle (30 gündür kullanılmayanlar).
   try {
@@ -453,6 +485,7 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
       approvalMode: config.approvalMode,
       browser: config.browser,
       browserHeadless: config.browserHeadless,
+      browserEnabled: config.browserEnabled,
       browserScreenshotEnabled: config.browserScreenshotEnabled !== false,
       browserLicenseConfigured: Boolean((process.env.CLOAKBROWSER_LICENSE_KEY ?? "").trim()),
       apiKeyConfigured: Boolean(config.api_key),
@@ -502,7 +535,11 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
     }
     if (mcpEnabled && mcpTouched) {
       try {
-        await mcp.reconfigure(config.mcpServers);
+        mcpStarted = mcp.reconfigure(config.mcpServers).catch((err) => {
+          logError(config.home, "mcp", `reconfigure failed: ${errorMessage(err)}`);
+          return mcp.statuses;
+        });
+        await mcpStarted;
       } catch (err) {
         logError(config.home, "mcp", `reconfigure failed: ${errorMessage(err)}`);
       }
@@ -837,7 +874,7 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
                   config,
                   onSkillUse: (skill) => skillUsage.recordUse(skill),
                 }),
-                createDelegateTool(),
+                createDelegateTool({ jobId: actId }),
                 ...mcp.toolDefs(),
               ],
               responder.tools,
@@ -861,6 +898,7 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
               const extraPrompt = [
                 responder.systemPrompt,
                 additionsPrompt,
+                memoryEnabled(config) ? formatKnownFacts(recallFacts(memoryFacts, text, 10)) : "",
                 attempt > 0 && retryFeedback
                   ? `## Yargıç reddi\n${retryFeedback}`
                   : "",
@@ -1169,6 +1207,57 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
                 } catch (err) {
                   logError(config.home, "proposer", `öneri kaydedilemedi: ${errorMessage(err)}`);
                 }
+              }
+            }
+            // Self-evolution Faz 1: direkt bot görevi tamamlanınca TEK çağrıyla ders önerisi.
+            // Aynı görev kimliği (actId) için alt ajan ya da önceki adım öneri açtıysa tekrar açılmaz.
+            if (finalDone && finalDone.stopReason !== "aborted" && evolutionEnabled(config)) {
+              try {
+                const evolution = sharedDb
+                  ? new EvolutionStore(sharedDb, { ownsDb: false })
+                  : new EvolutionStore(dbPath);
+                try {
+                  await proposeLessonFromTask({
+                    config,
+                    store: evolution,
+                    botId: responder.id,
+                    botName: responder.name,
+                    task: finishedJob?.task ?? jobTask,
+                    summary: typeof finalDone.text === "string" ? finalDone.text : "",
+                    jobId: actId,
+                    skills,
+                    model: rpModel,
+                    fallback: rpFallback,
+                  });
+                } finally {
+                  if (!sharedDb) evolution.close();
+                }
+              } catch (err) {
+                logError(config.home, "evolution", `öneri kaydedilemedi: ${errorMessage(err)}`);
+              }
+            }
+            // Zamanlı hafıza: görev tamamlanınca TEK çağrıyla kalıcı bilgi çıkarımı.
+            // Hata sessizce yutulur; görev yanıtı ve durum kodu etkilenmez.
+            if (finalDone && finalDone.stopReason !== "aborted" && memoryEnabled(config)) {
+              try {
+                const facts = sharedDb
+                  ? new MemoryFactStore(sharedDb, { ownsDb: false })
+                  : new MemoryFactStore(dbPath);
+                try {
+                  await extractFactsFromTask({
+                    config,
+                    store: facts,
+                    task: finishedJob?.task ?? jobTask,
+                    summary: typeof finalDone.text === "string" ? finalDone.text : "",
+                    source: `job:${actId}`,
+                    model: rpModel,
+                    fallback: rpFallback,
+                  });
+                } finally {
+                  if (!sharedDb) facts.close();
+                }
+              } catch (err) {
+                logError(config.home, "memory-facts", `bilgi kaydedilemedi: ${errorMessage(err)}`);
               }
             }
             if (finishedJob && finishedJob.finishedAt !== null) activeActivityId = undefined;
@@ -1504,6 +1593,7 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
       }
       const suggestion = started.suggestion;
       broadcast({ type: "suggestions_updated", botId: suggestion.botId });
+      await mcpReady;
       const sourceJob = suggestion.sourceJobId
         ? jobs.getJob(suggestion.sourceJobId)
         : null;
@@ -2110,6 +2200,7 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
       server.stop(true);
       suggestionStore.close();
       lessonStore.close();
+      memoryFacts.close();
       store.close();
       jobs.close();
     },

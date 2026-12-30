@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { sandboxEnabled, scanCommand } from "../sandbox";
 import type { ToolDef, ToolResult } from "../types";
 
 const MAX_OUTPUT = 30000;
@@ -9,6 +10,16 @@ export const terminalTool: ToolDef = {
   description:
     "Run a shell command on the local machine with bash -lc. Requires explicit user approval before execution. Returns exit code, stdout and stderr.",
   requiresApproval: true,
+  sandbox(args, ctx) {
+    if (!sandboxEnabled(ctx.config)) return null;
+    const cwd = args.cwd ? resolve(ctx.cwd, String(args.cwd)) : ctx.cwd;
+    return scanCommand(String(args.command ?? ""), {
+      cwd,
+      projectRoot: ctx.config.cwd ?? ctx.cwd,
+      home: ctx.config.home,
+      mode: ctx.config.sandbox?.mode ?? "normal",
+    });
+  },
   parameters: {
     type: "object",
     properties: {
@@ -28,6 +39,30 @@ export const terminalTool: ToolDef = {
     const configured = Number(ctx.config?.terminalTimeoutMs) || 30000;
     const requested = args.timeout_ms !== undefined ? Number(args.timeout_ms) : configured;
     const timeoutMs = Math.min(120000, Math.max(1000, requested || configured));
+
+    // Sandbox: agent döngüsü ayrıca tarar; tool doğrudan çağrılırsa da güvenli kal.
+    if (ctx.config && sandboxEnabled(ctx.config)) {
+      const scan = scanCommand(command, {
+        cwd,
+        projectRoot: ctx.config.cwd ?? ctx.cwd,
+        home: ctx.config.home,
+        mode: ctx.config.sandbox?.mode ?? "normal",
+      });
+      if (scan.verdict === "deny") {
+        return {
+          output: `Sandbox komutu engelledi: ${scan.reason}`,
+          isError: true,
+          summary: `sandbox engelledi: ${command.slice(0, 60)}`,
+        };
+      }
+      if (scan.verdict === "ask" && ctx.sandboxApproved !== true) {
+        return {
+          output: `Sandbox onayı gerekli: ${scan.reason}. Komut çalıştırılmadı.`,
+          isError: true,
+          summary: "sandbox onayı gerekli",
+        };
+      }
+    }
 
     if (ctx.signal?.aborted) return { output: "İptal edildi.", isError: true };
 
