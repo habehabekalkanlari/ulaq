@@ -16,7 +16,7 @@ kartları, altta composer, sağda artifact paneli). Kod ve görsel dil özgün y
 | Durum | tamam `--ok: #62d38f`, uyarı/onay `--warn: #e8b45c`, hata `--danger: #ff7a7a` |
 | Yarıçap | `12px` kart, `8px` kontrol, `16px` composer, `16px 16px 4px 16px` kullanıcı balonu |
 | Tipografi | `"Geist", "Inter", ui-sans-serif, system-ui, ...` — taban 14.5px / 1.55 |
-| Monospace | `"Geist Mono", "JetBrains Mono", ui-monospace, ...` (tool, çıktı, reasoning, artifact) |
+| Monospace | `"JetBrains Mono", "Geist Mono", ui-monospace, ...` (tool, akış satırları, çıktı, reasoning, artifact) |
 
 Tek yönlü koyu tema. Renk hiyerarşisi nötr; renk yalnızca durum ve odak için kullanılır.
 
@@ -72,7 +72,8 @@ geri dönüşler vardır.
   her zaman döner. `+` butonu `liquid-gooey` (blur 6, contrast 18, görünür yüzey) ile
   damla damla ayrılan bir ekle menüsü (`role="menu"`) açar; seçenekler `Liquid.Item`
   x/y/scale geçişiyle jöle bağı gererek belirir. Model seçicinin yanında güçlendirilmiş
-  `chromatic` metal rozet bulunur.
+  `chromatic` metal rozet bulunur. Akış sırasında ipucunun yerini canlı mono satır alır
+  (`Working · N tok/s · bağlam %N`, yeşil yanıp sönen nokta); akış bitince ipucu döner.
 - **Bot avatarları**: 18 gövde ve 5 yüzey (`fabric` kürklü…`flat`); Ayarlar > Botlar
   formunda canlı önizleme, yüzey seçimi ve hazır renk paleti noktaları (`aria-pressed`).
   Sol paneldeki bot satırları `Liquid.Item`'lardır; seçili bot dışa kayarken goo silueti

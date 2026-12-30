@@ -40,6 +40,8 @@ export interface ComposerProps {
   micError?: string | null;
   /** "Bota gönder" ile hazırlanan taslak; otomatik gönderilmez. */
   draft?: { id: number; botId?: string; text: string } | null;
+  /** Akış sırasında sağ altta gösterilen canlı durum satırı ("Working · 149 tok/s · bağlam %14"). */
+  live?: string | null;
 }
 
 interface MentionToken {
@@ -82,6 +84,7 @@ export default function Composer({
   voiceStream = null,
   micError = null,
   draft = null,
+  live = null,
 }: ComposerProps) {
   const hidden = useTabHidden();
   const [text, setText] = useState("");
@@ -437,7 +440,13 @@ export default function Composer({
               </div>
 
               <div className="composer-right">
-                <span className="composer-hint">Enter gönder · Shift+Enter yeni satır</span>
+                {live ? (
+                  <span className="composer-live" role="status" aria-live="off">
+                    {live}
+                  </span>
+                ) : (
+                  <span className="composer-hint">Enter gönder · Shift+Enter yeni satır</span>
+                )}
                 {onToggleMic && (
                   <button
                     type="button"

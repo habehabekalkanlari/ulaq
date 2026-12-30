@@ -129,6 +129,7 @@ export function ToolCard({ tool, onApproval, onOpenArtifact }: ToolCardProps) {
     <div
       className={`tool-card tool-${tool.status}${isError ? " tool-is-error" : ""}`}
       data-status={tool.status}
+      data-tool={tool.name}
     >
       <button
         type="button"

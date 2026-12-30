@@ -290,6 +290,41 @@ describe("App", () => {
     expect(state.chatBodies[0].message).toContain("klasördeki dosyaları listele");
   });
 
+  test("akışta alt barda canlı durum gösterilir (tok/s, bağlam %), bitince kalkar", async () => {
+    state.scripts.push([
+      { type: "session", sessionId: "s-live" },
+      { type: "turn_start", turn: 1 },
+      { type: "text_delta", text: "Merhaba dünya, bu bir akış denemesidir." },
+      { type: "text_delta", text: " Devam ediyor." },
+      { type: "turn_end", turn: 1, finishReason: "stop" },
+      {
+        type: "done",
+        sessionId: "s-live",
+        text: "Merhaba dünya, bu bir akış denemesidir. Devam ediyor.",
+        turns: 1,
+        stopReason: "complete",
+      },
+    ]);
+    render(<App />);
+    await screen.findByText("Merhaba. Bugün ne kuralım?");
+    await sendMessage("canlı");
+
+    // akış sırasında canlı satır görünür: tok/s ve bağlam yüzdesi içerir
+    // (React span düğümünü hint/live arasında yeniden kullandığı için düğüm
+    //  referansı değil, .composer-live varlığı doğrulanır)
+    await waitFor(() => {
+      const live = document.querySelector(".composer-live");
+      expect(live?.textContent).toMatch(/Working · \d+ tok\/s · bağlam %\d+/);
+    });
+
+    // akış bitince canlı satır kalkar, ipucu döner
+    await screen.findByText("Merhaba dünya, bu bir akış denemesidir. Devam ediyor.");
+    await waitFor(() =>
+      expect(screen.queryByText(/tok\/s/)).toBeNull(),
+    );
+    expect(screen.getByText("Enter gönder · Shift+Enter yeni satır")).toBeTruthy();
+  });
+
   test("ara cümleler grup içinde küçük not olur, ana akışta yer tutmaz", async () => {
     state.scripts.push([
       { type: "session", sessionId: "s-not" },

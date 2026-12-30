@@ -1096,6 +1096,8 @@ describe("ToolCard", () => {
     );
     expect(screen.getByText("Çalıştırdı: ls -la")).toBeTruthy();
     expect(screen.getByRole("button", { name: /ls -la/ }).textContent).toContain("ls -la");
+    // terminal adımlarında CSS $ öneki için data-tool işaretlenir
+    expect(document.querySelector(".tool-card[data-tool='terminal']")).toBeTruthy();
     expect(screen.getByText("onay bekliyor")).toBeTruthy();
     expect(screen.getByText("Run command: ls -la")).toBeTruthy();
 
@@ -1611,6 +1613,36 @@ describe("Composer", () => {
     expect(container.querySelectorAll("select.model-select")).toHaveLength(1);
     expect(container.querySelectorAll(".composer-model-badge")).toHaveLength(0);
     expect(screen.getAllByText("Model A")).toHaveLength(1);
+  });
+
+  test("canlı durum satırı akışta gösterilir, ipucu gizlenir; akış bitince ipucu döner", () => {
+    const { rerender, container } = render(
+      <Composer
+        models={models}
+        model="a"
+        onModelChange={() => {}}
+        onSend={() => {}}
+        onStop={() => {}}
+        streaming={true}
+        live="Working · 149 tok/s · bağlam %14"
+      />,
+    );
+    expect(screen.getByText("Working · 149 tok/s · bağlam %14")).toBeTruthy();
+    expect(container.querySelector(".composer-live")).toBeTruthy();
+    expect(screen.queryByText("Enter gönder · Shift+Enter yeni satır")).toBeNull();
+
+    rerender(
+      <Composer
+        models={models}
+        model="a"
+        onModelChange={() => {}}
+        onSend={() => {}}
+        onStop={() => {}}
+        streaming={false}
+      />,
+    );
+    expect(screen.getByText("Enter gönder · Shift+Enter yeni satır")).toBeTruthy();
+    expect(container.querySelector(".composer-live")).toBeNull();
   });
 
   test("metin gönderir, Enter gönderir, Shift+Enter göndermez", () => {

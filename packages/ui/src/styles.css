@@ -21,7 +21,7 @@
   --radius: 12px;
   --radius-sm: 8px;
   --font: "Geist", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --mono: "Geist Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --mono: "JetBrains Mono", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 * {
@@ -1131,7 +1131,7 @@ button:disabled {
   padding: 1px 5px;
   border-radius: 5px;
   background: rgba(255, 255, 255, 0.08);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--mono);
   font-size: 0.9em;
 }
 
@@ -1143,7 +1143,7 @@ button:disabled {
   background: rgba(0, 0, 0, 0.28);
   overflow-x: auto;
   white-space: pre;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--mono);
   font-size: 12px;
   line-height: 1.5;
 }
@@ -1610,12 +1610,22 @@ button:disabled {
 }
 
 .tool-step-label {
+  font-family: var(--mono);
+  font-size: 12px;
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   flex: 1;
   min-width: 0;
+}
+
+/* Terminal hissi: komut adımlarında yeşil $ öneki */
+
+.tool-card[data-tool="terminal"] .tool-step-label::before {
+  content: "$ ";
+  color: var(--ok);
+  font-family: var(--mono);
 }
 
 .tool-note {
@@ -1779,6 +1789,7 @@ button:disabled {
 .tool-summary {
   padding: 8px 12px 0;
   font-size: 12px;
+  font-family: var(--mono);
   color: var(--text-2);
 }
 
@@ -2069,6 +2080,21 @@ button:disabled {
   font-size: 11px;
   color: var(--text-3);
   white-space: nowrap;
+}
+
+.composer-live {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-3);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.composer-live::before {
+  content: "●";
+  color: var(--ok);
+  margin-right: 6px;
+  animation: blink 1.2s steps(2) infinite;
 }
 
 .send-btn {

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MotionConfig, motion } from "motion/react";
 import { api, streamChat, streamEvents } from "./api";
+import { usePinnedAutoScroll } from "./lib/autoScroll";
 import { historyToItems } from "./history";
 import ArtifactPanel from "./components/ArtifactPanel";
 import OutputPanel from "./components/OutputPanel";
@@ -90,6 +91,11 @@ export default function App() {
   const [botWave, setBotWave] = useState(0);
   const [settingsWave, setSettingsWave] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
+  // Alt bardaki canlı durum: "Working · 149 tok/s · bağlam %14"
+  const [liveStatus, setLiveStatus] = useState<string | null>(null);
+  const [liveTick, setLiveTick] = useState(0);
+  const streamCharsRef = useRef(0);
+  const streamStartRef = useRef<number | null>(null);
   // Sohbet alanı sayfa geçişi: yeni sohbet/oturum/bot değişiminde artar.
   const [pageKey, setPageKey] = useState(0);
   const controllersRef = useRef<Set<AbortController>>(new Set());
@@ -500,10 +506,49 @@ export default function App() {
     setModel(active.model || config.defaultModel);
   }, [activeBotId, bots, config]);
 
+  // Kullanıcı alttaysa (son ~80px) akış otomatik aşağı kayar; yukarı kaydırdıysa
+  // kaydırma kilitlenmez, en alta dönünce yeniden devreye girer.
+  usePinnedAutoScroll(scrollRef, items);
+
+  // Canlı durum satırı: akış bitince temizlenir, akarken ~600ms'de bir tazelenir.
   useEffect(() => {
-    const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [items]);
+    if (!streaming) {
+      setLiveStatus(null);
+      streamCharsRef.current = 0;
+      streamStartRef.current = null;
+      return;
+    }
+    const timer = setInterval(() => setLiveTick((t) => t + 1), 600);
+    return () => clearInterval(timer);
+  }, [streaming]);
+
+  useEffect(() => {
+    if (!streaming) return;
+    const chars = streamCharsRef.current;
+    const startedAt = streamStartRef.current;
+    const tokens = Math.floor(chars / 4);
+    const elapsedSec = startedAt ? Math.max(0.5, (Date.now() - startedAt) / 1000) : 0;
+    const tps = tokens > 0 ? Math.max(1, Math.round(tokens / elapsedSec)) : 0;
+    // Kaba bağlam doluluk tahmini: mesaj içerikleri + tool çıktıları / 4
+    let contextChars = 0;
+    let messageCount = 0;
+    for (const it of items) {
+      messageCount += 1;
+      if (it.kind === "user") {
+        contextChars += it.text.length;
+      } else {
+        contextChars += it.text.length + it.reasoning.length;
+        for (const t of it.tools) {
+          contextChars += JSON.stringify(t.args ?? {}).length + (t.output?.length ?? 0);
+        }
+      }
+    }
+    contextChars += chars; // henüz items'a düşmemiş akış
+    const contextLimit = config?.contextLimit ?? 8192;
+    const contextPct = Math.min(99, Math.round(((contextChars / 4 + messageCount * 4) / contextLimit) * 100));
+    setLiveStatus(`Working · ${tps} tok/s · bağlam %${contextPct}`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, liveTick, streaming]);
 
   const handleNew = useCallback(() => {
     stopVoiceSession();
@@ -794,6 +839,8 @@ export default function App() {
                   noteBuffer = (noteBuffer ?? "") + ev.text;
                 }
                 curTextLen += ev.text.length;
+                if (streamStartRef.current === null) streamStartRef.current = Date.now();
+                streamCharsRef.current += ev.text.length;
                 updateCurrent((it) => ({ ...it, text: it.text + ev.text }));
                 break;
               case "reasoning_delta":
@@ -1443,6 +1490,7 @@ export default function App() {
             voiceStream={voice.stream}
             micError={null}
             draft={composerDraft}
+            live={streaming ? liveStatus : null}
           />
         </main>
 
