@@ -166,6 +166,7 @@ export const OPENUI_SYSTEM_PROMPT = generateSystemPrompt({
       "Structured UI blocks MUST use the ```openui fence with valid OpenUI Lang inside.",
       "Use root = Stack([...]) as the first statement, then define each referenced component on its own line.",
       "Use only the library components: Stack, Card, Table, Badge, Button.",
+      "If you produce an OpenUI block, do not repeat the same content outside the block; never duplicate what the block already renders in plain markdown.",
     ],
   },
   instructions:
