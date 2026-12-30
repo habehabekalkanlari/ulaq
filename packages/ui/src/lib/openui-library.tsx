@@ -4,6 +4,7 @@ import {
   generateSystemPrompt,
 } from "@openuidev/react-lang";
 import { z } from "zod/v4";
+import { BorderBeam } from "border-beam";
 
 const CARD_VARIANTS = ["default", "info", "warning", "error", "success"] as const;
 const BADGE_VARIANTS = ["default", "info", "warning", "error", "success"] as const;
@@ -34,19 +35,34 @@ const Card = defineComponent({
     variant: z.enum(CARD_VARIANTS).optional().describe("Visual tone of the card"),
   }),
   component: ({ props, renderNode, bindSource }) => (
-    <div
-      className={`openui-card openui-card-${props.variant ?? "default"}`}
-      {...bindSource?.()}
+    <BorderBeam
+      size="md"
+      colorVariant="colorful"
+      theme="dark"
+      active
+      duration={3.2}
+      strength={0.9}
+      brightness={1.4}
+      saturation={1.2}
+      glowSize={1.4}
+      borderRadius={12}
+      className="openui-card-beam"
+      css={`[data-beam="{id}"]::after { padding: 1.5px !important; }`}
     >
-      <div className="openui-card-header">
-        <h3 className="openui-card-title" {...bindSource?.("title")}>
-          {props.title}
-        </h3>
+      <div
+        className={`openui-card openui-card-${props.variant ?? "default"}`}
+        {...bindSource?.()}
+      >
+        <div className="openui-card-header">
+          <h3 className="openui-card-title" {...bindSource?.("title")}>
+            {props.title}
+          </h3>
+        </div>
+        {props.children ? (
+          <div className="openui-card-content">{renderNode(props.children)}</div>
+        ) : null}
       </div>
-      {props.children ? (
-        <div className="openui-card-content">{renderNode(props.children)}</div>
-      ) : null}
-    </div>
+    </BorderBeam>
   ),
 });
 
