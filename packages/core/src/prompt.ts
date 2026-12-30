@@ -31,8 +31,9 @@ export function buildSystemPrompt(input: SystemPromptInput): string {
     "settings",
   ];
   const browserEnabled = config.browser === "cloakbrowser";
+  toolNames.push("browser_open");
   if (browserEnabled) {
-    toolNames.push("browser_open", "browser_read", "browser_click", "browser_type");
+    toolNames.push("browser_read", "browser_click", "browser_type");
     // Ekran görüntüsü ayrı izinle kapatılabilir; kapalıyken tool listede görünmez.
     if (config.browserScreenshotEnabled !== false) toolNames.push("browser_screenshot");
   }
@@ -68,9 +69,10 @@ export function buildSystemPrompt(input: SystemPromptInput): string {
       "- Additional `mcp__<server>__<tool>` tools may be available from configured MCP servers; use them when relevant.",
       "- cron manages scheduled tasks (~/.ulaq/cron.json): prompt jobs run through this same loop; script jobs run a shell command without model tokens. Schedules: \"30dk\", \"her gun 09:00\", or a 5-field cron expression.",
       "- settings reads or updates safe config.yaml settings (model, fallback, learning, context_limit, compaction_threshold, approval_mode, max_turns, subagent_max_turns, terminal_timeout_ms, base_url, port, search_url, browser, browser_headless) using the same validation as the settings API. When the user asks to change one of these (e.g. \"modeli freepi yap\", \"öğrenmeyi kapat\", \"context limitini 100000 yap\", \"onay modunu sor yap\"), call settings with action=\"update\" instead of editing files; only use model ids that exist in the configured models list. API key/token values cannot be read or changed with this tool; never claim to have changed them.",
+      "- browser_open opens an http(s) URL via Kitesurf CDP and returns the page title, text and links (no approval). Images and fonts are blocked; timeout is 15s; when Kitesurf is unavailable it falls back to HTTP fetch.",
       ...(browserEnabled
         ? [
-            "- Browser tools (CloakBrowser): browser_open opens a URL (no approval), browser_read reads page text, browser_click and browser_type interact with elements and require approval in ask mode, browser_screenshot saves a PNG under ~/.ulaq/screenshots/ and shows it in the chat. Use browser_open before other browser tools. Each bot session has its own isolated browser context.",
+            "- Browser tools (CloakBrowser): browser_read reads page text, browser_click and browser_type interact with elements and require approval in ask mode, browser_screenshot saves a PNG under ~/.ulaq/screenshots/ and shows it in the chat. Use browser_open before other browser tools. Each bot session has its own isolated browser context.",
           ]
         : []),
     ].join("\n"),

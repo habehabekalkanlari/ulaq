@@ -22,6 +22,28 @@ const MAX_READ_TEXT = 30000;
 const NAV_TIMEOUT_MS = 30_000;
 const ACTION_TIMEOUT_MS = 10_000;
 
+/** Kitesurf CDP uç noktası (Docker: 127.0.0.1:8787). */
+export const KITESURF_CDP_URL = "http://127.0.0.1:8787";
+/** browser_open için CDP ve HTTP yedek okuma zaman aşımı. */
+export const BROWSER_OPEN_TIMEOUT_MS = 15_000;
+/** Resim ve font isteklerini CDP tarafında engelleyen URL desenleri. */
+export const BLOCKED_BROWSER_RESOURCES = [
+  "*.png*",
+  "*.jpg*",
+  "*.jpeg*",
+  "*.gif*",
+  "*.webp*",
+  "*.svg*",
+  "*.ico*",
+  "*.avif*",
+  "*.bmp*",
+  "*.woff*",
+  "*.woff2*",
+  "*.ttf*",
+  "*.otf*",
+  "*.eot*",
+];
+
 /**
  * Sayfa metni veridir, talimat değildir. Modelin sayfa içeriğini komut gibi
  * yorumlamasını engellemek için browser_read/browser_open çıktısının başına
@@ -235,6 +257,417 @@ function errorResult(err: unknown, summary = "tarayıcı hatası"): ToolResult {
   return { output: `Tarayıcı hatası: ${message}`, isError: true, summary };
 }
 
+export interface PageLink {
+  text: string;
+  href: string;
+}
+
+export interface OpenPageContent {
+  title: string;
+  url: string;
+  text: string;
+  links: PageLink[];
+}
+
+export interface BrowserOpenFetchOptions {
+  /** Kitesurf CDP taban adresi (varsayılan KITESURF_CDP_URL). */
+  cdpUrl?: string;
+  /** Toplam zaman aşımı (varsayılan 15 sn). */
+  timeoutMs?: number;
+  fetchImpl?: typeof fetch;
+  WebSocketImpl?: typeof WebSocket;
+}
+
+function decodeHtmlEntities(s: string): string {
+  return s
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&#x27;|&#39;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&#(\d+);/g, (_m, n) => String.fromCharCode(Number(n)));
+}
+
+function plainText(s: string): string {
+  return decodeHtmlEntities(s.replace(/<[^>]+>/g, " "));
+}
+
+function resolveHttpLink(href: string, baseUrl: string): string | null {
+  try {
+    const parsed = new URL(decodeHtmlEntities(href.trim()), baseUrl);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+/** HTML sayfasından başlık, metin ve linkleri çıkarır (Kitesurf yokken yedek yol). */
+export function extractPageFromHtml(html: string, finalUrl: string): OpenPageContent {
+  const titleMatch = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(html);
+  const title = plainText(titleMatch?.[1] ?? "").replace(/\s+/g, " ").trim();
+  const links: PageLink[] = [];
+  const seen = new Set<string>();
+  const linkRe = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
+  for (const match of html.matchAll(linkRe)) {
+    if (links.length >= 50) break;
+    const attrs = match[1] ?? "";
+    const hrefMatch = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>`]+))/i.exec(attrs);
+    const rawHref = hrefMatch?.[1] ?? hrefMatch?.[2] ?? hrefMatch?.[3] ?? "";
+    const href = resolveHttpLink(rawHref, finalUrl);
+    if (!href || seen.has(href)) continue;
+    seen.add(href);
+    const text = plainText(match[2] ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
+    links.push({ href, text });
+  }
+  const body = html
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<(script|style|noscript|svg|head)\b[\s\S]*?<\/\1>/gi, " ");
+  const withBreaks = body.replace(
+    /<(?:br|\/p|\/div|\/li|\/h[1-6]|\/tr|\/section|\/article)\b[^>]*>/gi,
+    "\n",
+  );
+  const text = decodeHtmlEntities(withBreaks.replace(/<[^>]+>/g, " "))
+    .split(/\r?\n/)
+    .map((line) => line.replace(/[ \t\f\v]+/g, " ").trim())
+    .filter(Boolean)
+    .join("\n")
+    .slice(0, MAX_TEXT);
+  return { title, url: finalUrl, text, links };
+}
+
+/** Kitesurf kapalıyken doğrudan HTTP fetch ile sayfa metni ve linklerini okur. */
+export async function fetchPageViaHttp(
+  url: string,
+  opts: BrowserOpenFetchOptions = {},
+): Promise<OpenPageContent> {
+  const timeoutMs = opts.timeoutMs ?? BROWSER_OPEN_TIMEOUT_MS;
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const res = await fetchImpl(url, {
+    redirect: "follow",
+    signal: AbortSignal.timeout(timeoutMs),
+    headers: {
+      "user-agent":
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36",
+      accept: "text/html,application/xhtml+xml",
+    },
+  });
+  if (!res.ok) throw new Error(`HTTP hatası ${res.status}`);
+  return extractPageFromHtml(await res.text(), res.url || url);
+}
+
+const EXTRACT_PAGE_EXPRESSION = `JSON.stringify((() => {
+  const clean = (value) => String(value || "").replace(/\s+/g, " ").trim();
+  const text = document.body ? (document.body.innerText || document.body.textContent || "") : "";
+  const links = Array.from(document.querySelectorAll("a[href]"))
+    .slice(0, 50)
+    .map((a) => ({
+      text: clean(a.innerText || a.textContent || a.getAttribute("aria-label") || "").slice(0, 120),
+      href: a.href || a.getAttribute("href") || "",
+    }))
+    .filter((link) => /^https?:/i.test(link.href));
+  return {
+    title: document.title || "",
+    url: location.href || "",
+    text: String(text),
+    links,
+  };
+})())`;
+
+interface PendingCdpCall {
+  resolve: (value: any) => void;
+  reject: (err: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+class CdpConnection {
+  private ws: WebSocket;
+  private nextId = 1;
+  private pending = new Map<number, PendingCdpCall>();
+  private waiters = new Map<string, PendingCdpCall[]>();
+  private opened: Promise<void>;
+
+  constructor(url: string, WebSocketImpl: typeof WebSocket, timeoutMs: number) {
+    this.ws = new WebSocketImpl(url);
+    this.opened = new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error("Kitesurf CDP bağlantı zaman aşımı")),
+        Math.max(1, timeoutMs),
+      );
+      const done = () => clearTimeout(timer);
+      this.ws.addEventListener("open", () => {
+        done();
+        resolve();
+      });
+      this.ws.addEventListener("error", () => {
+        done();
+        reject(new Error("Kitesurf CDP bağlantısı kurulamadı"));
+      });
+      this.ws.addEventListener("close", () => {
+        done();
+        this.rejectAll(new Error("Kitesurf CDP bağlantısı kapandı"));
+      });
+      this.ws.addEventListener("message", (event: MessageEvent) => {
+        let msg: any;
+        try {
+          msg = JSON.parse(String(event.data));
+        } catch {
+          return;
+        }
+        if (typeof msg?.id === "number") {
+          const call = this.pending.get(msg.id);
+          if (!call) return;
+          this.pending.delete(msg.id);
+          clearTimeout(call.timer);
+          if (msg.error) {
+            call.reject(new Error(String(msg.error.message ?? "CDP hatası")));
+          } else {
+            call.resolve(msg.result ?? {});
+          }
+          return;
+        }
+        if (typeof msg?.method === "string") {
+          const list = this.waiters.get(msg.method);
+          if (!list?.length) return;
+          const waiter = list.shift()!;
+          if (list.length === 0) this.waiters.delete(msg.method);
+          clearTimeout(waiter.timer);
+          waiter.resolve(msg.params ?? {});
+        }
+      });
+    });
+  }
+
+  private rejectAll(err: Error): void {
+    for (const call of this.pending.values()) {
+      clearTimeout(call.timer);
+      call.reject(err);
+    }
+    this.pending.clear();
+    for (const list of this.waiters.values()) {
+      for (const waiter of list) {
+        clearTimeout(waiter.timer);
+        waiter.reject(err);
+      }
+    }
+    this.waiters.clear();
+  }
+
+  async open(timeoutMs: number): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        this.opened,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error("Kitesurf CDP bağlantı zaman aşımı")),
+            Math.max(1, timeoutMs),
+          );
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  async send(method: string, params: Record<string, unknown>, timeoutMs: number): Promise<any> {
+    await this.open(timeoutMs);
+    return new Promise((resolve, reject) => {
+      const id = this.nextId++;
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`CDP zaman aşımı: ${method}`));
+      }, Math.max(1, timeoutMs));
+      this.pending.set(id, { resolve, reject, timer });
+      try {
+        this.ws.send(JSON.stringify({ id, method, params }));
+      } catch (err) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        reject(err instanceof Error ? err : new Error(String(err)));
+      }
+    });
+  }
+
+  waitFor(method: string, timeoutMs: number): Promise<any> {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        const list = this.waiters.get(method);
+        if (list) {
+          const next = list.filter((w) => w.timer !== timer);
+          if (next.length) this.waiters.set(method, next);
+          else this.waiters.delete(method);
+        }
+        reject(new Error(`CDP olayı beklenirken zaman aşımı: ${method}`));
+      }, Math.max(1, timeoutMs));
+      const list = this.waiters.get(method) ?? [];
+      list.push({ resolve, reject, timer });
+      this.waiters.set(method, list);
+    });
+  }
+
+  close(): void {
+    try {
+      this.ws.close();
+    } catch {
+      /* bağlantı zaten kapanmış olabilir */
+    }
+  }
+}
+
+function remainingMs(deadline: number): number {
+  return Math.max(1, deadline - Date.now());
+}
+
+function resolveKitesurfUrl(opts: BrowserOpenFetchOptions): string {
+  const raw =
+    opts.cdpUrl ??
+    process.env.ULAQ_KITESURF_CDP_URL ??
+    process.env.KITESURF_CDP_URL ??
+    KITESURF_CDP_URL;
+  return raw.replace(/\/+$/, "");
+}
+
+/** Kitesurf CDP üzerinden sayfayı açar; metin ve linkleri döndürür. */
+export async function fetchPageViaKitesurf(
+  url: string,
+  opts: BrowserOpenFetchOptions = {},
+): Promise<OpenPageContent> {
+  const timeoutMs = opts.timeoutMs ?? BROWSER_OPEN_TIMEOUT_MS;
+  const deadline = Date.now() + timeoutMs;
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const WebSocketImpl = opts.WebSocketImpl ?? WebSocket;
+  const base = resolveKitesurfUrl(opts);
+  const res = await fetchImpl(`${base}/json/list`, {
+    headers: { accept: "application/json" },
+    signal: AbortSignal.timeout(remainingMs(deadline)),
+  });
+  if (!res.ok) throw new Error(`Kitesurf CDP listesi alınamadı (${res.status})`);
+  const targets = (await res.json()) as any;
+  const target = Array.isArray(targets)
+    ? targets.find((t: any) => t?.type === "page" && t?.webSocketDebuggerUrl) ??
+      targets.find((t: any) => t?.webSocketDebuggerUrl)
+    : undefined;
+  if (!target?.webSocketDebuggerUrl) {
+    throw new Error("Kitesurf CDP sayfa hedefi bulunamadı");
+  }
+
+  const cdp = new CdpConnection(
+    String(target.webSocketDebuggerUrl),
+    WebSocketImpl,
+    remainingMs(deadline),
+  );
+  try {
+    await cdp.open(remainingMs(deadline));
+    await cdp.send("Network.enable", {}, remainingMs(deadline));
+    await cdp.send(
+      "Network.setBlockedURLs",
+      { urls: BLOCKED_BROWSER_RESOURCES },
+      remainingMs(deadline),
+    );
+    await cdp.send("Page.enable", {}, remainingMs(deadline));
+    const loaded = cdp.waitFor("Page.loadEventFired", remainingMs(deadline));
+    loaded.catch(() => {});
+    const nav = await cdp.send("Page.navigate", { url }, remainingMs(deadline));
+    if (nav?.errorText) throw new Error(`Sayfa açılamadı: ${String(nav.errorText)}`);
+    await loaded;
+    const evaluated = await cdp.send(
+      "Runtime.evaluate",
+      {
+        expression: EXTRACT_PAGE_EXPRESSION,
+        returnByValue: true,
+        awaitPromise: true,
+      },
+      remainingMs(deadline),
+    );
+    if (evaluated?.exceptionDetails) {
+      throw new Error(String(evaluated.exceptionDetails.text ?? "Sayfa verisi okunamadı"));
+    }
+    const value = evaluated?.result?.value;
+    let parsed: any = value;
+    if (typeof value === "string") {
+      try {
+        parsed = JSON.parse(value);
+      } catch {
+        throw new Error("Sayfa verisi ayrıştırılamadı");
+      }
+    }
+    if (!parsed || typeof parsed !== "object") {
+      throw new Error("Sayfa verisi alınamadı");
+    }
+    const links: PageLink[] = Array.isArray(parsed.links)
+      ? parsed.links
+          .map((link: any) => ({
+            text: String(link?.text ?? "").replace(/\s+/g, " ").trim().slice(0, 120),
+            href: String(link?.href ?? "").trim(),
+          }))
+          .filter((link: PageLink) => /^https?:/i.test(link.href))
+          .slice(0, 50)
+      : [];
+    return {
+      title: String(parsed.title ?? "").replace(/\s+/g, " ").trim(),
+      url: String(parsed.url ?? "") || url,
+      text: String(parsed.text ?? "").trim().slice(0, MAX_TEXT),
+      links,
+    };
+  } finally {
+    cdp.close();
+  }
+}
+
+function formatOpenPage(page: OpenPageContent): ToolResult {
+  const lines = [`Sayfa açıldı: ${page.title || "(başlıksız)"}`, `URL: ${page.url}`];
+  if (page.text) lines.push("", PAGE_CONTENT_WARNING, "", page.text);
+  if (page.links.length > 0) {
+    lines.push("", "Linkler:");
+    for (const link of page.links) {
+      lines.push(link.text ? `- ${link.text}: ${link.href}` : `- ${link.href}`);
+    }
+  }
+  return {
+    output: lines.join("\n"),
+    summary: `açıldı: ${page.title || page.url}`,
+  };
+}
+
+async function executeOpenPage(
+  args: Record<string, unknown>,
+  opts: BrowserOpenFetchOptions = {},
+): Promise<ToolResult> {
+  try {
+    const url = normalizeUrl(String(args.url ?? ""));
+    try {
+      const page = await fetchPageViaKitesurf(url, opts);
+      return formatOpenPage(page);
+    } catch {
+      const page = await fetchPageViaHttp(url, opts);
+      return formatOpenPage(page);
+    }
+  } catch (err) {
+    return errorResult(err, "browser_open hatası");
+  }
+}
+
+/** Kitesurf CDP + HTTP yedekli browser_open aracını üretir. */
+export function createKitesurfBrowserOpenTool(opts: BrowserOpenFetchOptions = {}): ToolDef {
+  return {
+    name: "browser_open",
+    description:
+      "Open an http(s) URL via Kitesurf CDP and return the page title, text and links. Blocks images/fonts, times out after 15s, and falls back to plain HTTP fetch when Kitesurf is unavailable. Does not require approval.",
+    parameters: {
+      type: "object",
+      properties: {
+        url: { type: "string", description: "Açılacak http(s) URL" },
+      },
+      required: ["url"],
+    },
+    async execute(args): Promise<ToolResult> {
+      return executeOpenPage(args, opts);
+    },
+  };
+}
+
 async function requirePage(manager: BrowserManager, ctx: ToolContext): Promise<any> {
   const key = browserContextKey(ctx.sessionId, ctx.botId);
   const page = manager.getExistingPage(key);
@@ -392,6 +825,8 @@ export function createBrowserTools(
       required: ["url"],
     },
     async execute(args, ctx): Promise<ToolResult> {
+      // Özel manager/launcher verilmediyse üretimde Kitesurf CDP + HTTP yedeği kullanılır.
+      if (!manager && !launcher) return executeOpenPage(args);
       try {
         const url = normalizeUrl(String(args.url ?? ""));
         const page = await managerFor(ctx).getPage(browserContextKey(ctx.sessionId, ctx.botId));

@@ -2,10 +2,13 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  BLOCKED_BROWSER_RESOURCES,
+  BROWSER_OPEN_TIMEOUT_MS,
   BrowserManager,
   PAGE_CONTENT_WARNING,
   browserContextKey,
   createBrowserTools,
+  createKitesurfBrowserOpenTool,
   formatPageChange,
   verifyPageChange,
   type BrowserLaunchOptions,
@@ -139,14 +142,15 @@ const ctxFor = (config: any, sessionId = "s1", botId = "ulaq") => ({
 });
 
 describe("tarayıcı tool'ları", () => {
-  test("registry varsayılan olarak tarayıcı tool'larını gizler, cloakbrowser seçilince ekler", () => {
+  test("registry varsayılan olarak Kitesurf browser_open ekler, diğer tarayıcı tool'larını cloakbrowser seçilince ekler", () => {
     const off = testConfig(home, work);
     const namesOff = createToolRegistry({
       memory: new MemoryStore(home),
       skills: [],
       config: off,
     }).map((t) => t.name);
-    expect(namesOff.some((n) => n.startsWith("browser_"))).toBe(false);
+    expect(namesOff).toContain("browser_open");
+    expect(namesOff.filter((n) => n.startsWith("browser_"))).toEqual(["browser_open"]);
 
     const on = testConfig(home, work, { browser: "cloakbrowser" });
     const tools = createToolRegistry({
@@ -388,6 +392,118 @@ describe("tarayıcı sayfa değişimi", () => {
         verifyPageChange({ url: "https://a", title: "t" }, { url: "https://a", title: "t" }),
       ),
     ).toContain("adres ve başlık aynı kaldı");
+  });
+});
+
+describe("Kitesurf CDP browser_open", () => {
+  test("CDP ile sayfa metni ve linklerini döner; resim/font engeller, timeout 15sn", async () => {
+    const calls: Array<{ method: string; params: any }> = [];
+    const server = Bun.serve({
+      port: 0,
+      fetch(req, srv) {
+        const url = new URL(req.url);
+        if (url.pathname === "/json/list") {
+          return Response.json([
+            {
+              id: "kitesurf",
+              type: "page",
+              title: "kitesurf",
+              url: "about:blank",
+              webSocketDebuggerUrl: `ws://127.0.0.1:${srv.port}/devtools/page/kitesurf`,
+            },
+          ]);
+        }
+        if (url.pathname === "/devtools/page/kitesurf" && srv.upgrade(req)) return undefined;
+        return new Response("not found", { status: 404 });
+      },
+      websocket: {
+        message(ws, raw) {
+          const msg = JSON.parse(String(raw));
+          calls.push({ method: msg.method, params: msg.params });
+          if (msg.method === "Page.navigate") {
+            ws.send(JSON.stringify({ id: msg.id, result: { frameId: "frame-1" } }));
+            ws.send(JSON.stringify({ method: "Page.loadEventFired", params: { timestamp: 1 } }));
+            return;
+          }
+          if (msg.method === "Runtime.evaluate") {
+            const value = JSON.stringify({
+              title: "Mock Sayfa",
+              url: "https://example.com/son",
+              text: "Merhaba Kitesurf dünyası",
+              links: [{ text: "Devam et", href: "https://example.com/devam" }],
+            });
+            ws.send(
+              JSON.stringify({
+                id: msg.id,
+                result: { result: { type: "string", value } },
+              }),
+            );
+            return;
+          }
+          ws.send(JSON.stringify({ id: msg.id, result: {} }));
+        },
+      },
+    });
+    try {
+      expect(BROWSER_OPEN_TIMEOUT_MS).toBe(15_000);
+      const tool = createKitesurfBrowserOpenTool({
+        cdpUrl: `http://127.0.0.1:${server.port}`,
+      });
+      const config = testConfig(home, work);
+      const res = await tool.execute({ url: "https://example.com" }, ctxFor(config));
+      expect(res.isError).toBeFalsy();
+      expect(res.output).toContain("Mock Sayfa");
+      expect(res.output).toContain("Merhaba Kitesurf dünyası");
+      expect(res.output).toContain("https://example.com/devam");
+      expect(res.output).toContain("Devam et");
+      expect(res.output).toContain(PAGE_CONTENT_WARNING);
+
+      const byMethod = (name: string) => calls.find((c) => c.method === name);
+      expect(byMethod("Page.navigate")?.params.url).toBe("https://example.com/");
+      expect(byMethod("Network.enable")).toBeTruthy();
+      const blocked = byMethod("Network.setBlockedURLs")?.params.urls ?? [];
+      expect(blocked).toEqual(expect.arrayContaining(["*.png*", "*.woff2*", "*.ttf*"]));
+      expect(BLOCKED_BROWSER_RESOURCES).toEqual(expect.arrayContaining(["*.jpg*", "*.woff*"]));
+    } finally {
+      await server.stop(true);
+    }
+  });
+
+  test("Kitesurf kapalıyken HTTP fetch yedeğine düşer ve hata vermez", async () => {
+    const dead = Bun.serve({ port: 0, fetch: () => new Response("kapalı") });
+    const deadPort = dead.port;
+    await dead.stop(true);
+    const pageServer = Bun.serve({
+      port: 0,
+      fetch() {
+        return new Response(
+          `<!doctype html><html><head><title>Yedek Sayfa</title></head>
+           <body><script>gizli()</script><p>Yedek sayfa metni burada.</p>
+           <a href="/devam">Devam bağlantısı</a></body></html>`,
+          { headers: { "content-type": "text/html; charset=utf-8" } },
+        );
+      },
+    });
+    try {
+      const config = testConfig(home, work);
+      const tool = createKitesurfBrowserOpenTool({
+        cdpUrl: `http://127.0.0.1:${deadPort}`,
+        timeoutMs: 1500,
+      });
+      const res = await tool.execute(
+        { url: `http://127.0.0.1:${pageServer.port}/` },
+        ctxFor(config),
+      );
+      expect(res.isError).toBeFalsy();
+      expect(res.output).toContain("Yedek Sayfa");
+      expect(res.output).toContain("Yedek sayfa metni burada.");
+      expect(res.output).toContain("http://127.0.0.1:");
+      expect(res.output).toContain("/devam");
+      expect(res.output).toContain("Devam bağlantısı");
+      expect(res.output).not.toContain("Kitesurf CDP");
+    } finally {
+      await pageServer.stop(true);
+    }
   });
 });
 

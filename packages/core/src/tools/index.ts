@@ -1,5 +1,5 @@
 import { createMemoryTool, type MemoryStore } from "../memory";
-import { createBrowserTools } from "../browser";
+import { createBrowserTools, createKitesurfBrowserOpenTool } from "../browser";
 import { createCronTool } from "../cron";
 import { createSettingsTool } from "./settings";
 import { createSkillViewTool, type SkillEntry } from "../skills";
@@ -47,6 +47,9 @@ export function createToolRegistry(opts: ToolRegistryOptions): ToolDef[] {
         screenshotEnabled: opts.config.browserScreenshotEnabled !== false,
       }),
     );
+  } else {
+    // Kitesurf CDP ile sayfa açma her zaman kullanılabilir; Kitesurf kapalıysa HTTP fetch'e düşer.
+    list.push(createKitesurfBrowserOpenTool());
   }
   return list;
 }
@@ -94,6 +97,7 @@ export { quickNoteTool } from "./notes";
 export { createSettingsTool } from "./settings";
 export {
   createBrowserTools,
+  createKitesurfBrowserOpenTool,
   BrowserManager,
   getBrowserManager,
   browserContextKey,

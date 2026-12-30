@@ -199,7 +199,7 @@ function normalizeFallback(value: unknown): string[] {
 const DEFAULT_ROLE_TOOLS: Record<string, string[]> = {
   kodcu: ["read_file", "write_file", "list_files", "terminal", "skill_view"],
   elestirmen: ["read_file", "list_files", "web_search", "skill_view"],
-  arastirmaci: ["web_search", "read_file", "list_files", "skill_view"],
+  arastirmaci: ["web_search", "read_file", "list_files", "skill_view", "browser_open"],
   testci: ["read_file", "write_file", "list_files", "terminal", "skill_view"],
   "hata-avcisi": ["read_file", "list_files", "web_search", "skill_view"],
 };
