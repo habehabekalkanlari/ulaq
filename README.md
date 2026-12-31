@@ -77,11 +77,7 @@ Birden fazla bot tanımlayabilir, her birine ayrı rol, ayrı model ve ayrı too
 - Aktivite paneli, 7 sekmeli ayarlar, sohbetten ayar değiştirme
 - Koyu tema, tek bakışta durum
 
-## Ekran görüntüleri
 
-| Sohbet | Bot ekibi | Ayarlar |
-| --- | --- | --- |
-| ![Sohbet](docs/screenshots/chat.png) | ![Botlar](docs/screenshots/bots.png) | ![Ayarlar](docs/screenshots/settings.png) |
 
 ## Kurulum
 
