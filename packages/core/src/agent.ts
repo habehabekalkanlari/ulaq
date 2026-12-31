@@ -16,6 +16,7 @@ import {
 } from "./provider";
 import { contentToText, type SessionStore } from "./sessions";
 import { scanSkills, type SkillEntry } from "./skills";
+import { recordSkillLoaded } from "./skills/skillState";
 import { createDelegateTool } from "./subagent";
 import { createToolRegistry } from "./tools";
 import type {
@@ -158,7 +159,10 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
         memory,
         skills,
         config,
-        onSkillUse: (skill) => skillUsage.recordUse(skill),
+        onSkillUse: (skill) => {
+          skillUsage.recordUse(skill);
+          recordSkillLoaded(skill.name);
+        },
       }),
       createDelegateTool(),
       ...(opts.extraTools ?? []),

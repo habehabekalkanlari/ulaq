@@ -30,6 +30,7 @@ export function testConfig(home: string, cwd: string, overrides: Partial<UlaqCon
     terminalTimeoutMs: 30_000,
     approvalMode: "ask",
     skillsDirs: [join(home, "skills")],
+    skillsDisabled: [],
     learning: false,
     evolution: { enabled: false },
     memory: { enabled: false },

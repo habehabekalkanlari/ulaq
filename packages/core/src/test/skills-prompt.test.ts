@@ -3,10 +3,12 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   createSkillViewTool,
+  isSkillEntryDisabled,
   parseFrontmatter,
   scanSkills,
   skillIndex,
 } from "../skills";
+import { resetSkillState, setDisabledSkills } from "../skills/skillState";
 import { buildSystemPrompt } from "../prompt";
 import { MEMORY_LIMIT, USER_LIMIT } from "../memory";
 import { tempDir, testConfig } from "./helpers";
@@ -138,5 +140,65 @@ describe("buildSystemPrompt", () => {
     expect(prompt).toContain("no skills installed");
     expect(prompt).toContain("terminal");
     expect(prompt).toContain("web_search");
+  });
+});
+
+describe("kapalı skill (skills.disabled)", () => {
+  afterEach(() => resetSkillState());
+
+  test("isSkillEntryDisabled adla ve index klasör adıyla eşleşir", () => {
+    setDisabledSkills(["kapali", "indexli"]);
+    expect(isSkillEntryDisabled({ name: "kapali", path: "/x/skills/kapali.md" })).toBe(true);
+    expect(
+      isSkillEntryDisabled({ name: "baska-ad", path: "/x/skills/indexli/SKILL.md" }),
+    ).toBe(true);
+    expect(isSkillEntryDisabled({ name: "acik", path: "/x/skills/acik.md" })).toBe(false);
+    expect(isSkillEntryDisabled({ name: "SKILL", path: "/x/skills/SKILL.md" })).toBe(false);
+  });
+
+  test("scanSkills kapalıyı dışlar; includeDisabled yönetim listesi için geri getirir", () => {
+    writeSkill(home, "skills/acik.md", "---\nname: acik\ndescription: Açık\n---\nBODY_ACIK");
+    writeSkill(home, "skills/kapali.md", "---\nname: kapali\ndescription: Kapalı\n---\nBODY_KAPALI");
+    writeSkill(home, "skills/indexli/SKILL.md", "---\nname: baska-ad\n---\nBODY_INDEXLI");
+    setDisabledSkills(["kapali", "indexli"]);
+
+    const names = scanSkills([join(home, "skills")]).map((s) => s.name);
+    expect(names).toEqual(["acik"]);
+    expect(scanSkills([join(home, "skills")], { includeDisabled: true }).map((s) => s.name)).toEqual([
+      "acik",
+      "kapali",
+      "baska-ad",
+    ]);
+
+    // Kapatma kaldırılınca aynı tarama geri getirir.
+    setDisabledSkills([]);
+    expect(scanSkills([join(home, "skills")]).map((s) => s.name)).toEqual([
+      "acik",
+      "kapali",
+      "baska-ad",
+    ]);
+  });
+
+  test("kapalı skill sistem promptu index'ine girmez, skill_view açamaz", async () => {
+    writeSkill(home, "skills/acik.md", "---\nname: acik\ndescription: Açık\n---\nBODY_ACIK");
+    writeSkill(home, "skills/kapali.md", "---\nname: kapali\ndescription: Kapalı\n---\nBODY_KAPALI");
+    setDisabledSkills(["kapali"]);
+
+    const skills = scanSkills([join(home, "skills")]);
+    const prompt = buildSystemPrompt({
+      config: testConfig(home, work),
+      memory: "",
+      user: "",
+      skills: skillIndex(skills),
+    });
+    expect(prompt).toContain("acik: Açık");
+    expect(prompt).not.toContain("kapali");
+
+    const tool = createSkillViewTool(skills);
+    const blocked = await tool.execute({ name: "kapali" }, {} as any);
+    expect(blocked.isError).toBe(true);
+    expect(blocked.output).not.toContain("BODY_KAPALI");
+    const ok = await tool.execute({ name: "acik" }, {} as any);
+    expect(ok.output).toContain("BODY_ACIK");
   });
 });

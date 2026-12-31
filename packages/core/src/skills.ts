@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { ToolDef, ToolResult } from "./types";
+import { isSkillDisabled } from "./skills/skillState";
 
 export interface SkillEntry {
   name: string;
@@ -60,8 +61,26 @@ function walkMarkdown(dir: string, out: string[], depth = 0): void {
   }
 }
 
-/** Verilen klasörlerdeki tüm .md skill dosyalarını tarar. Aynı isimde ilk bulunan kazanır. */
-export function scanSkills(dirs: string[]): SkillEntry[] {
+/**
+ * Skill config'de kapalı mı? İsimle eşleşir; index'teki skill'ler <skills>/<id>/SKILL.md
+ * altında olduğundan frontmatter adı id'den farklıysa klasör adına da bakılır.
+ */
+export function isSkillEntryDisabled(entry: { name: string; path: string }): boolean {
+  if (isSkillDisabled(entry.name)) return true;
+  return basename(entry.path) === "SKILL.md" && isSkillDisabled(basename(dirname(entry.path)));
+}
+
+export interface ScanSkillsOptions {
+  /** true ise kapalı skill'ler de döner (arayüz listesi ve aç/kapat için); varsayılan false. */
+  includeDisabled?: boolean;
+}
+
+/**
+ * Verilen klasörlerdeki tüm .md skill dosyalarını tarar. Aynı isimde ilk bulunan kazanır.
+ * Config'de kapalı (skills.disabled) skill'ler varsayılan olarak döndürülmez; böylece
+ * sistem promptu index'ine ve skill_view tool'una girmez.
+ */
+export function scanSkills(dirs: string[], opts: ScanSkillsOptions = {}): SkillEntry[] {
   const skills: SkillEntry[] = [];
   const seen = new Set<string>();
   const files: string[] = [];
@@ -84,6 +103,7 @@ export function scanSkills(dirs: string[]): SkillEntry[] {
     const { data, body } = parseFrontmatter(raw);
     const name = (data.name || basename(file, ".md")).trim();
     if (!name || seen.has(name)) continue;
+    if (!opts.includeDisabled && isSkillEntryDisabled({ name, path: file })) continue;
     seen.add(name);
     skills.push({
       name,

@@ -1,8 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { startServer, type UlaqServer } from "../server";
+import { loadConfig } from "../config";
 import { CronStore, cronFilePath } from "../cron";
+import { SessionStore } from "../sessions";
+import { createSkillViewTool, scanSkills } from "../skills";
+import { loadSkill, setSkillsDir } from "../skills/skillLoader";
+import { resetSkillState } from "../skills/skillState";
 import { readSse, startMockProvider, type MockProvider } from "./mock-provider";
 import { tempDir, testConfig } from "./helpers";
 
@@ -955,6 +960,191 @@ describe("HTTP API", () => {
     expect(bad.status).toBe(400);
     const missing = await fetch(url + "/api/skills/yok");
     expect(missing.status).toBe(404);
+  });
+
+  test("GET /api/skills index ve dosya skill'lerini birleştirir; PATCH enabled kalıcıdır ve core uygular", async () => {
+    const skillsDir = join(work, "skills");
+    mkdirSync(join(skillsDir, "review"), { recursive: true });
+    writeFileSync(
+      join(skillsDir, "review", "SKILL.md"),
+      "---\nname: review\ndescription: Diff inceler\n---\nREVIEW_GOVDE\n",
+    );
+    writeFileSync(
+      join(skillsDir, "index.json"),
+      JSON.stringify({
+        skills: [{ id: "review", name: "Diff Review", description: "Diff inceler", triggers: ["diff"] }],
+      }),
+    );
+    mkdirSync(join(home, "skills"), { recursive: true });
+    writeFileSync(
+      join(home, "skills", "ozet.md"),
+      "---\nname: ozet\ndescription: Özet çıkarır\n---\nOZET_GOVDE\n",
+    );
+    setSkillsDir(skillsDir);
+    const jsonHeaders = { "content-type": "application/json" };
+    const patch = (id: string, body: unknown) =>
+      fetch(url + `/api/skills/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        headers: jsonHeaders,
+        body: JSON.stringify(body),
+      });
+    const getRow = async (id: string) =>
+      (await (await fetch(url + "/api/skills")).json()).skills.find((s: any) => s.id === id);
+
+    try {
+      const list = await (await fetch(url + "/api/skills")).json();
+      expect(list.indexError).toBeNull();
+      expect(list.skills.map((s: any) => s.id)).toEqual(["ozet", "review"]);
+      expect(list.skills.find((s: any) => s.id === "review")).toMatchObject({
+        name: "Diff Review",
+        description: "Diff inceler",
+        source: "index",
+        path: join(skillsDir, "review", "SKILL.md"),
+        loaded: false,
+        enabled: true,
+        error: null,
+        triggers: ["diff"],
+      });
+      expect(list.skills.find((s: any) => s.id === "review").content).toContain("REVIEW_GOVDE");
+      expect(list.skills.find((s: any) => s.id === "ozet")).toMatchObject({
+        name: "ozet",
+        description: "Özet çıkarır",
+        source: "home",
+        enabled: true,
+        loaded: false,
+        error: null,
+      });
+
+      // Bu süreçte lazy yüklenen skill "yüklü" görünür, diğeri beklemede kalır.
+      await loadSkill("review");
+      expect((await getRow("review")).loaded).toBe(true);
+      expect((await getRow("ozet")).loaded).toBe(false);
+
+      // Kapat: config.yaml'a yazılır
+      const off = await patch("review", { enabled: false });
+      expect(off.status).toBe(200);
+      expect((await off.json()).skill.enabled).toBe(false);
+      expect(readFileSync(join(home, "config.yaml"), "utf8")).toContain(
+        "skills:\n  disabled:\n    - review",
+      );
+
+      // Core uygular: statik index'te yok, skill_view açamaz, dinamik load reddeder.
+      const allDirs = [join(home, "skills"), skillsDir];
+      expect(scanSkills(allDirs).map((s) => s.name)).toEqual(["ozet"]);
+      const view = createSkillViewTool(scanSkills(allDirs));
+      expect((await view.execute({ name: "review" }, {} as any)).isError).toBe(true);
+      await expect(loadSkill("review")).rejects.toThrow(/devre disi/);
+      // Yönetim listesi kapalıyı görür (tekrar açmak için).
+      expect(await getRow("review")).toMatchObject({ enabled: false });
+
+      // Restart simülasyonu: config dosyasından yüklenen yeni sunucu da kapalıyı uygular.
+      process.env.ULAQ_HOME = home;
+      let restarted: UlaqServer | undefined;
+      try {
+        const fresh = loadConfig({ cwd: work });
+        expect(fresh.skillsDisabled).toEqual(["review"]);
+        restarted = startServer({
+          config: fresh,
+          store: new SessionStore(":memory:"),
+          port: 0,
+          uiDistDir: join(work, "ui-dist"),
+          cron: false,
+          mcp: false,
+        });
+        const row = (await (await fetch(restarted.url + "/api/skills")).json()).skills.find(
+          (s: any) => s.id === "review",
+        );
+        expect(row.enabled).toBe(false);
+        expect(scanSkills(allDirs).map((s) => s.name)).toEqual(["ozet"]);
+      } finally {
+        restarted?.stop();
+        delete process.env.ULAQ_HOME;
+      }
+
+      // Tekrar aç: listeden çıkar, core geri getirir.
+      const on = await patch("review", { enabled: true });
+      expect((await on.json()).skill.enabled).toBe(true);
+      expect(readFileSync(join(home, "config.yaml"), "utf8")).not.toContain("review");
+      expect(scanSkills(allDirs).map((s) => s.name)).toEqual(["ozet", "review"]);
+      expect((await loadSkill("review")).content).toContain("REVIEW_GOVDE");
+
+      // Editör sözleşmesi: index skill'i görünen adıyla içerik kaydeder.
+      const edit = await fetch(url + `/api/skills/${encodeURIComponent("Diff Review")}`, {
+        method: "PUT",
+        headers: jsonHeaders,
+        body: JSON.stringify({ content: "---\nname: review\ndescription: Diff inceler\n---\nYENI_GOVDE\n" }),
+      });
+      expect(edit.status).toBe(200);
+      expect(readFileSync(join(skillsDir, "review", "SKILL.md"), "utf8")).toContain("YENI_GOVDE");
+      expect((await edit.json()).skill.content).toContain("YENI_GOVDE");
+
+      // Geçersiz istekler
+      expect((await patch("review", { enabled: "evet" })).status).toBe(400);
+      expect((await patch("yok", { enabled: true })).status).toBe(404);
+      expect((await patch("review", {})).status).toBe(400);
+    } finally {
+      delete process.env.ULAQ_HOME;
+      resetSkillState();
+      setSkillsDir(resolve(process.cwd(), "skills"));
+    }
+  });
+
+  test("GET /api/skills yüklenemeyen skill'i satır hatasıyla döner, liste boşalmaz", async () => {
+    const skillsDir = join(work, "skills");
+    // sal: ~/.ulaq/skills altında (sunucunun statik taraması buraya bakar) ve index'te kayıtlı.
+    mkdirSync(join(home, "skills", "sal"), { recursive: true });
+    writeFileSync(
+      join(home, "skills", "sal", "SKILL.md"),
+      "---\nname: sal\ndescription: Sağlam\n---\nSAL_GOVDE\n",
+    );
+    // bozuk: index'te var ama SKILL.md yok.
+    mkdirSync(skillsDir, { recursive: true });
+    writeFileSync(
+      join(skillsDir, "index.json"),
+      JSON.stringify({
+        skills: [
+          { id: "bozuk", name: "Bozuk", description: "Dosyası yok", triggers: [] },
+          { id: "sal", name: "Sal", description: "Sağlam", triggers: [] },
+        ],
+      }),
+    );
+    setSkillsDir(skillsDir);
+    try {
+      const list = await (await fetch(url + "/api/skills")).json();
+      expect(list.indexError).toBeNull();
+      expect(list.skills.map((s: any) => s.id)).toEqual(["bozuk", "sal"]);
+      expect(list.skills[0]).toMatchObject({
+        id: "bozuk",
+        enabled: true,
+        loaded: false,
+        error: "SKILL.md bulunamadi",
+        path: join(skillsDir, "bozuk", "SKILL.md"),
+      });
+      expect(list.skills[1]).toMatchObject({
+        id: "sal",
+        error: null,
+        source: "index",
+        path: join(home, "skills", "sal", "SKILL.md"),
+      });
+      expect(list.skills[1].content).toContain("SAL_GOVDE");
+
+      // Gerçek yükleme hatası da satıra düşer.
+      await expect(loadSkill("bozuk")).rejects.toThrow();
+      const after = (await (await fetch(url + "/api/skills")).json()).skills.find(
+        (s: any) => s.id === "bozuk",
+      );
+      expect(after.error?.length).toBeGreaterThan(0);
+      expect(after.loaded).toBe(false);
+
+      // Bozuk index.json: istek yine 200 döner, hata indexError'da görünür; dosya skill'leri listelenir.
+      writeFileSync(join(skillsDir, "index.json"), JSON.stringify({ skills: "degil" }));
+      const broken = await (await fetch(url + "/api/skills")).json();
+      expect(broken.indexError).toContain("gecersiz format");
+      expect(broken.skills.map((s: any) => s.id)).toEqual(["sal"]);
+    } finally {
+      resetSkillState();
+      setSkillsDir(resolve(process.cwd(), "skills"));
+    }
   });
 
   test("GET /api/cron listeler ve DELETE /api/cron/:id siler", async () => {

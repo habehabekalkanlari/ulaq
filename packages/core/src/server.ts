@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { extname, join, resolve, sep } from "node:path";
+import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { runAgent, type AgentEvent } from "./agent";
 import {
   DEFAULT_BOT_ID,
@@ -51,7 +51,15 @@ import { parseBotMentions } from "./mentions";
 import { MEMORY_LIMIT, MemoryStore, USER_LIMIT } from "./memory";
 import { searchAll } from "./search";
 import { SessionStore, contentToText, titleFromText } from "./sessions";
-import { scanSkills } from "./skills";
+import { isSkillEntryDisabled, scanSkills } from "./skills";
+import { loadIndex, probeSkill, type SkillIndexEntry } from "./skills/skillLoader";
+import {
+  isSkillDisabled,
+  recordSkillLoaded,
+  setDisabledSkills,
+  skillRuntimeState,
+  type SkillRuntimeState,
+} from "./skills/skillState";
 import { createDelegateTool } from "./subagent";
 import { createToolRegistry, filterToolsForProfile, allToolNames } from "./tools";
 import { buildSystemPrompt } from "./prompt";
@@ -187,8 +195,34 @@ export interface ActivityRecord {
   fallbackPaid?: boolean;
 }
 
+/** Skill'in kaynağı: dinamik index (skills/index.json), ~/.ulaq/skills ya da proje skills klasörü. */
+export type SkillSource = "index" | "home" | "project";
+
+export interface SkillListItem {
+  /** Kalıcı anahtar: index'teki id ya da dosya adından türetilen skill adı. */
+  id: string;
+  /** Görünen ad: index'teki name, yoksa skill adı. */
+  name: string;
+  description: string;
+  source: SkillSource;
+  path: string;
+  /** Bu sunucu sürecinde lazy yüklendi mi (skill_view / skill_load). */
+  loaded: boolean;
+  loadedAt?: string;
+  /** Kapalı skill index'e girmez ve yüklenmez; config'de kalıcıdır. */
+  enabled: boolean;
+  /** Yüklenemezse nedeni; yoksa null. */
+  error: string | null;
+  /** Yalnız index'teki skill'lerde. */
+  triggers?: string[];
+  /** Settings editörü için tam metin (okunamıyorsa boş). */
+  content: string;
+}
+
 export function startServer(opts: ServerOptions = {}): UlaqServer {
   const config = opts.config ?? loadConfig();
+  // Enjekte edilen config'de de (testler, kütüphane kullanımı) kapalı liste core'a bildirilir.
+  setDisabledSkills(config.skillsDisabled ?? []);
   const dbPath = join(config.home, "ulaq.db");
   const store = opts.store ?? new SessionStore(dbPath);
   const sharedDb = (store as any).db;
@@ -460,6 +494,97 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
     inbox.answer(id, decision.approved ? "Onayla" : "Reddet");
     pending.resolve(decision);
     return true;
+  };
+
+  const readSkillText = (path: string): { content: string; error: string | null } => {
+    try {
+      return { content: readFileSync(path, "utf8"), error: null };
+    } catch (err) {
+      return { content: "", error: errorMessage(err) };
+    }
+  };
+
+  /**
+   * Arayüz için skill listesi: statik tarayıcı (~/.ulaq/skills, proje skills) ve dinamik
+   * index'in (skills/index.json) birleşimi. Kapalı skill'ler dahil döner; aç/kapat onlara ulaşır.
+   * Tek satır hatası satır bazlı döner, index dosyasının kendisi bozuksa indexError'a gider.
+   */
+  const listSkillItems = async (): Promise<{ skills: SkillListItem[]; indexError: string | null }> => {
+    const scanned = scanSkills(config.skillsDirs, { includeDisabled: true });
+    let indexed: SkillIndexEntry[] = [];
+    let indexError: string | null = null;
+    try {
+      // Her listelemede diskten yeniden okunur; arayüzdeki yenile butonu yeni skill'leri getirir.
+      indexed = (await loadIndex(true, { includeDisabled: true })).skills;
+    } catch (err) {
+      // index.json hiç yoksa dinamik sistem kurulmamıştır (hata değil); bozuk dosya loglanır.
+      if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") {
+        indexError = errorMessage(err);
+        logError(config.home, "skills", `index.json okunamadı: ${indexError}`);
+      }
+    }
+
+    const homeSkillsDir = join(config.home, "skills") + sep;
+    const usedPaths = new Set<string>();
+    const items: SkillListItem[] = [];
+    // Index'teki skill'in görünen adı, dosyadaki frontmatter adından farklı olabilir.
+    const runtimeOf = (id: string, altName?: string): SkillRuntimeState => {
+      const state = skillRuntimeState(id);
+      return state.loaded || !altName || altName === id ? state : skillRuntimeState(altName);
+    };
+
+    // 1) Dinamik index: <skills>/<id>/SKILL.md dosyasıyla eşleştirilir.
+    for (const entry of indexed) {
+      const scannedEntry = scanned.find(
+        (s) => basename(s.path) === "SKILL.md" && basename(dirname(s.path)) === entry.id,
+      );
+      const probe = scannedEntry ? null : probeSkill(entry.id);
+      const path = scannedEntry?.path ?? probe?.path ?? "";
+      const file = path ? readSkillText(path) : { content: "", error: null };
+      const runtime = runtimeOf(entry.id, scannedEntry?.name);
+      items.push({
+        id: entry.id,
+        name: entry.name,
+        description: entry.description,
+        source: "index",
+        path,
+        loaded: runtime.loaded,
+        loadedAt: runtime.loadedAt,
+        enabled: !isSkillEntryDisabled({ name: scannedEntry?.name ?? entry.id, path }),
+        error: runtime.error ?? probe?.error ?? file.error,
+        triggers: entry.triggers,
+        content: file.content,
+      });
+      if (scannedEntry) usedPaths.add(scannedEntry.path);
+    }
+
+    // 2) Statik dosyalar (index'te olmayanlar).
+    for (const s of scanned) {
+      if (usedPaths.has(s.path)) continue;
+      const file = readSkillText(s.path);
+      const runtime = runtimeOf(s.name);
+      items.push({
+        id: s.name,
+        name: s.name,
+        description: s.description,
+        source: s.path.startsWith(homeSkillsDir) ? "home" : "project",
+        path: s.path,
+        loaded: runtime.loaded,
+        loadedAt: runtime.loadedAt,
+        enabled: !isSkillEntryDisabled(s),
+        error: runtime.error ?? file.error,
+        content: file.content,
+      });
+    }
+
+    items.sort((a, b) => a.id.localeCompare(b.id));
+    return { skills: items, indexError };
+  };
+
+  /** id, görünen ad ya da skill adıyla arar (editör adıyla kaydeder, arayüz id ile aç/kapat yapar). */
+  const findSkillByKey = async (key: string): Promise<SkillListItem | null> => {
+    const { skills } = await listSkillItems();
+    return skills.find((s) => s.id === key) ?? skills.find((s) => s.name === key) ?? null;
   };
 
   const configPayload = () => {
@@ -872,7 +997,10 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
                   memory: rpMemory,
                   skills,
                   config,
-                  onSkillUse: (skill) => skillUsage.recordUse(skill),
+                  onSkillUse: (skill) => {
+                    skillUsage.recordUse(skill);
+                    recordSkillLoaded(skill.name);
+                  },
                 }),
                 createDelegateTool({ jobId: actId }),
                 ...mcp.toolDefs(),
@@ -1949,34 +2077,16 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
     }
 
     if (path === "/api/skills" && req.method === "GET") {
-      const skills = scanSkills(config.skillsDirs).map((s) => {
-        let content = "";
-        try {
-          content = readFileSync(s.path, "utf8");
-        } catch {
-          /* okunamayan dosya boş içerikle döner */
-        }
-        return { name: s.name, description: s.description, path: s.path, content };
-      });
-      return json({ skills });
+      return json(await listSkillItems());
     }
 
     const skillMatch = /^\/api\/skills\/([^/]+)$/.exec(path);
     if (skillMatch) {
-      const name = decodeURIComponent(skillMatch[1]);
-      const skill = scanSkills(config.skillsDirs).find((s) => s.name === name);
+      const key = decodeURIComponent(skillMatch[1]);
+      const skill = await findSkillByKey(key);
       if (!skill) return errorJson("Skill bulunamadı", 404);
-      const readSkill = () => {
-        const fresh = scanSkills(config.skillsDirs).find((s) => s.name === name) ?? skill;
-        let content = "";
-        try {
-          content = readFileSync(fresh.path, "utf8");
-        } catch {
-          /* boş */
-        }
-        return { name: fresh.name, description: fresh.description, path: fresh.path, content };
-      };
-      if (req.method === "GET") return json({ skill: readSkill() });
+      if (req.method === "GET") return json({ skill });
+
       if (req.method === "PUT" || req.method === "PATCH") {
         let body: any;
         try {
@@ -1984,11 +2094,38 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
         } catch {
           return errorJson("Geçersiz JSON gövdesi", 400);
         }
-        if (!body || typeof body !== "object" || typeof body.content !== "string") {
-          return errorJson("content metni gerekli", 400);
+        if (!body || typeof body !== "object" || Array.isArray(body)) {
+          return errorJson("Geçersiz istek gövdesi", 400);
         }
-        writeFileSync(skill.path, body.content);
-        return json({ skill: readSkill() });
+        const has = (field: string) => Object.prototype.hasOwnProperty.call(body, field);
+
+        // enabled: config'e kalıcı yazılır (skills.disabled); core index'i ve yüklemeyi uygular.
+        if (has("enabled")) {
+          if (typeof body.enabled !== "boolean") {
+            return errorJson("enabled true/false olmalı", 400);
+          }
+          const next = new Set(config.skillsDisabled ?? []);
+          if (body.enabled) next.delete(skill.id);
+          else next.add(skill.id);
+          try {
+            saveConfigSettings(config, { skillsDisabled: [...next] });
+          } catch (err) {
+            logError(config.home, "skills", `aç/kapat kaydedilemedi: ${errorMessage(err)}`);
+            return errorJson(`Skill durumu kaydedilemedi: ${errorMessage(err)}`, 500);
+          }
+        }
+
+        // content: Settings editörünün mevcut sözleşmesi (skill dosyasını yazar).
+        if (has("content")) {
+          if (typeof body.content !== "string") {
+            return errorJson("content metni gerekli", 400);
+          }
+          writeFileSync(skill.path, body.content);
+        }
+
+        if (!has("enabled") && !has("content")) return errorJson("content metni gerekli", 400);
+        const updated = (await listSkillItems()).skills.find((s) => s.id === skill.id) ?? skill;
+        return json({ skill: updated });
       }
     }
 

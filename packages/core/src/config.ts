@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { parse as parseYaml, parseDocument } from "yaml";
+import { setDisabledSkills } from "./skills/skillState";
 
 export interface ModelEntry {
   id: string;
@@ -27,6 +28,8 @@ export interface UlaqConfig {
   approvalMode: ApprovalMode;
   apiKeyEnv?: string;
   skillsDirs: string[];
+  /** Arayüzden kapatılmış skill id'leri (config: skills.disabled); index'e girmez, yüklenmez. */
+  skillsDisabled: string[];
   searchUrl?: string;
   /** Tur sonrası arka plan öğrenme incelemesi (hafıza/skill). */
   learning: boolean;
@@ -214,6 +217,10 @@ api_key: \${ULAQ_API_KEY}
 #     model: gpt-4o-mini
 
 port: ${DEFAULT_PORT}
+# Arayüzden (Ayarlar > Skill'ler) kapatılan skill'ler; restart sonrası korunur.
+# Kapalı skill ajanın index'ine girmez ve yüklenmez.
+# skills:
+#   disabled: []
 # Tur sonrası arka plan öğrenme incelemesi (hafıza/skill güncelleme)
 learning: true
 # Self-evolution: görev sonrası ders önerisi onay kuyruğu (skill dosyasına onaysız dokunulmaz)
@@ -331,6 +338,21 @@ export function loadConfig(opts: { cwd?: string; writeDefault?: boolean } = {}):
   const skillsDirs = [join(home, "skills")];
   const projectSkills = join(cwd, "skills");
   if (existsSync(projectSkills)) skillsDirs.push(projectSkills);
+
+  const rawSkills =
+    raw.skills && typeof raw.skills === "object" && !Array.isArray(raw.skills)
+      ? (raw.skills as Record<string, unknown>)
+      : {};
+  const rawSkillsDisabled = Array.isArray(rawSkills.disabled)
+    ? rawSkills.disabled
+    : Array.isArray(raw.skills_disabled)
+      ? raw.skills_disabled
+      : [];
+  const skillsDisabled = [
+    ...new Set(rawSkillsDisabled.map((x: unknown) => String(x ?? "").trim()).filter(Boolean)),
+  ];
+  // Kapalı liste config'in parçası: yüklenir yüklenmez statik tarama ve dinamik index uygular.
+  setDisabledSkills(skillsDisabled);
 
   const rawLearning = raw.learning;
   const learning =
@@ -486,6 +508,7 @@ export function loadConfig(opts: { cwd?: string; writeDefault?: boolean } = {}):
     ),
     approvalMode: parseApprovalMode(raw.approval_mode),
     skillsDirs,
+    skillsDisabled,
     searchUrl: raw.search_url ? expandEnv(String(raw.search_url)) : undefined,
     learning,
     evolution,
@@ -670,6 +693,7 @@ export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unk
     apiKeyEnv?: string | null;
     mcpServers?: import("./mcp").McpServerConfig[];
     rawMcpServers?: Record<string, unknown>[];
+    skillsDisabled?: string[];
     telegram?: import("./telegram").TelegramConfig | null;
     telegramTokenEnv?: string | null;
     telegramAllowedUsers?: string[];
@@ -1115,6 +1139,23 @@ export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unk
     next.browserScreenshotEnabled = browserScreenshotPick.value;
   }
 
+  // ---- skills.disabled ----
+  const skillsDisabledPick = pick("skillsDisabled", "skills_disabled");
+  if (skillsDisabledPick.found) {
+    if (!Array.isArray(skillsDisabledPick.value)) {
+      throw new Error("skills.disabled bir liste olmalı");
+    }
+    const list: string[] = [];
+    for (const raw of skillsDisabledPick.value) {
+      if (typeof raw !== "string" || !raw.trim()) {
+        throw new Error("skills.disabled id'leri boş olamaz");
+      }
+      const id = raw.trim();
+      if (!list.includes(id)) list.push(id);
+    }
+    next.skillsDisabled = list;
+  }
+
   // ---- telegram ----
   if (hasOwn(patch, "telegram") && patch.telegram !== undefined) {
     if (!patch.telegram || typeof patch.telegram !== "object" || Array.isArray(patch.telegram)) {
@@ -1231,6 +1272,9 @@ export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unk
   if (next.browserScreenshotEnabled !== undefined) {
     doc.set("browser_screenshot_enabled", next.browserScreenshotEnabled);
   }
+  if (next.skillsDisabled !== undefined) {
+    doc.setIn(["skills", "disabled"], next.skillsDisabled);
+  }
   if (next.liveModel !== undefined) doc.set("live_model", next.liveModel);
   if (next.geminiApiKeyEnv !== undefined) {
     if (next.geminiApiKeyEnv === null) doc.delete("gemini_api_key");
@@ -1277,6 +1321,10 @@ export function saveConfigSettings(config: UlaqConfig, patch: Record<string, unk
     }
   }
   if (next.mcpServers !== undefined) config.mcpServers = next.mcpServers;
+  if (next.skillsDisabled !== undefined) {
+    config.skillsDisabled = next.skillsDisabled;
+    setDisabledSkills(next.skillsDisabled);
+  }
   if (next.browser !== undefined) config.browser = next.browser;
   if (next.browserEnabled !== undefined) config.browserEnabled = next.browserEnabled;
   if (next.browserHeadless !== undefined) config.browserHeadless = next.browserHeadless;

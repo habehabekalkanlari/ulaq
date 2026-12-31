@@ -25,6 +25,8 @@ import type {
   SessionRow,
   SessionSummary,
   SkillInfo,
+  SkillListItem,
+  SkillsListResponse,
   StoredMessage,
 } from "./types";
 
@@ -227,8 +229,12 @@ export const api = {
     });
   },
 
-  async listSkills(): Promise<SkillInfo[]> {
-    return (await request<{ skills: SkillInfo[] }>("/api/skills")).skills;
+  async getSkills(): Promise<SkillsListResponse> {
+    return request<SkillsListResponse>("/api/skills");
+  },
+
+  async listSkills(): Promise<SkillListItem[]> {
+    return (await api.getSkills()).skills;
   },
 
   async saveSkill(name: string, content: string): Promise<SkillInfo> {
@@ -237,6 +243,17 @@ export const api = {
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ content }),
+      })
+    ).skill;
+  },
+
+  /** Skill'i açar/kapatır; durum config'e kalıcı yazılır, core index'i ve yüklemeyi uygular. */
+  async setSkillEnabled(id: string, enabled: boolean): Promise<SkillListItem> {
+    return (
+      await request<{ skill: SkillListItem }>(`/api/skills/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ enabled }),
       })
     ).skill;
   },

@@ -1,5 +1,12 @@
 import { readFile } from 'node:fs/promises';
+import { statSync } from 'node:fs';
 import { resolve, join, relative } from 'node:path';
+import {
+  clearSkillRuntime,
+  isSkillDisabled,
+  recordSkillLoaded,
+  recordSkillLoadError,
+} from './skillState';
 
 export interface SkillIndexEntry {
   id: string;
@@ -53,8 +60,16 @@ export interface LoadedSkill {
   event: SkillLoadedEvent;
 }
 
-const SKILLS_DIR = resolve(process.cwd(), 'skills');
-const INDEX_PATH = join(SKILLS_DIR, 'index.json');
+let skillsDir = resolve(process.cwd(), 'skills');
+let indexPath = join(skillsDir, 'index.json');
+
+/** Skill klasorunu degistirir (varsayilan: <cwd>/skills); index onbellegini ve yukleme takibini sifirlar. */
+export function setSkillsDir(dir: string): void {
+  skillsDir = resolve(dir);
+  indexPath = join(skillsDir, 'index.json');
+  cachedIndex = null;
+  clearSkillRuntime();
+}
 
 const MAX_SKILL_FILE_BYTES = 256 * 1024;
 
@@ -67,16 +82,30 @@ function normalize(value: string): string {
 }
 
 function isWithinSkillsDir(candidate: string): boolean {
-  const rel = relative(SKILLS_DIR, candidate);
+  const rel = relative(skillsDir, candidate);
   return rel !== '' && !rel.startsWith('..') && !resolve(rel).startsWith('..');
 }
 
 let cachedIndex: SkillIndex | null = null;
 
-export async function loadIndex(forceReload = false): Promise<SkillIndex> {
-  if (cachedIndex && !forceReload) return cachedIndex;
+export interface LoadIndexOptions {
+  /** true ise kapali skill'ler de doner (arayuz listesi icin); varsayilan false. */
+  includeDisabled?: boolean;
+}
 
-  const raw = await readFile(INDEX_PATH, 'utf8');
+/**
+ * skills/index.json'u okur ve dogrular. Config'de kapali skill'ler (skills.disabled)
+ * varsayilan olarak donmez; boylece arama, sistem promptu ve skill_load onlari gormez.
+ */
+export async function loadIndex(
+  forceReload = false,
+  opts: LoadIndexOptions = {},
+): Promise<SkillIndex> {
+  if (cachedIndex && !forceReload) {
+    return filterIndex(cachedIndex, opts);
+  }
+
+  const raw = await readFile(indexPath, 'utf8');
   const parsed: unknown = JSON.parse(raw);
 
   if (
@@ -119,7 +148,12 @@ export async function loadIndex(forceReload = false): Promise<SkillIndex> {
   );
 
   cachedIndex = { skills };
-  return cachedIndex;
+  return filterIndex(cachedIndex, opts);
+}
+
+function filterIndex(index: SkillIndex, opts: LoadIndexOptions): SkillIndex {
+  if (opts.includeDisabled) return index;
+  return { skills: index.skills.filter((s) => !isSkillDisabled(s.id)) };
 }
 
 export async function searchSkills(query: string): Promise<SkillSearchMatch[]> {
@@ -167,10 +201,11 @@ export async function searchSkills(query: string): Promise<SkillSearchMatch[]> {
     .sort((a, b) => b.score - a.score);
 }
 
-export async function loadSkill(
-  id: string,
-  onEvent?: UlaqEventHandler,
-): Promise<LoadedSkill> {
+/**
+ * Skill id'sini dogrular ve SKILL.md yolunu cozer.
+ * id formati ve path traversal kontrolleri burada; loadSkill ve probeSkill ayni kurallari kullanir.
+ */
+function resolveSkillFile(id: string): string {
   if (typeof id !== 'string' || id.trim().length === 0) {
     throw new Error('loadSkill: id bos olamaz');
   }
@@ -178,13 +213,7 @@ export async function loadSkill(
     throw new Error(`loadSkill: gecersiz skill id: "${id}"`);
   }
 
-  const { skills } = await loadIndex();
-  const entry = skills.find((s) => s.id === id);
-  if (!entry) {
-    throw new Error(`loadSkill: "${id}" indekste bulunamadi`);
-  }
-
-  const skillDir = resolve(SKILLS_DIR, id);
+  const skillDir = resolve(skillsDir, id);
   if (!isWithinSkillsDir(skillDir)) {
     throw new Error(`loadSkill: path traversal engellendi: "${id}"`);
   }
@@ -193,31 +222,81 @@ export async function loadSkill(
   if (!isWithinSkillsDir(skillFile)) {
     throw new Error(`loadSkill: path traversal engellendi: "${id}"`);
   }
+  return skillFile;
+}
 
-  const content = await readFile(skillFile, 'utf8');
-  if (Buffer.byteLength(content, 'utf8') > MAX_SKILL_FILE_BYTES) {
-    throw new Error(`loadSkill: "${id}" SKILL.md cok buyuk (>${MAX_SKILL_FILE_BYTES} bayt)`);
+export async function loadSkill(
+  id: string,
+  onEvent?: UlaqEventHandler,
+): Promise<LoadedSkill> {
+  const skillFile = resolveSkillFile(id);
+  if (isSkillDisabled(id)) {
+    throw new Error(`loadSkill: "${id}" devre disi (skills.disabled)`);
   }
 
-  const tokenEstimate = estimateTokens(content);
+  const { skills } = await loadIndex();
+  const entry = skills.find((s) => s.id === id);
+  if (!entry) {
+    throw new Error(`loadSkill: "${id}" indekste bulunamadi`);
+  }
 
-  const event: SkillLoadedEvent = {
-    type: 'skill_loaded',
-    skillId: id,
-    tokenEstimate,
-    timestamp: new Date().toISOString(),
-  };
+  try {
+    const content = await readFile(skillFile, 'utf8');
+    if (Buffer.byteLength(content, 'utf8') > MAX_SKILL_FILE_BYTES) {
+      throw new Error(`loadSkill: "${id}" SKILL.md cok buyuk (>${MAX_SKILL_FILE_BYTES} bayt)`);
+    }
 
-  onEvent?.(event);
+    const tokenEstimate = estimateTokens(content);
 
-  return {
-    id: entry.id,
-    name: entry.name,
-    description: entry.description,
-    content,
-    tokenEstimate,
-    event,
-  };
+    const event: SkillLoadedEvent = {
+      type: 'skill_loaded',
+      skillId: id,
+      tokenEstimate,
+      timestamp: new Date().toISOString(),
+    };
+
+    onEvent?.(event);
+    recordSkillLoaded(id);
+
+    return {
+      id: entry.id,
+      name: entry.name,
+      description: entry.description,
+      content,
+      tokenEstimate,
+      event,
+    };
+  } catch (err) {
+    recordSkillLoadError(id, err instanceof Error ? err.message : String(err));
+    throw err;
+  }
+}
+
+/**
+ * SKILL.md'yi okumadan yuklenebilirligini kontrol eder (id, path traversal, varlik, boyut).
+ * Lazy yuklemeyi bozmaz; arayuz listesi satir hatasi icin kullanir.
+ */
+export function probeSkill(id: string): { path: string; error: string | null } {
+  let skillFile: string;
+  try {
+    skillFile = resolveSkillFile(id);
+  } catch (err) {
+    return { path: '', error: err instanceof Error ? err.message : String(err) };
+  }
+
+  let size: number;
+  try {
+    size = statSync(skillFile).size;
+  } catch {
+    return { path: skillFile, error: 'SKILL.md bulunamadi' };
+  }
+  if (size > MAX_SKILL_FILE_BYTES) {
+    return {
+      path: skillFile,
+      error: `SKILL.md cok buyuk (>${MAX_SKILL_FILE_BYTES} bayt)`,
+    };
+  }
+  return { path: skillFile, error: null };
 }
 
 export async function searchSkillsWithEvent(

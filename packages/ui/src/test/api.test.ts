@@ -270,6 +270,41 @@ describe("api yardımcıları", () => {
     expect(calls[4].body).toEqual({ content: "b" });
   });
 
+  test("getSkills listeyi indexError ile, setSkillEnabled PATCH enabled döner", async () => {
+    const calls: any[] = [];
+    const row = { id: "review", name: "Diff Review", description: "d", path: "/p/SKILL.md", content: "", source: "index", loaded: false, enabled: true, error: null };
+    globalThis.fetch = (async (input: any, init?: any) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      calls.push({ url, method, body: init?.body ? JSON.parse(init.body) : undefined });
+      const ok = (data: unknown) =>
+        new Response(JSON.stringify(data), { headers: { "content-type": "application/json" } });
+      if (url === "/api/skills" && method === "GET") return ok({ skills: [row], indexError: null });
+      if (url === "/api/skills/review" && method === "PATCH") {
+        return ok({ skill: { ...row, enabled: init.body.includes("false") ? false : true } });
+      }
+      return ok({ error: "yok" });
+    }) as any;
+
+    const list = await api.getSkills();
+    expect(list.skills[0]).toMatchObject({ id: "review", enabled: true, loaded: false, error: null });
+    expect(list.indexError).toBeNull();
+    expect((await api.listSkills())[0].id).toBe("review");
+
+    const off = await api.setSkillEnabled("review", false);
+    expect(off.enabled).toBe(false);
+    const on = await api.setSkillEnabled("review", true);
+    expect(on.enabled).toBe(true);
+
+    expect(calls.slice(1).map((c) => `${c.method} ${c.url}`)).toEqual([
+      "GET /api/skills",
+      "PATCH /api/skills/review",
+      "PATCH /api/skills/review",
+    ]);
+    expect(calls[2].body).toEqual({ enabled: false });
+    expect(calls[3].body).toEqual({ enabled: true });
+  });
+
   test("bot API yardımcıları, botId filtreli oturumlar ve createSession botId gövdesi", async () => {
     const calls: any[] = [];
     globalThis.fetch = (async (input: any, init?: any) => {

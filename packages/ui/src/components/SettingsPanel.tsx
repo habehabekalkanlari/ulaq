@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { api } from "../api";
+import SkillsPanel from "./SkillsPanel";
 import type {
   ApprovalMode,
   BotAddition,
@@ -19,6 +20,8 @@ import type {
   ModelUpdate,
   ServerConfig,
   SkillInfo,
+  SkillListItem,
+  SkillsListResponse,
 } from "../types";
 import {
   AgentAvatar,
@@ -37,6 +40,9 @@ export interface SettingsPanelProps {
   saveMemory?: (patch: { memory?: string; user?: string }) => Promise<MemoryData>;
   listSkills?: () => Promise<SkillInfo[]>;
   saveSkill?: (name: string, content: string) => Promise<SkillInfo>;
+  /** Skill listesi paneli (Skill'ler sekmesi): liste + aç/kapat. */
+  getSkills?: () => Promise<SkillsListResponse>;
+  setSkillEnabled?: (id: string, enabled: boolean) => Promise<SkillListItem>;
   listCron?: () => Promise<CronJobInfo[]>;
   deleteCron?: (id: string) => Promise<void>;
   runCron?: (id: string) => Promise<{ job: CronJobInfo; result: CronRunResultInfo }>;
@@ -61,6 +67,7 @@ const TABS = [
   { id: "models", label: "Modeller" },
   { id: "agent", label: "Agent" },
   { id: "mcp", label: "MCP" },
+  { id: "skills", label: "Skill'ler" },
   { id: "memory", label: "Hafıza" },
   { id: "scheduled", label: "Zamanlanmış" },
   { id: "gateway", label: "Gateway" },
@@ -273,6 +280,8 @@ export default function SettingsPanel({
   saveMemory = api.saveMemory,
   listSkills = api.listSkills,
   saveSkill = api.saveSkill,
+  getSkills = api.getSkills,
+  setSkillEnabled = api.setSkillEnabled,
   listCron = api.listCron,
   deleteCron = api.deleteCron,
   runCron = api.runCron,
@@ -1098,7 +1107,8 @@ export default function SettingsPanel({
     }
   };
 
-  const configTab = tab !== "memory" && tab !== "scheduled" && tab !== "bots";
+  const configTab =
+    tab !== "memory" && tab !== "scheduled" && tab !== "bots" && tab !== "skills";
 
   return (
     <motion.div
@@ -2301,6 +2311,10 @@ export default function SettingsPanel({
                   </div>
                 </div>
               </>
+            )}
+
+            {tab === "skills" && (
+              <SkillsPanel getSkills={getSkills} setSkillEnabled={setSkillEnabled} />
             )}
 
             {tab === "memory" && (

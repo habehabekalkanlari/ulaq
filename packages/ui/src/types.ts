@@ -315,6 +315,33 @@ export interface SkillInfo {
   content: string;
 }
 
+/** Skill'in kaynağı: skills/index.json, ~/.ulaq/skills ya da proje skills klasörü. */
+export type SkillSource = "index" | "home" | "project";
+
+/** GET /api/skills satırı: editör alanlarına (SkillInfo) aç/kapat ve yükleme durumu eklenir. */
+export interface SkillListItem extends SkillInfo {
+  /** Kalıcı anahtar (index id ya da skill adı); aç/kapat bunu kullanır. */
+  id: string;
+  /** Görünen ad: index'teki name, yoksa skill adı. */
+  name: string;
+  source: SkillSource;
+  /** Bu sunucu sürecinde lazy yüklendi mi (skill_view / skill_load). */
+  loaded: boolean;
+  loadedAt?: string;
+  /** Kapalı skill index'e girmez ve yüklenmez; config'de kalıcıdır. */
+  enabled: boolean;
+  /** Yüklenemezse nedeni; yoksa null. */
+  error: string | null;
+  /** Yalnız index'teki skill'lerde. */
+  triggers?: string[];
+}
+
+/** GET /api/skills yanıtı; indexError yalnız skills/index.json bozuksa doludur. */
+export interface SkillsListResponse {
+  skills: SkillListItem[];
+  indexError: string | null;
+}
+
 export interface CronHistoryEntryInfo {
   at: number;
   status: "ok" | "error";

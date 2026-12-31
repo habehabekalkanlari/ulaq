@@ -3,11 +3,13 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   MAX_TURNS,
+  defaultConfigText,
   loadConfig,
   resolveModel,
   publicModels,
   saveConfigSettings,
 } from "../config";
+import { isSkillDisabled, resetSkillState } from "../skills/skillState";
 import { tempDir } from "./helpers";
 
 let home: string;
@@ -782,5 +784,82 @@ describe("genişletilmiş ayarlar", () => {
     } finally {
       delete process.env.ULAQ_TELEGRAM_TOKEN;
     }
+  });
+});
+
+describe("skills.disabled (skill aç/kapat kalıcılığı)", () => {
+  afterEach(() => resetSkillState());
+
+  test("loadConfig skills.disabled okur, temizler ve core'a bildirir", () => {
+    writeFileSync(
+      join(home, "config.yaml"),
+      [
+        "# skill yorumu",
+        "base_url: http://x/v1",
+        "model: m",
+        "skills:",
+        "  disabled: [kapali, '  bos-birak  ', kapali, 7, '']",
+        "",
+      ].join("\n"),
+    );
+    const config = loadConfig({ cwd: work });
+    expect(config.skillsDisabled).toEqual(["kapali", "bos-birak", "7"]);
+    expect(isSkillDisabled("kapali")).toBe(true);
+    expect(isSkillDisabled("acik")).toBe(false);
+    // Varsayılan config şablonu anahtarı belgeler.
+    expect(defaultConfigText()).toContain("# skills:\n#   disabled: []");
+  });
+
+  test("liste yokken boş döner; düz skills_disabled anahtarı da desteklenir", () => {
+    writeFileSync(join(home, "config.yaml"), "base_url: http://x/v1\nmodel: m\n");
+    expect(loadConfig({ cwd: work }).skillsDisabled).toEqual([]);
+    writeFileSync(join(home, "config.yaml"), "base_url: http://x/v1\nmodel: m\nskills_disabled: [eski]\n");
+    expect(loadConfig({ cwd: work }).skillsDisabled).toEqual(["eski"]);
+    expect(isSkillDisabled("eski")).toBe(true);
+  });
+
+  test("saveConfigSettings skills.disabled'ı yazar, yorumları korur; restart sonrası korunur", () => {
+    writeFileSync(
+      join(home, "config.yaml"),
+      ["# kullanıcı yorumu", "base_url: http://x/v1", "model: m", "port: 5555", ""].join("\n"),
+    );
+    const config = loadConfig({ cwd: work });
+    expect(config.skillsDisabled).toEqual([]);
+
+    saveConfigSettings(config, { skillsDisabled: ["kapali", "kapali", "diger"] });
+    expect(config.skillsDisabled).toEqual(["kapali", "diger"]);
+    expect(isSkillDisabled("kapali")).toBe(true);
+
+    const written = readFileSync(join(home, "config.yaml"), "utf8");
+    expect(written).toContain("# kullanıcı yorumu");
+    expect(written).toContain("port: 5555");
+    expect(written).toContain("skills:\n  disabled:\n    - kapali\n    - diger");
+
+    // Restart: core durumu sıfırlanır, config dosyasından geri gelir.
+    resetSkillState();
+    expect(isSkillDisabled("kapali")).toBe(false);
+    const reloaded = loadConfig({ cwd: work });
+    expect(reloaded.skillsDisabled).toEqual(["kapali", "diger"]);
+    expect(isSkillDisabled("kapali")).toBe(true);
+
+    // Tekrar açınca listeden çıkar; diğer giriş korunur.
+    saveConfigSettings(reloaded, { skillsDisabled: ["diger"] });
+    expect(reloaded.skillsDisabled).toEqual(["diger"]);
+    expect(isSkillDisabled("kapali")).toBe(false);
+    expect(readFileSync(join(home, "config.yaml"), "utf8")).toContain("skills:\n  disabled:\n    - diger\n");
+  });
+
+  test("geçersiz skills.disabled reddedilir; dosya ve canlı config değişmez", () => {
+    writeFileSync(join(home, "config.yaml"), "base_url: http://x/v1\nmodel: m\n");
+    const config = loadConfig({ cwd: work });
+    const before = readFileSync(join(home, "config.yaml"), "utf8");
+
+    expect(() => saveConfigSettings(config, { skillsDisabled: "kapali" })).toThrow(/liste/);
+    expect(() => saveConfigSettings(config, { skillsDisabled: ["kapali", ""] })).toThrow(/boş olamaz/);
+    expect(() => saveConfigSettings(config, { skillsDisabled: [5] })).toThrow(/boş olamaz/);
+
+    expect(readFileSync(join(home, "config.yaml"), "utf8")).toBe(before);
+    expect(config.skillsDisabled).toEqual([]);
+    expect(isSkillDisabled("kapali")).toBe(false);
   });
 });

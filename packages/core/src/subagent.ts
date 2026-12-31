@@ -12,6 +12,7 @@ import { streamCompletion, type ProviderFn } from "./provider";
 import { loadRoles, type RoleDef } from "./roles";
 import { SessionStore } from "./sessions";
 import { scanSkills, type SkillEntry } from "./skills";
+import { recordSkillLoaded } from "./skills/skillState";
 import { getBrowserManager } from "./browser";
 import { createToolRegistry, isProfileOnlyTool } from "./tools";
 import type { SubagentUiEvent, ToolDef, ToolResult } from "./types";
@@ -129,7 +130,10 @@ export async function runSubagent(opts: RunSubagentOptions): Promise<RunSubagent
     memory,
     skills,
     config,
-    onSkillUse: (skill) => new SkillUsageStore(`${config.home}/skill-usage.json`).recordUse(skill),
+    onSkillUse: (skill) => {
+      new SkillUsageStore(`${config.home}/skill-usage.json`).recordUse(skill);
+      recordSkillLoaded(skill.name);
+    },
   });
   const tools = baseTools.filter(
     (t) =>
