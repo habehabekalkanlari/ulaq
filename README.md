@@ -86,3 +86,10 @@ cd ulaq
 bun install
 bun run build
 bun run serve
+Geliştirme, sunucu, CLI, test ve tip kontrolü 
+
+bun run dev
+bun run serve
+bun run ulaq
+bun run test
+bun run typecheck
