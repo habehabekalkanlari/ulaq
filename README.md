@@ -5,7 +5,7 @@
 **Yerel çalışan, açık kaynak AI agent.**
 Skill, hafıza, tool, bot ekibi ve hareketli web arayüzü — hepsi kendi makinenizde.
 
-[![License: 【entity-MIT¦canonical_name=MIT】](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 ![Tests](https://img.shields.io/badge/tests-563%20passing-brightgreen)
 ![Runtime](https://img.shields.io/badge/runtime-Bun-black)
 ![Local First](https://img.shields.io/badge/local--first-yes-blue)
@@ -74,11 +74,7 @@ tool yetkisi verebilir, grup sohbetinde `@mention` ile birbirleriyle
 - Aktivite paneli, 7 sekmeli ayarlar, sohbetten ayar değiştirme
 - Koyu tema, tek bakışta durum
 
-## Ekran görüntüleri
 
-| Sohbet | Bot ekibi | Ayarlar |
-| --- | --- | --- |
-| ![Sohbet](docs/screenshots/chat.png) | ![Botlar](docs/screenshots/bots.png) | ![Ayarlar](docs/screenshots/settings.png) |
 
 ## Kurulum
 
