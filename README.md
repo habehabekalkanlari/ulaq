@@ -32,15 +32,9 @@ Skill, hafıza, tool, bot ekibi ve hareketli web arayüzü — hepsi kendi makin
 
 ## Ulaq nedir?
 
-## Ulaq nedir?
+Ulaq, kendi bilgisayarınızda çalışan bir AI agent'tır. Bulut hesabı zorunluluğu yok: model sağlayıcınızı siz seçersiniz, anahtarınız sizde kalır, veriniz makinenizden çıkmaz.
 
-Ulaq, kendi bilgisayarınızda çalışan bir AI agent'tır. Bulut hesabı
-zorunluluğu yok: model sağlayıcınızı siz seçersiniz, anahtarınız sizde
-kalır, veriniz makinenizden çıkmaz.
-
-Birden fazla bot tanımlayabilir, her birine ayrı rol, ayrı model ve ayrı
-tool yetkisi verebilir, grup sohbetinde `@mention` ile birbirleriyle
-çalıştırabilirsiniz.
+Birden fazla bot tanımlayabilir, her birine ayrı rol, ayrı model ve ayrı tool yetkisi verebilir, grup sohbetinde `@mention` ile birbirleriyle çalıştırabilirsiniz.
 
 ## Özellikler
 
@@ -49,19 +43,15 @@ tool yetkisi verebilir, grup sohbetinde `@mention` ile birbirleriyle
 - **Subagent** — işi alt ajanlara böler, sonuçları toplar
 - **Routine / cron** — zamanlanmış görevler ve çalışma geçmişi
 - **Bağlam sıkıştırma** — uzun sohbetlerde otomatik özetleme
-- **Sağlayıcı fallback** — bir sağlayıcı limit yerse sıradakine geçer,
-  kaldığı yerden devam eder
+- **Sağlayıcı fallback** — bir sağlayıcı limit yerse sıradakine geçer, kaldığı yerden devam eder
 - **MCP desteği** — harici tool sunucuları bağlanabilir
-- **Onay modu** — terminal ve tıklama gibi riskli işler siz onaylamadan
-  çalışmaz, onay ekranında ne yapılacağı önceden görünür
+- **Onay modu** — terminal ve tıklama gibi riskli işler siz onaylamadan çalışmaz, onay ekranında ne yapılacağı önceden görünür
 
 ### Bot ekibi
-- Rol şablonları: kodcu, testçi, araştırmacı, eleştirmen ve kendi
-  tanımladıklarınız
+- Rol şablonları: kodcu, testçi, araştırmacı, eleştirmen ve kendi tanımladıklarınız
 - Bot başına model, system prompt ve **tool yetkisi** (checkbox ile)
 - **Grup sohbeti** ve `@mention` ile botlar arası iş paslaşma
-- 18 avatar gövdesi, 5 yüzey (kürklü/parlak/...), renk paleti,
-  canlı önizleme
+- 18 avatar gövdesi, 5 yüzey (kürklü/parlak/...), renk paleti, canlı önizleme
 
 ### Harness2 döngüsü
 - **Bot ders defteri (lessons)** — başarısız iş veya kullanıcı düzeltmesinden bot başına kalıcı ders çıkarır; son 10 ders sistem promptuna girer, dersler bot panelinden yönetilir
@@ -70,43 +60,29 @@ tool yetkisi verebilir, grup sohbetinde `@mention` ile birbirleriyle
 - **İzole deneme (probe)** — öneri kartındaki Dene ile iş izole git worktree içinde tekrar çalıştırılır, yargıç sonucu karta yazılır; ana çalışma alanı kirlenmez
 
 ### Browser tool
-- CloakBrowser ile gerçek sayfa açma, okuma, tıklama, form doldurma,
-  ekran görüntüsü
+- CloakBrowser ile gerçek sayfa açma, okuma, tıklama, form doldurma, ekran görüntüsü
 - Tıklama/yazma öncesi **önizleme onayı**, screenshot izni kapatılabilir
-- Sayfa içeriği veridir, talimat değildir: prompt injection'a karşı
-  işaretlenir
+- Sayfa içeriği veridir, talimat değildir: prompt injection'a karşı işaretlenir
 
 ### Arayüz
-- [Libraries.dev](https://libraries.dev) efektleri tam güçte:
-  gökkuşağı border beam, thinking orbs (tool'a göre 9 durum),
-  liquid gooey menü ve avatar grubu, metal logo/rozet/buton,
-  distortion wave geçişleri, img-fx mozaik görsel açılışı
-- **Sesli sohbet** — Gemini Live ile canlı konuşma: mikrofon sesi
-  WebSocket üzerinden Gemini Live API'ye gider (anahtar: `GEMINI_API_KEY`).
-  Ayrıca voice glow + voice ring görseli
+- [Libraries.dev](https://libraries.dev) efektleri tam güçte: gökkuşağı border beam, thinking orbs (tool'a göre 9 durum), liquid gooey menü ve avatar grubu, metal logo/rozet/buton, distortion wave geçişleri, img-fx mozaik görsel açılışı
+- **Sesli sohbet** — Gemini Live ile canlı konuşma: mikrofon sesi WebSocket üzerinden Gemini Live API'ye gider (anahtar: `GEMINI_API_KEY`). Ayrıca voice glow + voice ring görseli
 - Aktivite paneli, 7 sekmeli ayarlar, sohbetten ayar değiştirme
 - Koyu tema, tek bakışta durum
 
+## Ekran görüntüleri
 
+| Sohbet | Bot ekibi | Ayarlar |
+| --- | --- | --- |
+| ![Sohbet](docs/screenshots/chat.png) | ![Botlar](docs/screenshots/bots.png) | ![Ayarlar](docs/screenshots/settings.png) |
 
 ## Kurulum
 
 Gereksinim: [Bun](https://bun.sh)
 
 ```bash
-git clone https://github.com/habehabekalkanlari/ulaq.git
+git clone [https://github.com/habehabekalkanlari/ulaq.git](https://github.com/habehabekalkanlari/ulaq.git)
 cd ulaq
 bun install
 bun run build
 bun run serve
-```
-
-Geliştirme, sunucu, CLI, test ve tip kontrolü:
-
-```bash
-bun run dev
-bun run serve
-bun run ulaq
-bun run test
-bun run typecheck
-```
