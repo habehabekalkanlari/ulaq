@@ -18,6 +18,13 @@ Skill, hafıza, tool, bot ekibi ve hareketli web arayüzü — hepsi kendi makin
 
 ## Summary
 
+# Ulaq
+
+**Yerel çalışan, açık kaynak AI agent.**
+Skill, hafıza, tool, bot ekibi ve hareketli web arayüzü — hepsi kendi makinenizde.
+
+## Summary
+
 **Ulaq** is a local-first, open-source AI agent that runs directly on your machine—no mandatory cloud account, your API keys stay with you, and your data never leaves your computer.
 
 - **Problem:** Most AI assistant workflows rely heavily on cloud platforms, lock users into a single model provider, and struggle to safely coordinate multiple specialized roles without risking unintended system actions.
