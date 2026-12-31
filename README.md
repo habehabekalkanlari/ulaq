@@ -16,31 +16,23 @@ Skill, hafıza, tool, bot ekibi ve hareketli web arayüzü — hepsi kendi makin
 
 ---
 
-## Summary
-
 # Ulaq
 
-**Yerel çalışan, açık kaynak AI agent.**
-Skill, hafıza, tool, bot ekibi ve hareketli web arayüzü — hepsi kendi makinenizde.
-
 ## Summary
-Ulaq is a local-first, open-source AI agent that runs directly on your machine with no mandatory cloud account, ensuring your API keys and data never leave your computer. It solves the problem of cloud lock-in and unsafe multi-agent coordination by providing a workspace where users can define specialized bots (coder, tester, researcher, reviewer, or custom roles), assign different models and tool permissions to each, and collaborate via @mention in group chats. Ulaq uses AI through an agent core featuring a learning loop, subagents, scheduled routines, context compaction, provider fallback, and MCP support, alongside a Harness2 loop with persistent per-bot lessons, an evidence-based judge, rule suggestion cards, and isolated git worktree probing. It also enforces strict safety with approval modes for risky actions and prompt-injection flagging for web browsing via CloakBrowser, built on the Bun runtime with optional Gemini Live voice chat.
 
-- **Problem:** Most AI assistant workflows rely heavily on cloud platforms, lock users into a single model provider, and struggle to safely coordinate multiple specialized roles without risking unintended system actions.
-- **Solution:** Ulaq provides a multi-agent workspace where you can define specialized bots (coder, tester, researcher, reviewer, or custom roles), assign different models and tool permissions to each, and collaborate with them via `@mention` in group chats.
-- **How AI is used:**
-  - **Agent Core:** Learning loop (writes lessons to `MEMORY.md`), subagents, scheduled routines (cron), context compaction, provider fallback, and MCP support.
-  - **Harness2 Loop:** Per-bot persistent lessons learned from failures/corrections, an evidence-based judge that checks files/tests/sources, rule suggestion cards requiring user approval, and isolated `git worktree` probing.
-  - **Safety & Browser Control:** Approval mode for risky actions (terminal commands, browser clicks/forms) and prompt-injection flagging for web content.
-- **Tech Stack:** Bun runtime, local web UI, CloakBrowser, and optional live voice chat via Gemini Live API (`GEMINI_API_KEY`).
+Ulaq is a local-first, open-source AI agent that runs directly on your machine with no mandatory cloud account, ensuring your API keys and data never leave your computer. It lets you define specialized bots, assign different models and tool permissions, and collaborate via group chats.
 
----
+## Background idea why is it important?
 
-## Ulaq nedir?
+Most AI assistants rely heavily on cloud platforms and lock users into a single provider. Ulaq solves this by keeping everything local and adding safety layers like approval modes for risky actions and evidence-based verification.
 
-Ulaq, kendi bilgisayarınızda çalışan bir AI agent'tır. Bulut hesabı zorunluluğu yok: model sağlayıcınızı siz seçersiniz, anahtarınız sizde kalır, veriniz makinenizden çıkmaz.
+## How is it used?
 
-Birden fazla bot tanımlayabilir, her birine ayrı rol, ayrı model ve ayrı tool yetkisi verebilir, grup sohbetinde `@mention` ile birbirleriyle çalıştırabilirsiniz.
+Users run Ulaq locally using the Bun runtime. They can create bots for coding, testing, research, and review, assign MCP tools, and use the Harness2 loop to manage persistent lessons and isolated git worktree probes.
+
+## Data sources and AI methods
+
+Ulaq supports user-selected LLM providers, local memory files, CloakBrowser for web tasks, and optional Gemini Live API for voice chat.
 
 ## Özellikler
 
