@@ -248,6 +248,60 @@ describe("uzak CLI komutları (mock fetch)", () => {
     expect(err()).toBe("");
   });
 
+  test("run TTY modunda spinner satırı, alt agent ağacı ve fiş basar", async () => {
+    globalThis.fetch = (async () =>
+      sseResponse([
+        { type: "bot_start", botId: "arastirmaci", botName: "Araştırmacı", botIndex: 0, botTotal: 1 },
+        { type: "turn_start", turn: 1 },
+        { type: "tool_call_start", id: "c1", name: "web_search", args: { query: "bun" } },
+        { type: "tool_result", id: "c1", name: "web_search", output: "uzun", isError: false, summary: "3 sonuç" },
+        { type: "subagent_start", id: "s1", role: "kodcu", task: "yaz" },
+        { type: "subagent_done", id: "s1", role: "kodcu", ok: true, turns: 1, summary: "ok" },
+        { type: "text_delta", text: "Hazır" },
+        { type: "done", sessionId: "s", text: "Hazır", turns: 1, stopReason: "complete" },
+      ])) as any;
+    const { io, out } = captureIo();
+    const code = await runBotCommand(new UlaqClient("http://127.0.0.1:4317"), { bot: "arastirmaci", task: "ara" }, io, {
+      tty: true,
+    });
+    expect(code).toBe(0);
+    const text = out();
+    // bot varsayılanı searching, tool searching, kodcu writing; ağaç canlı bölgede yeniden çizilir
+    expect(text).toContain("\r●··· tur 1\x1b[K");
+    expect(text).toContain('\r●··· web_search "bun"\x1b[K');
+    expect(text).toContain("\r\x1b[K  ✓ 3 sonuç\n");
+    expect(text).toContain("Ulaq\n└─ kodcu (writing) █   \n");
+    expect(text).toContain("Ulaq\n└─ kodcu ✓ 0sn\n");
+    expect(text).toContain("Hazır\n");
+    expect(text).toContain("┌─ Ulaq fişi");
+    expect(text).toContain("│ Bot: arastirmaci");
+    expect(text).toContain("│ Tool: 1 (web_search ×1)");
+    expect(text).toContain("│ Alt agent: 1 (kodcu ✓)");
+    expect(text).not.toContain("[tool]");
+  });
+
+  test("run (TTY değil) görev bitince fiş basar", async () => {
+    globalThis.fetch = (async () =>
+      sseResponse([
+        { type: "tool_call_start", id: "c1", name: "read_file", args: { path: "a" } },
+        { type: "tool_result", id: "c1", name: "read_file", output: "içerik", isError: false, summary: "ok" },
+        { type: "done", sessionId: "s", text: "bitti", turns: 1, stopReason: "max_turns", usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15 } },
+      ])) as any;
+    const { io, out } = captureIo();
+    const code = await runBotCommand(new UlaqClient("http://127.0.0.1:4317"), { bot: "testci", task: "t" }, io, {
+      tty: false,
+    });
+    expect(code).toBe(0);
+    expect(out()).toContain("[tool] read_file {\"path\":\"a\"}");
+    expect(out()).toContain("  ✓ ok");
+    expect(out()).toContain("(tur bütçesi doldu: 1 tur)");
+    expect(out()).toContain("│ Bot: testci");
+    expect(out()).toContain("│ Tool: 1 (read_file ×1)");
+    expect(out()).toContain("│ Token: 15 (girdi 10 · çıktı 5)");
+    expect(out()).toContain("│ Durum: tur bütçesi doldu");
+    expect(out()).not.toContain("\x1b");
+  });
+
   test("sunucu kapalıysa anlaşılır Türkçe hata verir (stack trace yok)", async () => {
     globalThis.fetch = (async () => {
       throw new TypeError("Unable to connect");

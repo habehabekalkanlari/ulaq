@@ -1,0 +1,279 @@
+{
+  "_license": "MIT License\n\nCopyright (c) 2026 Ben Gordon\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.",
+  "_source": "Vendor (2027-01-01): cli-kit spinners.json — https://github.com/benjilx/cli-kit/blob/83e2afd/spinners.json (v1.78.0) (MIT, Ben Gordon). Yalnızca 17 spinner alındı (thinking, searching, reading, writing, compiling, runningTests, findingTheBug, reviewing, delegating, handingOff, askingToRun, waitingForYou, remembering, compacting, rateLimited, listening, sleeping); geri kalanı alınmadı. Çalışma zamanında ağdan çekilmez.",
+  "thinking": {
+    "verb": "Thinking",
+    "interval": 200,
+    "frames": [
+      "◌",
+      "○",
+      "◎",
+      "◉",
+      "◉",
+      "◎",
+      "○",
+      "◌"
+    ]
+  },
+  "searching": {
+    "verb": "Searching",
+    "interval": 100,
+    "frames": [
+      "●···",
+      "·●··",
+      "··●·",
+      "···●",
+      "···●",
+      "··●·",
+      "·●··",
+      "●···"
+    ]
+  },
+  "reading": {
+    "verb": "Reading",
+    "interval": 200,
+    "frames": [
+      "▬╍╍╍",
+      "╍▬╍╍",
+      "╍╍▬╍",
+      "╍╍╍▬",
+      "╍╍╍╍"
+    ]
+  },
+  "writing": {
+    "verb": "Writing",
+    "interval": 100,
+    "frames": [
+      "█   ",
+      "█   ",
+      "▪█  ",
+      "▪█  ",
+      "▪▪█ ",
+      "▪▪█ ",
+      "▪▪▪█",
+      "▪▪▪█",
+      "▪▪▪ ",
+      "▪▪▪ ",
+      "▪▪▪ ",
+      "▪▪▪ ",
+      "▪▪▪█",
+      "▪▪▪█",
+      "▪▪▪█",
+      "▪▪▪█"
+    ]
+  },
+  "compiling": {
+    "verb": "Compiling",
+    "interval": 100,
+    "frames": [
+      "▌  ▐",
+      "▌  ▐",
+      "▌  ▐",
+      "▐  ▌",
+      " ▌▐ ",
+      " ▐▌ ",
+      " ▐▌ ",
+      " ▐▌ "
+    ]
+  },
+  "runningTests": {
+    "verb": "Running tests",
+    "interval": 200,
+    "frames": [
+      "○○○○",
+      "○○○○",
+      "○●○○",
+      "○●○●",
+      "●●○●",
+      "●●●●",
+      "●●●●",
+      "●●●●"
+    ]
+  },
+  "findingTheBug": {
+    "verb": "Finding the bug",
+    "interval": 100,
+    "frames": [
+      "████",
+      "████",
+      "████",
+      "██··",
+      "██··",
+      "██··",
+      "·█··",
+      "·█··",
+      "·█··",
+      "·▐··",
+      "·▐··",
+      "·▐··",
+      "·▐··",
+      "·▐··",
+      "·▐··",
+      "·▐··",
+      "·▐··",
+      "·▐··",
+      "·▐··",
+      "·▐··"
+    ]
+  },
+  "reviewing": {
+    "verb": "Reviewing",
+    "interval": 200,
+    "frames": [
+      "····",
+      "✔···",
+      "✔✔··",
+      "✔✔✘·",
+      "✔✔✘✔",
+      "✔✔✘✔",
+      "✔✔✘✔",
+      "✔✔✘✔",
+      "✔✔✘✔",
+      "····"
+    ]
+  },
+  "delegating": {
+    "verb": "Delegating",
+    "interval": 100,
+    "frames": [
+      " ●  ",
+      " ●  ",
+      " ●  ",
+      "•●• ",
+      "●●● ",
+      "○●● ",
+      "●○● ",
+      "●●○ ",
+      "○●● ",
+      "●○● ",
+      "●●○ ",
+      "○●● ",
+      "●○● ",
+      "●●○ ",
+      "●●● ",
+      "●●● ",
+      "•●• ",
+      " ●  ",
+      " ●  ",
+      " ●  "
+    ]
+  },
+  "handingOff": {
+    "verb": "Handing off",
+    "interval": 100,
+    "frames": [
+      "◉···",
+      "◉···",
+      "◉···",
+      "◉›··",
+      "◉·›·",
+      "◉··›",
+      "◉··●",
+      "◉›·●",
+      "◉·›●",
+      "◉·●●",
+      "◉›●●",
+      "◉●●●",
+      "◉●●●",
+      "◉●●●",
+      "◉●●●",
+      "◉●●●",
+      "◉●●●",
+      "◉●●●",
+      "◉●●●",
+      "◉●●●"
+    ]
+  },
+  "askingToRun": {
+    "verb": "Asking to run",
+    "interval": 500,
+    "frames": [
+      "y/n▌",
+      "y/n "
+    ]
+  },
+  "waitingForYou": {
+    "verb": "Waiting for you",
+    "interval": 500,
+    "frames": [
+      "◉",
+      "○"
+    ]
+  },
+  "remembering": {
+    "verb": "Remembering",
+    "interval": 100,
+    "frames": [
+      "●  □",
+      "●  □",
+      " ● □",
+      " ● □",
+      "  ●□",
+      "  ●□",
+      "   ■",
+      "   ■",
+      "   ■",
+      "   □"
+    ]
+  },
+  "compacting": {
+    "verb": "Compacting",
+    "interval": 100,
+    "frames": [
+      "░░░░",
+      "░░░░",
+      "░░░░",
+      "░░░░",
+      "░░░░",
+      "▒░░ ",
+      "▒░░ ",
+      "▒▒  ",
+      "▒▒  ",
+      "▓░  ",
+      "▓░  ",
+      "█   ",
+      "█   ",
+      "█   ",
+      "█   ",
+      "█   ",
+      "█   ",
+      "█   ",
+      "█   ",
+      "█   "
+    ]
+  },
+  "rateLimited": {
+    "verb": "Rate limited",
+    "interval": 500,
+    "frames": [
+      "◷",
+      "◶",
+      "◵",
+      "◴"
+    ]
+  },
+  "listening": {
+    "verb": "Listening",
+    "interval": 100,
+    "frames": [
+      "▁▃▁ ",
+      "▂▅▂ ",
+      "▃▇▃ ",
+      "▅█▅ ",
+      "▃▇▃ ",
+      "▂▅▂ ",
+      "▁▃▁ ",
+      "▁▂▁ "
+    ]
+  },
+  "sleeping": {
+    "verb": "Sleeping",
+    "interval": 500,
+    "frames": [
+      "z   ",
+      "zZ  ",
+      "zZz ",
+      "    "
+    ]
+  }
+}

@@ -1,5 +1,6 @@
 import { ApiError, UlaqClient } from "./client";
-import { firstLine, formatBotStatuses, formatToolCall } from "./format";
+import { AgentDisplay, displayHost, resolveTty } from "./agent-ui/display";
+import { formatBotStatuses } from "./format";
 
 export interface CommandIO {
   out(text: string): void;
@@ -84,26 +85,29 @@ export interface RunBotOptions {
   sessionId?: string;
 }
 
-/** `ulaq run <bot> "<görev>"`: botu sunucu üzerinden çalıştırır ve akışı yazar. */
+/** `run` için çıktı modu; verilmezse yalnızca gerçek stdout TTY sayılır (captureIo hep düz metin). */
+export interface RunCommandUi {
+  tty?: boolean;
+}
+
+/**
+ * `ulaq run <bot> "<görev>"`: botu sunucu üzerinden çalıştırır ve akışı yazar.
+ * TTY'de cli-kit spinner'ları + alt agent ağacı, görev sonunda fiş; pipe/CI'de düz satırlar + fiş.
+ */
 export async function runBotCommand(
   client: UlaqClient,
   opts: RunBotOptions,
   io: CommandIO = defaultIO,
+  ui: RunCommandUi = {},
 ): Promise<number> {
-  let lineOpen = false;
-  let exitCode = 0;
-  const write = (text: string) => {
-    if (!text) return;
-    io.out(text);
-    lineOpen = !text.endsWith("\n");
-  };
-  const line = (text: string) => {
-    if (lineOpen) {
-      io.out("\n");
-      lineOpen = false;
-    }
-    io.out(`${text}\n`);
-  };
+  const tty = ui.tty ?? (io === defaultIO && resolveTty(process.stdout));
+  const display = new AgentDisplay(displayHost(io.out, tty), {
+    approvalLines: (ev) => [
+      `  → onaylamak için: ulaq onayla ${ev.id}`,
+      `  → reddetmek için: ulaq reddet ${ev.id}`,
+    ],
+  });
+  display.startRun({ bot: opts.bot });
 
   try {
     await client.streamChat(
@@ -114,57 +118,12 @@ export async function runBotCommand(
         ...(opts.model ? { model: opts.model } : {}),
         ...(opts.sessionId ? { sessionId: opts.sessionId } : {}),
       },
-      (ev) => {
-        switch (ev.type) {
-          case "text_delta":
-            write(typeof ev.text === "string" ? ev.text : "");
-            break;
-          case "reasoning_delta":
-            break;
-          case "tool_call_start":
-            line(`[tool] ${formatToolCall(ev.name ?? "tool", ev.args ?? {})}`);
-            break;
-          case "tool_result": {
-            const mark = ev.isError ? "✗" : "✓";
-            const detail = ev.summary ?? firstLine(String(ev.output ?? ""), 140);
-            line(`  ${mark} ${detail}`);
-            break;
-          }
-          case "approval_request":
-            line(`Onay gerekiyor (${ev.id}): ${ev.description ?? ev.tool ?? "araç çağrısı"}`);
-            line(`  → onaylamak için: ulaq onayla ${ev.id}`);
-            line(`  → reddetmek için: ulaq reddet ${ev.id}`);
-            break;
-          case "approval_resolved":
-            line(`  onay ${ev.approved ? "verildi" : "reddedildi"} (${ev.id})`);
-            break;
-          case "error":
-            line(`Hata: ${ev.message ?? "bilinmeyen hata"}`);
-            exitCode = 1;
-            break;
-          case "done":
-            if (lineOpen) {
-              io.out("\n");
-              lineOpen = false;
-            }
-            if (ev.stopReason === "max_turns") {
-              io.out(`(tur bütçesi doldu: ${ev.turns ?? 0} tur)\n`);
-            } else if (ev.stopReason === "aborted") {
-              io.out("(iptal edildi)\n");
-            }
-            break;
-          default:
-            break;
-        }
-      },
+      (ev) => display.onEvent(ev),
     );
-    if (lineOpen) io.out("\n");
-    return exitCode;
+    display.finish();
+    return display.hadError ? 1 : 0;
   } catch (err) {
-    if (lineOpen) {
-      io.out("\n");
-      lineOpen = false;
-    }
+    display.finish();
     return fail(err, client.baseUrl, io);
   }
 }

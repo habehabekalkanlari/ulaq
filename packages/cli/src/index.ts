@@ -11,6 +11,7 @@ import {
 import { join } from "node:path";
 import { HELP_TEXT, parseArgs, type ParsedArgs } from "./args";
 import { ApiError, UlaqClient } from "./client";
+import { AgentDisplay, displayHost, resolveTty } from "./agent-ui/display";
 import {
   durumCommand,
   onaylaCommand,
@@ -25,11 +26,9 @@ import { runMcpCli } from "./mcp-cli";
 import { resolveServerAddress } from "./server-url";
 import { LineReader } from "./line-reader";
 import {
-  firstLine,
   formatModelList,
   formatSearchResults,
   formatSessionList,
-  formatToolCall,
   maskKey,
   parseApprovalAnswer,
   shortId,
@@ -193,8 +192,12 @@ async function runChat(
     }
   }
   let autoApprove = flags.yes;
-  const isTty = Boolean(process.stdout.isTTY);
+  const isTty = resolveTty(process.stdout);
   const dim = (s: string) => (isTty ? `\x1b[2m${s}\x1b[0m` : s);
+  // Spinner/ağaç/fiş çıktısı; TTY'de canlı bölge, değilse düz satırlar.
+  const display = new AgentDisplay(displayHost((text) => process.stdout.write(text), isTty), {
+    columns: process.stdout.columns ?? 0,
+  });
 
   const reader = new LineReader(process.stdin);
   const ask = (prompt: string) => reader.next(prompt);
@@ -209,13 +212,14 @@ async function runChat(
     let textShown = false;
     const endLine = () => {
       if (reasoningShown || textShown) {
-        process.stdout.write("\n");
+        display.endText();
         reasoningShown = false;
         textShown = false;
       }
     };
 
     try {
+      display.startRun();
       await client.streamChat(
         { sessionId, message, model: currentModel, autoApprove },
         async (ev) => {
@@ -225,91 +229,36 @@ async function runChat(
               break;
             case "reasoning_delta":
               if (!reasoningShown) {
-                process.stdout.write(dim("düşünüyor… "));
+                display.text(dim("düşünüyor… "));
                 reasoningShown = true;
               }
-              process.stdout.write(dim(ev.text));
+              display.text(dim(ev.text));
               break;
             case "text_delta":
               if (reasoningShown && !textShown) {
-                process.stdout.write("\n");
+                display.text("\n");
                 reasoningShown = false;
               }
-              process.stdout.write(ev.text);
+              display.text(ev.text);
               textShown = true;
               break;
-            case "tool_call_start":
-              endLine();
-              process.stdout.write(dim(formatToolCall(ev.name, ev.args)) + "\n");
-              break;
             case "approval_request": {
-              const answer = await ask(
-                `  Onay gerekiyor: ${ev.description}\n  [e]vet / [h]ayır / [t]üm oturum için evet: `,
-              );
+              // İstem satırı spinner'ın üzerine yazılmasın: canlı bölgeyi kaldır, sor, devam et
+              display.suspend();
+              const answer = await ask(display.approvalPrompt(ev));
               const decision = answer === null ? { approved: false } : parseApprovalAnswer(answer);
               await client.approve(ev.id, decision);
               break;
             }
-            case "tool_result": {
-              const mark = ev.isError ? "✗" : "✓";
-              const detail = ev.summary ?? firstLine(ev.output);
-              process.stdout.write(dim(`  ${mark} ${detail}`) + "\n");
-              break;
-            }
-            case "model_fallback":
-              endLine();
-              process.stdout.write(
-                dim(`[model] ${ev.from} → ${ev.to} (${firstLine(ev.reason, 100)})`) + "\n",
-              );
-              break;
-            case "context_compacted":
-              endLine();
-              process.stdout.write(
-                dim(
-                  `[context] ${ev.removed} eski mesaj ${
-                    ev.summarized ? "özetlendi" : "çıkarıldı"
-                  } (${ev.tokensBefore}→${ev.tokensAfter} token)`,
-                ) + "\n",
-              );
-              break;
-            case "subagent_start":
-              endLine();
-              process.stdout.write(
-                dim(`[alt-agent:${ev.role}] başladı — ${firstLine(ev.task, 100)}`) + "\n",
-              );
-              break;
-            case "subagent_progress":
-              process.stdout.write(dim(`  [${ev.role}] ${ev.note}`) + "\n");
-              break;
-            case "subagent_done":
-              process.stdout.write(
-                dim(
-                  `  [${ev.role}] ${ev.ok ? "tamamlandı" : "hata"} (${ev.turns} tur): ${firstLine(
-                    ev.summary ?? ev.error ?? "",
-                    140,
-                  )}`,
-                ) + "\n",
-              );
-              break;
-            case "done":
-              endLine();
-              if (ev.stopReason === "max_turns") {
-                process.stdout.write(dim(`(tur bütçesi doldu: ${ev.turns} tur)\n`));
-              } else if (ev.stopReason === "aborted") {
-                process.stdout.write(dim("(iptal edildi)\n"));
-              }
-              break;
-            case "error":
-              endLine();
-              process.stdout.write(`Hata: ${ev.message}\n`);
-              break;
             default:
+              display.onEvent(ev);
               break;
           }
         },
       );
+      display.finish();
     } catch (err) {
-      endLine();
+      display.finish();
       process.stdout.write(`Hata: ${describeError(err)}\n`);
     }
   };
@@ -390,8 +339,11 @@ async function runChat(
   }
 
   while (!oneShotDone) {
+    // Bot boşta: TTY'de uyku satırı; satır gelince silinir, çıktı istemin altından devam eder.
+    display.idle();
     const line = await ask("› ");
     if (line === null) break;
+    display.endIdle(line.length);
     const trimmed = line.trim();
     if (!trimmed) continue;
     if (trimmed.startsWith("/")) {
