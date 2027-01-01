@@ -55,7 +55,7 @@ export type AgentEvent =
     }
   | { type: "approval_request"; id: string; callId?: string; tool: string; args: Record<string, unknown>; description: string }
   | { type: "approval_resolved"; id: string; callId?: string; approved: boolean; remember?: boolean }
-  | { type: "tool_result"; id: string; name: string; output: string; isError: boolean; summary?: string; artifact?: Artifact }
+  | { type: "tool_result"; id: string; name: string; output: string; isError: boolean; summary?: string; artifact?: Artifact; search?: ToolResult["search"] }
   | { type: "turn_end"; turn: number; finishReason: string; usage?: TokenUsage }
   | { type: "model_fallback"; from: string; to: string; reason: string; turn?: number }
   | {
@@ -535,6 +535,7 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
       let isError = false;
       let summary: string | undefined;
       let artifact: Artifact | undefined;
+      let search: ToolResult["search"];
 
       if (!parsedArgs) {
         output = `Geçersiz tool argümanları (JSON bekleniyordu): ${call.function.arguments.slice(0, 300)}`;
@@ -753,6 +754,7 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
             isError = Boolean(result.isError);
             summary = result.summary;
             artifact = result.artifact;
+            search = result.search;
           } catch (err) {
             output = `Tool çalıştırılırken hata: ${(err as Error).message}`;
             isError = true;
@@ -768,6 +770,7 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
           isError,
           summary,
           artifact,
+          search,
         };
       }
 

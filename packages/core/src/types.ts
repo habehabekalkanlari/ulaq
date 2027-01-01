@@ -38,11 +38,33 @@ export interface Artifact {
   kind: "file";
 }
 
+// 【entity-MIT¦canonical_name=MIT】 Web arama sonuç kartı alanları deepseek-harness
+// packages/web/tool-web/src/search.ts (WebSearchMeta/WebSource) fikrinden uyarlanmıştır.
+export interface WebSearchItem {
+  title: string;
+  /** Kaynak sayfa URL'si. */
+  url: string;
+  snippet?: string;
+  /** Görsel arama sonucunun tam görsel URL'si (http/https). */
+  imageUrl?: string;
+  /** Görsel arama sonucunun küçük resim URL'si (http/https). */
+  thumbnailUrl?: string;
+  width?: number;
+  height?: number;
+}
+
+export interface WebSearchMeta {
+  mode: "web" | "image";
+  results: WebSearchItem[];
+}
+
 export interface ToolResult {
   output: string;
   isError?: boolean;
   summary?: string;
   artifact?: Artifact;
+  /** Yapısal arama sonuçları (kart/küçük resim ve exec_code köprüsü için). */
+  search?: WebSearchMeta;
 }
 
 export interface ApprovalRequest {

@@ -1,3 +1,6 @@
+// 【entity-MIT¦canonical_name=MIT】
+// Kaynak notu: Görsel arama küçük resim kartı, güvenli URL ve kırık görsel yer tutucusu
+// deepseek-harness packages/client/ui-primitives/src/client/WebBlock.tsx dosyasından uyarlandı.
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import NumberFlow from "@number-flow/react";
@@ -26,6 +29,7 @@ import type {
   UiSubagent,
   UiToolCall,
   UserItem,
+  WebSearchItem,
 } from "../types";
 
 export interface MessageListProps {
@@ -106,6 +110,83 @@ function formatArgs(args: Record<string, unknown>): string {
   }
 }
 
+/** Yalnızca http/https adreslerini kabul eder; javascript:/data: gibi şemaları reddeder. */
+function safeHttpUrl(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const text = value.trim();
+  if (!text) return undefined;
+  try {
+    const url = new URL(text);
+    return url.protocol === "http:" || url.protocol === "https:" ? text : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function SearchTileImage({
+  src,
+  alt,
+}: {
+  src: string | undefined;
+  alt: string;
+}) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [src]);
+  if (!src || failed) {
+    return <span className="tool-search-image-placeholder">Görsel yüklenemedi</span>;
+  }
+  return (
+    <img
+      className="tool-search-image"
+      src={src}
+      alt={alt}
+      loading="lazy"
+      decoding="async"
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
+function SearchImageGrid({ results }: { results: WebSearchItem[] }) {
+  return (
+    <div className="tool-search-images" aria-label="Görsel arama sonuçları">
+      {results.map((item, index) => {
+        const title = item.title?.trim() || "Görsel";
+        const href = safeHttpUrl(item.url);
+        const src =
+          safeHttpUrl(item.thumbnailUrl) ?? safeHttpUrl(item.imageUrl);
+        const body = (
+          <>
+            <span className="tool-search-image-frame">
+              <SearchTileImage src={src} alt={title} />
+            </span>
+            <span className="tool-search-image-caption" title={title}>
+              {title}
+            </span>
+          </>
+        );
+        return (
+          <div className="tool-search-image-card" key={`${item.url}-${index}`}>
+            {href ? (
+              <a
+                className="tool-search-image-link"
+                href={href}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {body}
+              </a>
+            ) : (
+              <span className="tool-search-image-link">{body}</span>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 const SPRING = { type: "spring", stiffness: 380, damping: 32 } as const;
 
 export function ToolCard({ tool, onApproval, onOpenArtifact }: ToolCardProps) {
@@ -119,6 +200,12 @@ export function ToolCard({ tool, onApproval, onOpenArtifact }: ToolCardProps) {
   const hasArgs = Boolean(tool.args && Object.keys(tool.args).length > 0);
   const canExpand =
     Boolean(tool.output) || Boolean(tool.description) || Boolean(tool.summary) || hasArgs;
+  const searchImages =
+    tool.status === "done" && tool.search
+      ? tool.search.mode === "image"
+        ? tool.search.results
+        : tool.search.results.filter((r) => r.imageUrl || r.thumbnailUrl)
+      : [];
 
   // Hata durumuna geçen çağrı otomatik açılır; kullanıcı yine de kapatabilir.
   useEffect(() => {
@@ -181,6 +268,8 @@ export function ToolCard({ tool, onApproval, onOpenArtifact }: ToolCardProps) {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {searchImages.length > 0 && <SearchImageGrid results={searchImages} />}
 
       {tool.status === "awaiting_approval" && (
         <BorderBeam

@@ -1869,6 +1869,65 @@ button:disabled {
   border-radius: 8px;
 }
 
+/* 【entity-MIT¦canonical_name=MIT】
+   Kaynak notu: Görsel arama sonuç kartları deepseek-harness
+   packages/client/ui-primitives/src/client/WebBlock.module.css küçük resim ızgarasından uyarlandı. */
+.tool-search-images {
+  padding: 10px 12px;
+  border-top: 1px solid var(--border);
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(122px, 1fr));
+  gap: 8px;
+}
+
+.tool-search-image-card {
+  min-width: 0;
+}
+
+.tool-search-image-link {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  color: var(--text-2);
+  text-decoration: none;
+  min-width: 0;
+}
+
+.tool-search-image-frame {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.tool-search-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.tool-search-image-placeholder {
+  padding: 6px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1.35;
+  text-align: center;
+  color: var(--text-3);
+}
+
+.tool-search-image-caption {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+
 .tool-actions {
   padding: 8px 10px;
   border-top: 1px solid var(--border);

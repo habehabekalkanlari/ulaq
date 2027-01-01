@@ -258,7 +258,7 @@ export function buildCodemodeDescription(tools: ToolDef[]): string {
     list,
     "",
     "## Kurallar",
-    "- `await tools.<ad>({...})` → `{ output: string, summary?: string }` döner. Tool hata verirse Promise reject olur; `try/catch` ya da `.catch()` ile yakala.",
+    "- `await tools.<ad>({...})` → `{ output: string, summary?: string, mode?: string, results?: array }` döner (mode/results arama gibi yapısal sonuçlarda bulunur). Tool hata verirse Promise reject olur; `try/catch` ya da `.catch()` ile yakala.",
     "- Bağımsız çağrıları `Promise.all` ile paralel çalıştır.",
     "- Argümanlar tool'un şemasına uymak zorundadır (zorunlu alanlar ve tipler); uymayan çağrı çalıştırılmaz.",
     ...(pathTools.length
@@ -441,10 +441,12 @@ export function createCodemodeTool(tools: ToolDef[]): ToolDef {
             replyError(result.output || `Tool "${msg.name}" hata döndürdü.`);
             return;
           }
-          const payload =
-            result.summary === undefined
-              ? { output: result.output }
-              : { output: result.output, summary: result.summary };
+          const payload: Record<string, unknown> = { output: result.output };
+          if (result.summary !== undefined) payload.summary = result.summary;
+          if (result.search !== undefined) {
+            payload.mode = result.search.mode;
+            payload.results = result.search.results;
+          }
           post({ type: "tool_result", callId: msg.callId, ok: true, json: JSON.stringify(payload) });
         } catch (err) {
           replyError(err instanceof Error ? err.message : String(err));

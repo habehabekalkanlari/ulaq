@@ -110,7 +110,14 @@ export function allToolNames(): string[] {
 
 export { fileTools, writeFileTool } from "./files";
 export { terminalTool } from "./terminal";
-export { webSearchTool, parseDuckDuckGoHtml } from "./web-search";
+export {
+  webSearchTool,
+  parseDuckDuckGoHtml,
+  webSearch,
+  webSearchImages,
+  parseImageSearchResults,
+  httpUrl,
+} from "./web-search";
 export { weatherTool } from "./weather";
 export { mediaTool } from "./media";
 export { currencyTool } from "./currency";

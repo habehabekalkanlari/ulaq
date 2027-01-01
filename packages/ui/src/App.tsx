@@ -445,6 +445,7 @@ export default function App() {
                 output: ev.output,
                 summary: ev.summary,
                 isError: ev.isError,
+                search: ev.search ?? t.search,
               };
             }),
           }));
@@ -971,6 +972,7 @@ export default function App() {
                       summary: ev.summary,
                       isError: ev.isError,
                       artifact: ev.artifact ?? t.artifact,
+                      search: ev.search ?? t.search,
                       endedAt: Date.now(),
                     };
                   }),

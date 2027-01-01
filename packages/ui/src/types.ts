@@ -12,6 +12,23 @@ export interface EditableFileInfo {
   size?: number;
 }
 
+// 【entity-MIT¦canonical_name=MIT】 Web arama sonuç kartı alanları deepseek-harness
+// packages/web/tool-web/src/search.ts (WebSearchMeta/WebSource) fikrinden uyarlanmıştır.
+export interface WebSearchItem {
+  title: string;
+  url: string;
+  snippet?: string;
+  imageUrl?: string;
+  thumbnailUrl?: string;
+  width?: number;
+  height?: number;
+}
+
+export interface WebSearchMeta {
+  mode: "web" | "image";
+  results: WebSearchItem[];
+}
+
 export interface UiToolCall {
   id: string;
   name: string;
@@ -23,6 +40,8 @@ export interface UiToolCall {
   summary?: string;
   isError?: boolean;
   artifact?: Artifact;
+  /** web_search gibi araçların yapısal sonuçları (görsel kartları için). */
+  search?: WebSearchMeta;
   /** Adım zaman damgaları: grup süresi ("· 12 sn") için. */
   startedAt?: number;
   endedAt?: number;

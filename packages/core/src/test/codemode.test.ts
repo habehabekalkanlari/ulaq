@@ -667,7 +667,9 @@ describe("codemode yardımcıları", () => {
     expect(desc).toContain("exec_code içinde Promise.all ile paralel çalıştır ve sadece gerekeni döndür.");
     expect(desc).toContain("browser_open yalnızca tek bir URL'yi doğrulamak için.");
     expect(desc).toContain("## Kullanılabilir tools");
-    expect(desc).toContain("web_search(query: string, limit?: integer)");
+    expect(desc).toContain(
+      "web_search(query?: string, limit?: integer, type?: string, image_url?: string)",
+    );
     expect(desc).toContain("echo(msg: string, delay_ms?: integer, upper?: boolean)");
     expect(desc).toContain(webSearchTool.description);
     expect(desc).not.toContain("write_file");
