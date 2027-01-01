@@ -19,6 +19,9 @@ interface TestState {
   configFail: boolean;
   searchResponse: any;
   outputs: any[];
+  /** Yan panelin /api/files ile okuduğu dosyalar (yol → içerik/sürüm). */
+  files: Record<string, { path: string; content: string; version: string; size: number }>;
+  fileSaves: any[];
 }
 
 let state: TestState;
@@ -81,6 +84,15 @@ function installFetch() {
     }
     if (url.startsWith("/api/search")) {
       return jsonResponse(state.searchResponse ?? { results: [] });
+    }
+    if (url.startsWith("/api/files") && method === "GET") {
+      const path = decodeURIComponent(url.split("path=")[1] ?? "");
+      const found = state.files[path];
+      return found ? jsonResponse(found) : jsonResponse({ error: `Dosya bulunamadı: ${path}` }, 404);
+    }
+    if (url === "/api/files" && method === "PUT") {
+      state.fileSaves.push(JSON.parse(init.body));
+      return jsonResponse({ ok: true, version: "v2", size: 0 });
     }
     if (url.startsWith("/api/outputs") && state.outputs.length > 0) {
       return jsonResponse({ outputs: state.outputs });
@@ -212,6 +224,8 @@ beforeEach(() => {
     configFail: false,
     searchResponse: null,
     outputs: [],
+    files: {},
+    fileSaves: [],
   };
   installFetch();
 });
@@ -683,7 +697,8 @@ describe("App", () => {
     expect(screen.getByRole("button", { name: "Gönder" })).toBeTruthy();
   });
 
-  test("write_file artifact panelini açar; kapatınca panel kalkar", async () => {
+  test("write_file artifact panelini açar; içeriği diskten yükler, Kaydet /api/files'a yazar, kapatınca panel kalkar", async () => {
+    state.files = { "/tmp/not.md": { path: "/tmp/not.md", content: "# Not", version: "v1", size: 5 } };
     state.scripts.push([
       { type: "session", sessionId: "s-yaz" },
       { type: "turn_start", turn: 1 },
@@ -713,8 +728,19 @@ describe("App", () => {
 
     const panel = await screen.findByRole("complementary", { name: "Artifact paneli" });
     expect(within(panel).getByText("not.md")).toBeTruthy();
-    expect(within(panel).getByText("# Not")).toBeTruthy();
     expect(within(panel).getByText("/tmp/not.md")).toBeTruthy();
+    // Panel artifact içeriği yerine dosyayı diskten okur ve düzenleyicide gösterir.
+    const editor = (await within(panel).findByLabelText("Dosya içeriği")) as HTMLTextAreaElement;
+    expect(editor.value).toBe("# Not");
+
+    fireEvent.change(editor, { target: { value: "# Not (düzenlendi)" } });
+    fireEvent.click(within(panel).getByRole("button", { name: "Kaydet" }));
+    await waitFor(() =>
+      expect(state.fileSaves).toEqual([
+        { path: "/tmp/not.md", content: "# Not (düzenlendi)", version: "v1" },
+      ]),
+    );
+    await within(panel).findByText("Kaydedildi");
 
     fireEvent.click(within(panel).getByRole("button", { name: "Paneli kapat" }));
     await waitFor(() =>

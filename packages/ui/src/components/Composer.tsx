@@ -1,3 +1,33 @@
+/*
+ * Kaynak notu: genişleyen giriş kutusu deepseek-harness'in composer'ından uyarlandı
+ * (packages/client/ui-conversation/src/client/skeleton/InputBar.module.css → .scroll:
+ * üst sınır, içi kaydırma ve height geçişi; packages/client/ui-primitives/src/client/
+ * InlineEditor.tsx → fit: textarea'yı scrollHeight'a göre sığdır).
+ * Uyarlama: Lexical yerine mevcut textarea; ölçüm scrollHeight ile, sınır ve at-max
+ * sınıfı JS'de. Enter/Shift+Enter gönderim davranışı bilinçli olarak değiştirilmedi.
+ *
+ * MIT License
+ *
+ * Copyright (c) 2026 DeepSeek
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { BorderBeam } from "border-beam";
 import { Liquid } from "liquid-gooey";
@@ -43,6 +73,10 @@ export interface ComposerProps {
   /** Akış sırasında sağ altta gösterilen canlı durum satırı ("Working · 149 tok/s · bağlam %14"). */
   live?: string | null;
 }
+
+/** Giriş kutusunun en küçük / en büyük yüksekliği (px); sınırın üstünde içi kaydırılır. */
+export const COMPOSER_MIN_HEIGHT = 24;
+export const COMPOSER_MAX_HEIGHT = 200;
 
 interface MentionToken {
   start: number;
@@ -94,6 +128,7 @@ export default function Composer({
   const [mentionIndex, setMentionIndex] = useState(0);
   const [mentionDismissed, setMentionDismissed] = useState(false);
   const [plusOpen, setPlusOpen] = useState(false);
+  const [atMax, setAtMax] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
@@ -156,12 +191,17 @@ export default function Composer({
     });
   };
 
+  // Kutu taslakla birlikte yükseklik geçişiyle genişler/daralır; sınırda içi kaydırılır.
+  // Aynı eleman yerinde kalır: taslak ve imleç korunur, yeniden ölçüm yalnız yüksekliğe dokunur.
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
+    const scrollTop = el.scrollTop;
     el.style.height = "auto";
-    const next = Math.min(200, el.scrollHeight || 24);
+    const next = Math.min(COMPOSER_MAX_HEIGHT, el.scrollHeight || COMPOSER_MIN_HEIGHT);
     el.style.height = `${next}px`;
+    el.scrollTop = scrollTop;
+    setAtMax(next >= COMPOSER_MAX_HEIGHT);
   }, [text]);
 
   const canSend = !disabled && (!streaming || approvalPending);
@@ -284,6 +324,7 @@ export default function Composer({
               placeholder="Bir şey sor, komut ver ya da görsel ekle…"
               value={text}
               rows={1}
+              className={atMax ? "at-max" : undefined}
               disabled={disabled}
               onChange={(e) => {
                 const value = e.target.value;

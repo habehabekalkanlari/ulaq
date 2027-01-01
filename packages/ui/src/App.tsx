@@ -7,6 +7,7 @@ import ArtifactPanel from "./components/ArtifactPanel";
 import OutputPanel from "./components/OutputPanel";
 import SearchPalette from "./components/SearchPalette";
 import Composer from "./components/Composer";
+import { useVisualViewportHeight } from "./components/viewport";
 import {
   BrandMark,
   ListeningRing,
@@ -57,6 +58,8 @@ function updateAssistantById(
 }
 
 export default function App() {
+  // Mobilde klavye açılınca düzen (ve giriş kutusu) görünür alanda kalır.
+  useVisualViewportHeight();
   const [config, setConfig] = useState<ServerConfig | null>(null);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [bots, setBots] = useState<BotProfileInfo[]>([]);
@@ -1516,6 +1519,8 @@ export default function App() {
           bots={bots}
           onSendToBot={handleSendToBot}
           onClose={() => setArtifact(null)}
+          loadFile={api.getFile}
+          saveFile={api.saveFile}
         />
 
         {config && (

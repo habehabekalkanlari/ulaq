@@ -2,6 +2,8 @@
  * Kaynak notu: DELETE /api/sessions/:id üzerindeki oturum silme temizliği
  * deepseek-harness'ten uyarlandı (packages/schedule/schedule/src/index.ts →
  * 'workspace/session-deleted' → forgetDeletedSessions). Ayrıntı: session-cleanup.ts.
+ * /api/files route'ları workspace-files writeBytes'inin (too-large / not-regular-file /
+ * conflict eşlemesi) HTTP karşılığıdır; ayrıntı: file-editor.ts.
  *
  * MIT License
  *
@@ -77,6 +79,7 @@ import { McpManager, type McpServerStatus } from "./mcp";
 import { parseBotMentions } from "./mentions";
 import { MEMORY_LIMIT, MemoryStore, USER_LIMIT } from "./memory";
 import { searchAll } from "./search";
+import { FileEditError, fileEditStatus, readEditableFile, saveEditableFile } from "./file-editor";
 import { SessionCleanup } from "./session-cleanup";
 import { SessionStore, contentToText, titleFromText } from "./sessions";
 import { isSkillEntryDisabled, scanSkills } from "./skills";
@@ -162,6 +165,15 @@ function json(data: unknown, status = 200): Response {
 
 function errorJson(message: string, status: number): Response {
   return json({ error: message }, status);
+}
+
+/** Dosya okuma/kaydetme reddini mesaj + HTTP durumuyla döner; çakışmada güncel hâli de ekler. */
+function fileEditError(err: unknown): Response {
+  if (err instanceof FileEditError) {
+    const body = err.current ? { error: err.message, current: err.current } : { error: err.message };
+    return json(body, fileEditStatus(err.code));
+  }
+  return errorJson((err as Error)?.message ?? String(err), 500);
 }
 
 /** Çalışma klasöründeki izlenen dosya değişikliklerini düz git diff olarak döndürür. */
@@ -1763,6 +1775,35 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
         if (candidate === root || candidate.startsWith(root + sep)) cwd = candidate;
       }
       return json({ diff: collectGitDiff(cwd), cwd });
+    }
+
+    if (path === "/api/files" && req.method === "GET") {
+      const requested = (url.searchParams.get("path") ?? "").trim();
+      if (!requested) return errorJson("path gerekli", 400);
+      try {
+        return json(readEditableFile(config.cwd, requested));
+      } catch (err) {
+        return fileEditError(err);
+      }
+    }
+
+    if (path === "/api/files" && req.method === "PUT") {
+      let body: any;
+      try {
+        body = await req.json();
+      } catch {
+        return errorJson("Geçersiz JSON", 400);
+      }
+      const requested = typeof body?.path === "string" ? body.path.trim() : "";
+      if (!requested || typeof body?.content !== "string" || typeof body?.version !== "string") {
+        return errorJson("path, content ve version gerekli", 400);
+      }
+      try {
+        const saved = saveEditableFile(config.cwd, requested, body.content, body.version);
+        return json({ ok: true, path: saved.path, version: saved.version, size: saved.size });
+      } catch (err) {
+        return fileEditError(err);
+      }
     }
 
     if (path === "/api/bots" && req.method === "GET") {

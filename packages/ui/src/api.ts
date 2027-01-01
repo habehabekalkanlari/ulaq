@@ -27,6 +27,7 @@ import type {
   SkillInfo,
   SkillListItem,
   SkillsListResponse,
+  EditableFileInfo,
   StoredMessage,
 } from "./types";
 
@@ -465,5 +466,20 @@ export const api = {
       headers: { "content-type": "application/json" },
       body: JSON.stringify(decision),
     });
+  },
+
+  /** Çalışma alanındaki UTF-8 dosyayı düzenlemek için okur (kaçış/ikili/büyük dosya reddedilir). */
+  getFile(path: string): Promise<EditableFileInfo> {
+    return request(`/api/files?path=${encodeURIComponent(path)}`);
+  },
+
+  /** Açılış sürümüyle kaydeder; diskte değiştiyse ApiError(409) fırlatır. */
+  async saveFile(path: string, content: string, version: string): Promise<EditableFileInfo> {
+    const saved = await request<{ version: string; size: number }>(`/api/files`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ path, content, version }),
+    });
+    return { path, content, version: saved.version, size: saved.size };
   },
 };

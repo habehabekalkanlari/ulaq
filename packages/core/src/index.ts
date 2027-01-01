@@ -17,6 +17,7 @@ export * from "./mcp";
 export * from "./browser";
 export * from "./telegram";
 export * from "./prompt";
+export * from "./file-editor";
 export * from "./sessions";
 export * from "./session-cleanup";
 export * from "./jobs";

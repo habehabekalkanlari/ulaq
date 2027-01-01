@@ -4,6 +4,14 @@ export interface Artifact {
   kind?: string;
 }
 
+/** Yan panelde düzenlenebilen dosya; `version` açılıştaki sürüm (çakışma denetimi). */
+export interface EditableFileInfo {
+  path: string;
+  content: string;
+  version: string;
+  size?: number;
+}
+
 export interface UiToolCall {
   id: string;
   name: string;

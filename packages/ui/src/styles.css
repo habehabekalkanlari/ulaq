@@ -1,3 +1,31 @@
+/*
+ * Kaynak notu: ".composer textarea" height geçişi / .at-max içi kaydırma kuralları ve
+ * "pointer: coarse" altında 16px giriş yazısı kuralı deepseek-harness'in composer'ından
+ * uyarlandı (packages/client/ui-conversation/src/client/skeleton/InputBar.module.css →
+ * .scroll geçişi ve @media (pointer: coarse) font kuralları). Diğer kurallar Ulaq'a aittir.
+ *
+ * MIT License
+ *
+ * Copyright (c) 2026 DeepSeek
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
 /* Ulaq UI — koyu, sakin, Vercel-chatbot dilinden esinlenilmiş özgün tasarım.
    Tokenlar DESIGN.md ile birebir eşleşir. */
 
@@ -74,7 +102,8 @@ button:disabled {
 
 .app {
   display: flex;
-  height: 100vh;
+  /* --app-height: mobilde klavyeyle birlikte değişen görünür yükseklik (viewport.ts) */
+  height: var(--app-height, 100vh);
   overflow: hidden;
   background:
     radial-gradient(1100px 520px at 62% -12%, rgba(255, 255, 255, 0.04), transparent 62%),
@@ -2040,6 +2069,15 @@ button:disabled {
   line-height: 1.5;
   padding: 2px 2px 0;
   color: var(--text);
+  /* taslak uzayıp kısaldıkça kutu yükseklik geçişiyle genişler/daralır */
+  transition: height 0.15s ease;
+  scrollbar-width: thin;
+  scrollbar-color: var(--surface-3) transparent;
+}
+
+/* üst sınırdayken içerik kutunun içinde kaydırılır */
+.composer textarea.at-max {
+  overflow-y: auto;
 }
 
 .composer textarea::placeholder {
@@ -2229,6 +2267,69 @@ button:disabled {
   color: var(--text-2);
   scrollbar-width: thin;
   scrollbar-color: var(--surface-3) transparent;
+}
+
+/* Panel içi düzenleyici: aynı tipografi, textarea olarak */
+.artifact-editor {
+  flex: 1;
+  width: 100%;
+  margin: 0;
+  padding: 14px 16px;
+  background: transparent;
+  border: none;
+  outline: none;
+  resize: none;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+  white-space: pre;
+  tab-size: 2;
+  color: var(--text-2);
+  scrollbar-width: thin;
+  scrollbar-color: var(--surface-3) transparent;
+}
+
+.artifact-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  font-size: 12px;
+  color: var(--text-2);
+  border-bottom: 1px solid var(--border);
+}
+
+.artifact-notice[data-kind="error"],
+.artifact-notice[data-kind="conflict"] {
+  color: var(--danger);
+}
+
+.artifact-confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(4px);
+}
+
+.artifact-confirm {
+  width: min(420px, 100%);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+  padding: 16px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.artifact-confirm p {
+  margin: 0 0 14px;
 }
 
 /* ---------- Output panel (komut çıktıları + diff) ---------- */
@@ -3362,6 +3463,13 @@ button:disabled {
 
   .error-banner {
     width: calc(100% - 24px);
+  }
+}
+
+@media (pointer: coarse) {
+  .composer textarea {
+    /* iOS, 16px'ten küçük girişe odaklanınca sayfayı zoom'lar; kutu ekrandan kaymasın */
+    font-size: 16px;
   }
 }
 
