@@ -14,7 +14,7 @@ import { SessionStore } from "./sessions";
 import { scanSkills, type SkillEntry } from "./skills";
 import { recordSkillLoaded } from "./skills/skillState";
 import { getBrowserManager } from "./browser";
-import { createToolRegistry, isProfileOnlyTool } from "./tools";
+import { applyCodemode, createToolRegistry, isProfileOnlyTool } from "./tools";
 import type { SubagentUiEvent, ToolDef, ToolResult } from "./types";
 
 export const SUBAGENT_MAX_TURNS = 15;
@@ -135,12 +135,15 @@ export async function runSubagent(opts: RunSubagentOptions): Promise<RunSubagent
       recordSkillLoaded(skill.name);
     },
   });
-  const tools = baseTools.filter(
-    (t) =>
-      (t.name !== "memory" || Boolean(profile)) &&
-      t.name !== "settings" &&
-      // "*" wildcard'ı profil-only tool'ları açmaz; profile açıkça yazılması gerekir.
-      (allowed.has(t.name) || (allowed.has("*") && !isProfileOnlyTool(t.name))),
+  const tools = applyCodemode(
+    baseTools.filter(
+      (t) =>
+        (t.name !== "memory" || Boolean(profile)) &&
+        t.name !== "settings" &&
+        // "*" wildcard'ı profil-only tool'ları açmaz; profile açıkça yazılması gerekir.
+        (allowed.has(t.name) || (allowed.has("*") && !isProfileOnlyTool(t.name))),
+    ),
+    Boolean(profile?.codemode),
   );
 
   const store = new SessionStore(":memory:");
@@ -340,6 +343,7 @@ export function createDelegateTool(opts: { jobId?: string | null } = {}): ToolDe
   const delegateJobId = String(opts.jobId ?? "").trim() || null;
   return {
     name: "delegate_task",
+    consequential: true,
     description:
       "Spawn one or more subagents with their own isolated context and a 15-turn budget. " +
       "Use for parallel or independent work. Roles: kodcu (writes code), testci (writes/runs tests), " +

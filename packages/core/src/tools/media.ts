@@ -7,6 +7,7 @@ function runCmd(cmd: string, args: string[]): string {
 
 export const mediaTool: ToolDef = {
   name: "media_control",
+  consequential: true,
   description:
     "CachyOS üzerinde çalan müziği kontrol eder (oynat/durdur, sonraki/önceki şarkı, çalan şarkı bilgisi) ve PipeWire sistem ses seviyesini ayarlar (yüzde olarak ses ayarla, artır, azalt, sessize al).",
   parameters: {

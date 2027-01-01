@@ -2,6 +2,7 @@ import type { ToolDef, ToolResult } from "../types";
 
 export const weatherTool: ToolDef = {
   name: "get_weather",
+  readOnly: true,
   description:
     "Verilen şehir için anlık hava durumu bilgisini Türkçe ve sade metin olarak döndürür. Kullanıcıyı siteye yönlendirmeden doğrudan sonucu sesli/yazılı okumak için kullan.",
   parameters: {

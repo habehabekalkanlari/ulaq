@@ -2,6 +2,7 @@ import type { ToolDef, ToolResult } from "../types";
 
 export const currencyTool: ToolDef = {
   name: "get_currency",
+  readOnly: true,
   description:
     "Ücretsiz ve anlık döviz kuru bilgisi döndürür (ör. USD/TRY, EUR/TRY, GBP/TRY veya istenen miktarın dönüşümü). Kullanıcıyı siteye yönlendirmeden doğrudan sonucu sesli/yazılı okumak için kullan.",
   parameters: {

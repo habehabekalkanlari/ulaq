@@ -21,6 +21,7 @@ function nowStamp(): string {
 
 export const quickNoteTool: ToolDef = {
   name: "quick_note",
+  consequential: true,
   description:
     "Yerel Markdown dosyasına (~/ulaq-notes.md) tarih/saat damgalı hızlı not ekler, kayıtlı notları okur veya tüm notları temizler.",
   parameters: {

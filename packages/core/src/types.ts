@@ -97,6 +97,18 @@ export interface ToolDef {
   parameters: Record<string, unknown>;
   requiresApproval?: boolean;
   /**
+   * Salt-okunur, yan etkisiz tool (arama, okuma, durum sorgusu). Codemode'da model
+   * yazdığı kodun içinden çağrılabilecek tool'lar bu bayraktan türer; bayrak yoksa
+   * varsayılan "kod dışı"dır.
+   */
+  readOnly?: boolean;
+  /**
+   * Yan etkili işlem (yazma, silme, zamanlama, ayar, gönderme, alt agent). Onay akışını
+   * etkilemez; yalnızca sınıflandırma içindir: bu tool'lar exec_code içinden çağrılamaz.
+   * Args'a göre değişen işlemler için predikat verilebilir (ör. memory: read hariç).
+   */
+  consequential?: boolean | ((args: Record<string, unknown>) => boolean);
+  /**
    * Çalıştırma öncesi güvenlik taraması. deny → tool hiç çalıştırılmaz, sebep modele döner;
    * ask → normal onay kurallarından bağımsız olarak kullanıcı onayı zorunlu olur.
    */

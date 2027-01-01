@@ -4,6 +4,7 @@ import { createCronTool } from "../cron";
 import { createSettingsTool } from "./settings";
 import { createSkillViewTool, type SkillEntry } from "../skills";
 import type { ToolDef } from "../types";
+import { createCodemodeTool, isCodemodeSafeTool } from "./codemode";
 import { fileTools } from "./files";
 import { terminalTool } from "./terminal";
 import { webSearchTool } from "./web-search";
@@ -135,3 +136,23 @@ export function filterToolsForProfile(tools: ToolDef[], allowed: string[]): Tool
   const set = new Set(allowed);
   return tools.filter((t) => set.has(t.name));
 }
+
+/**
+ * Codemode açık profilde modele giden tool listesi: `exec_code` + kod içinden çağrılamayan
+ * tool'lar (onay gerektirenler tek tek kalır). Salt-okunur tool'lar listeden çıkar, yalnızca
+ * exec_code içinden çağrılabilir. Kapalıyken liste olduğu gibi döner.
+ */
+export function applyCodemode(tools: ToolDef[], enabled: boolean): ToolDef[] {
+  if (!enabled) return tools;
+  return [
+    createCodemodeTool(tools.filter((t) => isCodemodeSafeTool(t))),
+    ...tools.filter((t) => !isCodemodeSafeTool(t)),
+  ];
+}
+
+export {
+  EXEC_CODE_TOOL,
+  createCodemodeTool,
+  isCodemodeSafeTool,
+  validateToolArgs,
+} from "./codemode";

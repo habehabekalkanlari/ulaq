@@ -127,6 +127,7 @@ export function createSkillViewTool(
   const byName = new Map(skills.map((s) => [s.name, s]));
   return {
     name: "skill_view",
+    readOnly: true,
     description:
       "Bir skill'in tam talimat metnini açar. Sistem promptunda yalnızca skill adları ve kısa açıklamaları bulunur; " +
       "bir skill'i kullanmadan önce bu tool ile tam içeriğini okuyun.",

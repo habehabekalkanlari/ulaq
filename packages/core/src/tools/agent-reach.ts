@@ -206,6 +206,7 @@ export function createAgentReachTool(opts: AgentReachToolOptions = {}): ToolDef 
 
   return {
     name: "agent_reach",
+    // Bilinçli bayraksız: harici agent-reach CLI çalıştırdığı için kod dışı kalır.
     description:
       "agent-reach CLI üzerinden loginsiz web, github, youtube ve reddit arama/okuma/altyazı sonuçlarını JSON olarak getirir.",
     parameters: {

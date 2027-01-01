@@ -18,7 +18,7 @@ import { contentToText, type SessionStore } from "./sessions";
 import { scanSkills, type SkillEntry } from "./skills";
 import { recordSkillLoaded } from "./skills/skillState";
 import { createDelegateTool } from "./subagent";
-import { createToolRegistry } from "./tools";
+import { createToolRegistry, validateToolArgs } from "./tools";
 import type {
   ApprovalDecision,
   ApprovalRequest,
@@ -509,6 +509,8 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
       const name = call.function.name;
       const tool = toolMap.get(name);
       const parsedArgs = parseArgs(call.function.arguments);
+      // Şema denetimi agent döngüsü ve exec_code için aynıdır; uymayan çağrı tool'a gitmez.
+      const argError = parsedArgs && tool ? validateToolArgs(tool, parsedArgs) : null;
       let output = "";
       let isError = false;
       let summary: string | undefined;
@@ -521,6 +523,11 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
         yield { type: "tool_result", id: call.id, name, output, isError };
       } else if (!tool) {
         output = `Bilinmeyen tool: ${name}. Mevcut tool'lar: ${tools.map((t) => t.name).join(", ")}`;
+        isError = true;
+        yield { type: "tool_call_start", id: call.id, name, args: parsedArgs, requiresApproval: false };
+        yield { type: "tool_result", id: call.id, name, output, isError };
+      } else if (argError) {
+        output = `Geçersiz tool argümanları: ${argError}`;
         isError = true;
         yield { type: "tool_call_start", id: call.id, name, args: parsedArgs, requiresApproval: false };
         yield { type: "tool_result", id: call.id, name, output, isError };

@@ -116,6 +116,9 @@ export function buildLiveSetup(opts: {
  * Sesli modda onay gerektiren işler: yazma/silme/ayar değiştirme ve riskli
  * terminal/tarayıcı işlemleri. Okuma işlemleri onaysız çalışır.
  */
+// TODO: Aşağıdaki elle liste ToolDef.consequential bayrağıyla birleştirilecek.
+// Bilinçli ertelendi: bayrak media_control ve delegate_task'ı da yan etkili saydığı için
+// birleştirme sesli modda yeni onay soruları doğurur; davranış değişikliği ayrı kararla yapılacak.
 export function toolNeedsVoiceApproval(
   name: string,
   tool: ToolDef,

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { botMemoryDir, botMemoryStore } from "../bots";
+import { botMemoryDir, botMemoryStore, getBot } from "../bots";
 import { tempDir, testConfig } from "./helpers";
 import { readSse, startMockProvider, type MockProvider } from "./mock-provider";
 import { startServer, type UlaqServer } from "../server";
@@ -144,6 +144,25 @@ describe("bot API ve profil akışı", () => {
     expect(del.status).toBe(200);
     const after = await (await fetch(url + "/api/bots")).json();
     expect(after.bots.some((b: any) => b.id === "fikir-botu")).toBe(false);
+  });
+
+  test("PATCH /api/bots/:id codemode boolean kabul eder, başka tipi reddeder", async () => {
+    const created = (await (await post("/api/bots", { name: "Kod Bot", tools: ["web_search"] })).json()).bot;
+    expect(created.codemode).toBe(false);
+
+    const bad = await jsonReq("PATCH", "/api/bots/kod-bot", { codemode: "evet" });
+    expect(bad.status).toBe(400);
+    expect((await bad.json()).error).toContain("codemode");
+    expect(getBot({ home, cwd: work }, "kod-bot")?.codemode).toBe(false);
+
+    const on = await jsonReq("PATCH", "/api/bots/kod-bot", { codemode: true });
+    expect(on.status).toBe(200);
+    expect((await on.json()).bot.codemode).toBe(true);
+    expect(readFileSync(join(home, "bots", "kod-bot", "profile.yaml"), "utf8")).toContain("codemode: true");
+    expect(getBot({ home, cwd: work }, "kod-bot")?.codemode).toBe(true);
+
+    const off = await jsonReq("PATCH", "/api/bots/kod-bot", { codemode: false });
+    expect((await off.json()).bot.codemode).toBe(false);
   });
 
   test("POST /api/chat profil modelini, promptunu ve izole hafızasını uygular", async () => {

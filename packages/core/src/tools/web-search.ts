@@ -93,6 +93,7 @@ export async function webSearch(
 
 export const webSearchTool: ToolDef = {
   name: "web_search",
+  readOnly: true,
   description: "Search the web and return the top results (title, url, snippet).",
   parameters: {
     type: "object",

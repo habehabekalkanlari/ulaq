@@ -388,6 +388,11 @@ function summarizeRun(output: string, error: string | undefined, ok: boolean): s
 export function createCronTool(): ToolDef {
   return {
     name: "cron",
+    // listeleme hariç her işlem zamanlanmış işleri değiştirir.
+    consequential: (args) => {
+      const action = typeof args.action === "string" ? args.action.trim().toLowerCase() : "";
+      return action !== "" && action !== "list";
+    },
     description:
       "Manage scheduled tasks stored in ~/.ulaq/cron.json. Schedules: interval like \"30dk\", \"2sa\", \"1g\"; daily like \"her gun 09:00\"; or a 5-field cron expression like \"*/15 * * * *\". " +
       "A job either has a prompt (runs through the normal agent loop, results saved as a session) or a script (token-free: runs the shell command and saves its output as a session).",

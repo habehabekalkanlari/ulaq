@@ -162,6 +162,11 @@ function forbidSecret(key: string): string {
 export function createSettingsTool(): ToolDef {
   return {
     name: "settings",
+    // get hariç her işlem ayarları değiştirir.
+    consequential: (args) => {
+      const action = typeof args.action === "string" ? args.action.trim().toLowerCase() : "";
+      return action !== "" && action !== "get";
+    },
     description:
       "Read or update safe Ulaq settings stored in config.yaml (same validation/write path as PATCH /api/config, preserving comments and ${ENV} references). " +
       "Use action=\"get\" to read current values without secrets, or action=\"update\" with one or more fields. " +

@@ -97,6 +97,11 @@ export class MemoryStore {
 export function createMemoryTool(store: MemoryStore): ToolDef {
   return {
     name: "memory",
+    // Okuma hariç her işlem hafızayı değiştirir (sesli mod onayıyla aynı ayrım).
+    consequential: (args) => {
+      const action = typeof args.action === "string" ? args.action.trim().toLowerCase() : "";
+      return action !== "" && action !== "read";
+    },
     description:
       `Kalıcı hafıza dosyalarını yönet. target="memory" → MEMORY.md (${MEMORY_LIMIT} karakter), ` +
       `target="user" → USER.md (${USER_LIMIT} karakter). Sınır aşılırsa yazma reddedilir; ` +

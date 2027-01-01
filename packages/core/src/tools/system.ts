@@ -12,6 +12,7 @@ function safeExec(cmd: string, args: string[]): string {
 
 export const systemStatusTool: ToolDef = {
   name: "get_system_status",
+  readOnly: true,
   description:
     "CachyOS bilgisayarın anlık CPU yükü, RAM/swap kullanımı, boş disk alanı ve (varsa) işlemci sıcaklığı bilgilerini Türkçe özetler.",
   parameters: {

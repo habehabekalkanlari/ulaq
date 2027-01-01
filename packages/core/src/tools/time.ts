@@ -2,6 +2,7 @@ import type { ToolDef, ToolResult } from "../types";
 
 export const timeTool: ToolDef = {
   name: "get_time",
+  readOnly: true,
   description:
     "İstanbul (Europe/Istanbul) saat dilimine göre güncel tarih, gün ve saat bilgisini Türkçe olarak döndürür.",
   parameters: {

@@ -57,6 +57,8 @@ export interface BotProfile {
   enabled: boolean;
   /** Alt agent olarak çalışırken izinli tool'lar. */
   tools: string[];
+  /** Codemode: salt-okunur tool'lar tek `exec_code` arkasında toplanır (varsayılan false). */
+  codemode: boolean;
 }
 
 export interface BotProfileInput {
@@ -71,6 +73,7 @@ export interface BotProfileInput {
   approvalMode?: ApprovalMode | "" | null;
   enabled?: boolean;
   tools?: string[];
+  codemode?: boolean;
 }
 
 export type BotProfilePatch = Partial<Omit<BotProfileInput, "id">>;
@@ -248,6 +251,7 @@ function profileToYaml(profile: BotProfile): string {
     approvalMode: profile.approvalMode ?? "",
     enabled: profile.enabled,
     tools: profile.tools,
+    codemode: profile.codemode,
   });
 }
 
@@ -285,6 +289,8 @@ function parseProfile(home: string, id: string): BotProfile | null {
     approvalMode: normalizeApprovalMode(rawApproval),
     enabled: raw.enabled !== false,
     tools: normalizeTools(raw.tools),
+    // Eski profillerde alan yok: kapalı sayılır. Yalnızca gerçek `true` açar.
+    codemode: raw.codemode === true,
   };
 }
 
@@ -327,6 +333,7 @@ export function ensureDefaultBots(config: Pick<UlaqConfig, "home" | "cwd">): voi
       approvalMode: null,
       enabled: true,
       tools,
+      codemode: false,
     });
   }
   writeFileSync(marker, "1\n");
@@ -382,6 +389,7 @@ function validateProfileFields(
   approvalMode: ApprovalMode | null;
   enabled: boolean;
   tools: string[];
+  codemode: boolean;
 } {
   const nameRaw = input.name !== undefined ? input.name : base?.name;
   const name = typeof nameRaw === "string" ? nameRaw.trim() : "";
@@ -481,6 +489,7 @@ function validateProfileFields(
         : (base?.approvalMode ?? null),
     enabled,
     tools,
+    codemode: input.codemode !== undefined ? input.codemode === true : (base?.codemode ?? false),
   };
 }
 

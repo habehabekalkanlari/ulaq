@@ -61,7 +61,7 @@ import {
   type SkillRuntimeState,
 } from "./skills/skillState";
 import { createDelegateTool } from "./subagent";
-import { createToolRegistry, filterToolsForProfile, allToolNames } from "./tools";
+import { applyCodemode, createToolRegistry, filterToolsForProfile, allToolNames } from "./tools";
 import { buildSystemPrompt } from "./prompt";
 import { LiveVoiceBridge, resolveGeminiLiveConfig, type GeminiSocket } from "./voice";
 import type { ApprovalDecision, MessageContent } from "./types";
@@ -991,21 +991,25 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
               botIndex: index,
               botTotal: total,
             });
-            const tools = filterToolsForProfile(
-              [
-                ...createToolRegistry({
-                  memory: rpMemory,
-                  skills,
-                  config,
-                  onSkillUse: (skill) => {
-                    skillUsage.recordUse(skill);
-                    recordSkillLoaded(skill.name);
-                  },
-                }),
-                createDelegateTool({ jobId: actId }),
-                ...mcp.toolDefs(),
-              ],
-              responder.tools,
+            // Codemode açık profilde salt-okunur tool'lar exec_code arkasında toplanır.
+            const tools = applyCodemode(
+              filterToolsForProfile(
+                [
+                  ...createToolRegistry({
+                    memory: rpMemory,
+                    skills,
+                    config,
+                    onSkillUse: (skill) => {
+                      skillUsage.recordUse(skill);
+                      recordSkillLoaded(skill.name);
+                    },
+                  }),
+                  createDelegateTool({ jobId: actId }),
+                  ...mcp.toolDefs(),
+                ],
+                responder.tools,
+              ),
+              responder.codemode,
             );
 
             const jobTask = text || store.getSession(sessionId)?.title || session.title;
@@ -1495,6 +1499,9 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
         const toolName = raw.trim();
         if (!knownTools.has(toolName)) return `Bilinmeyen tool: ${toolName}`;
       }
+    }
+    if (has("codemode") && body.codemode !== undefined && typeof body.codemode !== "boolean") {
+      return "codemode true veya false olmalı";
     }
     return null;
   };
@@ -2187,12 +2194,15 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
           const botId = responder?.id ?? DEFAULT_BOT_ID;
           const botMemory = botMemoryStore(config.home, botId);
           const skills = scanSkills(config.skillsDirs);
-          const tools = filterToolsForProfile(
-            [
-              ...createToolRegistry({ memory: botMemory, skills, config }),
-              ...mcp.toolDefs(),
-            ],
-            responder?.tools ?? ["*"],
+          const tools = applyCodemode(
+            filterToolsForProfile(
+              [
+                ...createToolRegistry({ memory: botMemory, skills, config }),
+                ...mcp.toolDefs(),
+              ],
+              responder?.tools ?? ["*"],
+            ),
+            Boolean(responder?.codemode),
           );
           const basePrompt = buildSystemPrompt({
             config,

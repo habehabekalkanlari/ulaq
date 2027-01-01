@@ -6,6 +6,7 @@ import type { ToolDef, ToolResult } from "../types";
 const readOnlyTools: ToolDef[] = [
   {
     name: "read_file",
+    readOnly: true,
     description:
       "Read a text file. Paths are relative to the working directory unless absolute. Use offset/limit (1-indexed lines) for large files.",
     parameters: {
@@ -46,6 +47,7 @@ const readOnlyTools: ToolDef[] = [
 
 export const writeFileTool: ToolDef = {
   name: "write_file",
+  consequential: true,
   description:
     "Create or overwrite a text file (parent directories are created). Paths are relative to the working directory unless absolute.",
   parameters: {
@@ -103,6 +105,7 @@ export const writeFileTool: ToolDef = {
 
 const listFilesTool: ToolDef = {
   name: "list_files",
+  readOnly: true,
   description:
     "List files and directories under a path (relative to working directory unless absolute). Skips node_modules and .git.",
   parameters: {
