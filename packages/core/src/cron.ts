@@ -1,3 +1,32 @@
+/*
+ * Kaynak notu: forgetSession/referencedSessionIds, deepseek-harness'in silinen oturuma
+ * bağlı zamanlanmış görevleri unutmasından uyarlandı
+ * (packages/schedule/schedule/src/index.ts → 'workspace/session-deleted' / forgetDeletedSessions).
+ * Uyarlama: harness görevi oturuma hedefler ve siler; Ulaq'ta session_id yalnızca son
+ * çalıştırmanın sonuç oturumudur, bu yüzden görev korunur, referanslar temizlenir.
+ *
+ * MIT License
+ *
+ * Copyright (c) 2026 DeepSeek
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -361,6 +390,43 @@ export class CronStore {
     jobs[idx] = { ...jobs[idx], ...patch, id: jobs[idx].id };
     this.save(jobs);
     return jobs[idx];
+  }
+
+  /**
+   * Oturuma işaret eden referansları temizler: görevin session_id'si ve geçmiş
+   * kayıtlarındaki sessionId. Görevin kendisi (zamanlama/prompt) korunur; Ulaq'ta
+   * session_id yalnızca son çalıştırmanın sonuç oturumudur, görev oturuma bağlı değildir.
+   * Temizlenen referans sayısını döner; değişiklik yoksa yazmaz, yazım hatası fırlar.
+   */
+  forgetSession(sessionId: string): number {
+    let refs = 0;
+    const next = this.load().map((job) => {
+      let out = job;
+      if (out.session_id === sessionId) {
+        refs += 1;
+        out = { ...out, session_id: undefined };
+      }
+      if (out.history?.some((h) => h.sessionId === sessionId)) {
+        refs += out.history.filter((h) => h.sessionId === sessionId).length;
+        out = {
+          ...out,
+          history: out.history.map((h) => (h.sessionId === sessionId ? { ...h, sessionId: undefined } : h)),
+        };
+      }
+      return out;
+    });
+    if (refs > 0) this.save(next);
+    return refs;
+  }
+
+  /** Görevlerde geçen oturum id'leri (session_id ve geçmiş kayıtları; sarkan referans taraması için). */
+  referencedSessionIds(): string[] {
+    const ids = new Set<string>();
+    for (const job of this.load()) {
+      if (job.session_id) ids.add(job.session_id);
+      for (const h of job.history ?? []) if (h.sessionId) ids.add(h.sessionId);
+    }
+    return [...ids];
   }
 }
 

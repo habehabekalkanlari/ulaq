@@ -1,3 +1,30 @@
+/*
+ * Kaynak notu: DELETE /api/sessions/:id üzerindeki oturum silme temizliği
+ * deepseek-harness'ten uyarlandı (packages/schedule/schedule/src/index.ts →
+ * 'workspace/session-deleted' → forgetDeletedSessions). Ayrıntı: session-cleanup.ts.
+ *
+ * MIT License
+ *
+ * Copyright (c) 2026 DeepSeek
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -50,6 +77,7 @@ import { McpManager, type McpServerStatus } from "./mcp";
 import { parseBotMentions } from "./mentions";
 import { MEMORY_LIMIT, MemoryStore, USER_LIMIT } from "./memory";
 import { searchAll } from "./search";
+import { SessionCleanup } from "./session-cleanup";
 import { SessionStore, contentToText, titleFromText } from "./sessions";
 import { isSkillEntryDisabled, scanSkills } from "./skills";
 import { loadIndex, probeSkill, type SkillIndexEntry } from "./skills/skillLoader";
@@ -253,6 +281,44 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
   const pendingApprovals = new Map<string, PendingApproval>();
   const sessionAllowlists = new Map<string, Set<string>>();
   const browserManager = getBrowserManager(config);
+  // Oturum silme temizliği: oturumun işleri, cron referansları ve canlı koşusu; başka oturuma dokunmaz.
+  const activeRuns = new Map<string, Set<AbortController>>();
+  const trackRun = (sessionId: string, controller: AbortController): void => {
+    let runs = activeRuns.get(sessionId);
+    if (!runs) activeRuns.set(sessionId, (runs = new Set()));
+    runs.add(controller);
+  };
+  const untrackRun = (sessionId: string, controller: AbortController): void => {
+    const runs = activeRuns.get(sessionId);
+    if (!runs) return;
+    runs.delete(controller);
+    if (runs.size === 0) activeRuns.delete(sessionId);
+  };
+  const sessionCleanup = new SessionCleanup({
+    store,
+    jobs,
+    cron: new CronStore(cronFilePath(config)),
+    abortRun: (sessionId) => {
+      for (const controller of activeRuns.get(sessionId) ?? []) controller.abort();
+    },
+    log: (message) => logError(config.home, "session", message),
+  });
+  sessionCleanup.onDeleted((sessionId) => {
+    sessionAllowlists.delete(sessionId);
+    // Oturumun bekleyen onayları reddedilir; koşu kilitten çıkar ve biter.
+    for (const pending of [...pendingApprovals.values()]) {
+      if (pending.sessionId === sessionId) {
+        removePendingApproval(pending.id)?.resolve({ approved: false });
+      }
+    }
+    return browserManager.closeSession(sessionId);
+  });
+  // Önceki çalışmadan kalan sarkan iş/cron referansları düzeltilir; başlangıcı engellemez.
+  try {
+    sessionCleanup.reconcile();
+  } catch (err) {
+    logError(config.home, "session", `reconcile başarısız: ${errorMessage(err)}`);
+  }
   const voiceBridges = new Set<LiveVoiceBridge>();
   const eventClients = new Map<
     ReadableStreamDefaultController<Uint8Array>,
@@ -839,6 +905,7 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
     const skillUsage = new SkillUsageStore(join(config.home, "skill-usage.json"));
 
     const abortController = new AbortController();
+    trackRun(sessionId, abortController);
     const localPending = new Map<string, (d: ApprovalDecision) => void>();
     const denyAllLocal = () => {
       for (const [id, resolve] of localPending) {
@@ -1409,6 +1476,7 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
           if (activeActivityId) finishActivity(activeActivityId, "error", message);
           send({ type: "error", message });
         } finally {
+          untrackRun(sessionId, abortController);
           stopHeartbeat();
           denyAllLocal();
           if (activeActivityId) {
@@ -1425,6 +1493,7 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
         }
       },
       cancel() {
+        untrackRun(sessionId, abortController);
         stopHeartbeat();
         abortController.abort();
         denyAllLocal();
@@ -1917,11 +1986,15 @@ export function startServer(opts: ServerOptions = {}): UlaqServer {
         return json({ session: store.getSession(id) });
       }
       if (req.method === "DELETE") {
-        const ok = store.deleteSession(id);
-        if (!ok) return errorJson("Oturum bulunamadı", 404);
-        sessionAllowlists.delete(id);
-        await browserManager.closeSession(id);
-        return json({ ok: true });
+        // Oturum + bağlı işler + cron referansları; yarıda kalırsa hiçbir şey silinmez.
+        let result: Awaited<ReturnType<SessionCleanup["deleteSession"]>>;
+        try {
+          result = await sessionCleanup.deleteSession(id);
+        } catch (err) {
+          return errorJson(`Oturum silinemedi: ${errorMessage(err)}`, 500);
+        }
+        if (!result.ok) return errorJson("Oturum bulunamadı", 404);
+        return json({ ok: true, jobs: result.jobs, outputs: result.outputs, cronRefs: result.cronRefs });
       }
     }
 

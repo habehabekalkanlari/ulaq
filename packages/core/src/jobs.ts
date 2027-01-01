@@ -1,3 +1,31 @@
+/*
+ * Kaynak notu: deleteSessionJobs, deepseek-harness'in silinen oturuma bağlı görevleri
+ * tek dayanıklı toplu işlemden çıkarmasından uyarlandı
+ * (packages/schedule/schedule/src/index.ts → forgetDeletedSessions / removeDeletedTasks).
+ * Uyarlama: görev yerine oturumun iş ve çıktı kayıtları; Cordis olayı yerine SessionCleanup çağrısı.
+ *
+ * MIT License
+ *
+ * Copyright (c) 2026 DeepSeek
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
 import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
@@ -508,6 +536,49 @@ export class JobStore {
       .run(now);
     if (res.changes > 0) this.rebuildJobsFts();
     return res.changes;
+  }
+
+  /**
+   * Oturuma bağlı iş kayıtlarını siler: oturumun işleri, bu işlere ait komut çıktıları
+   * ve arama indeksleri. Çağıranın SQLite işlemi içinde de çalışır; silinen sayıları döner.
+   */
+  deleteSessionJobs(sessionId: string): { jobs: number; outputs: number } {
+    const outputFilter = "session_id = ? OR job_id IN (SELECT id FROM jobs WHERE session_id = ?)";
+    const jobIds = (
+      this.db.query("SELECT id FROM jobs WHERE session_id = ?").all(sessionId) as Array<{ id: string }>
+    ).map((r) => r.id);
+    const outputIds = (
+      this.db.query(`SELECT id FROM job_outputs WHERE ${outputFilter}`).all(sessionId, sessionId) as Array<{
+        id: number;
+      }>
+    ).map((r) => r.id);
+    if (this.ftsAvailable) {
+      try {
+        for (const id of outputIds) {
+          this.db.query("DELETE FROM job_outputs_fts WHERE output_id = ?").run(String(id));
+        }
+        for (const id of jobIds) this.db.query("DELETE FROM jobs_fts WHERE job_id = ?").run(id);
+      } catch {
+        /* FTS temizliği başarısız olsa da satırlar silinir */
+      }
+    }
+    // Çıktılar önce silinir: filtre iş tablosuna bakıyor.
+    const outputs = this.db.query(`DELETE FROM job_outputs WHERE ${outputFilter}`).run(sessionId, sessionId)
+      .changes;
+    const jobs = this.db.query("DELETE FROM jobs WHERE session_id = ?").run(sessionId).changes;
+    return { jobs, outputs };
+  }
+
+  /** İş ve çıktı kayıtlarında geçen oturum id'leri (sarkan referans taraması için). */
+  listSessionIds(): string[] {
+    const rows = this.db
+      .query(
+        `SELECT DISTINCT session_id FROM jobs WHERE session_id IS NOT NULL
+         UNION
+         SELECT DISTINCT session_id FROM job_outputs WHERE session_id IS NOT NULL`,
+      )
+      .all() as Array<{ session_id: string }>;
+    return rows.map((r) => r.session_id);
   }
 
   addOutput(input: AddOutputInput): JobOutputRecord {

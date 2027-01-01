@@ -1,7 +1,37 @@
+/*
+ * Kaynak notu: "before-append" koruması deepseek-harness'ten uyarlandı
+ * (packages/core/session-store/src/index.ts → admitAppend / #appendEvents: tüm adaylar
+ * log.push'tan önce kancalara verilir, ilk dönen Error toplu yazımı reddeder).
+ * Uyarlama: Cordis olay yeri yerine SessionStore üzerinde doğrudan kanca listesi ve
+ * tek SQLite işlemi; kancalar dondurulmuş kopya görür, yeniden giriş reddedilir.
+ *
+ * MIT License
+ *
+ * Copyright (c) 2026 DeepSeek
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { compactionInsertText } from "./context";
+import { errorMessage } from "./log";
 import type { ChatMessage, MessageContent } from "./types";
 
 export interface SessionRow {
@@ -55,6 +85,61 @@ export function titleFromText(text: string, max = 64): string {
   const clean = text.replace(/\s+/g, " ").trim();
   if (!clean) return "Yeni sohbet";
   return clean.length > max ? clean.slice(0, max - 1).trimEnd() + "…" : clean;
+}
+
+/**
+ * before-append kancası: bir kayıt oturum günlüğüne yazılmadan önce çağrılır.
+ * `string` ya da `Error` dönmesi kaydı reddeder (hiçbir şey yazılmaz); `null`/`undefined` kabul.
+ * Kayıt, kancanın değiştirememesi için sığ bir dondurulmuş kopya olarak verilir.
+ */
+export type BeforeAppendHook = (
+  sessionId: string,
+  msg: ChatMessage,
+) => string | Error | null | undefined;
+
+/** Kayıt before-append kancası tarafından reddedildi; günlüğe hiçbir şey yazılmadı. */
+export class AppendRejectedError extends Error {
+  readonly sessionId: string;
+  /** Reddi veren kancanın döndürdüğü dize ya da hata nesnesi. */
+  readonly reason: string | Error;
+
+  constructor(sessionId: string, reason: string | Error) {
+    super(`Kayıt reddedildi (${sessionId}): ${errorMessage(reason)}`);
+    this.name = "AppendRejectedError";
+    this.sessionId = sessionId;
+    this.reason = reason;
+  }
+}
+
+const ROLES: readonly string[] = ["system", "user", "assistant", "tool"];
+
+/**
+ * Varsayılan before-append kancası: boş/bozuk kaydı reddeder. Saf fonksiyondur;
+ * `ctx.exists` oturumun varlığını belirtir (yoksa reddi: SQLite FK hatası yerine net mesaj).
+ * Reddi dize olarak döner; uygun kayıt için null.
+ */
+export function defaultAppendGuard(ctx: { exists: boolean }, msg: ChatMessage): string | null {
+  if (!ctx.exists) return "Oturum bulunamadı";
+  if (!msg || typeof msg !== "object") return "kayıt nesne değil";
+  if (!ROLES.includes(msg.role)) return `bilinmeyen rol: ${String(msg.role)}`;
+  if (msg.tool_calls !== undefined && msg.tool_calls !== null) {
+    if (!Array.isArray(msg.tool_calls)) return "tool_calls dizi olmalı";
+    for (const call of msg.tool_calls as unknown[]) {
+      const name = (call as { function?: { name?: unknown } } | null)?.function?.name;
+      if (!call || typeof call !== "object" || typeof name !== "string" || !name) {
+        return "tool_calls bozuk: function.name eksik";
+      }
+    }
+  }
+  if (msg.role === "tool") {
+    // Tool cevabının içeriği boş olabilir (model çağrıyı bekler); yapı eksikse reddedilir.
+    return msg.tool_call_id ? null : "tool kaydında tool_call_id yok";
+  }
+  const hasText = contentToText(msg.content).trim().length > 0;
+  const hasToolCalls = Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0;
+  const hasReasoning = typeof msg.reasoning === "string" && msg.reasoning.trim().length > 0;
+  if (!hasText && !hasToolCalls && !hasReasoning) return "boş kayıt: içerik yok";
+  return null;
 }
 
 const SCHEMA = `
@@ -130,6 +215,11 @@ export class SessionStore {
   /** FTS5 sanal tablosu kullanılabilir mi (yoksa LIKE yedeği kullanılır). */
   ftsAvailable = false;
   private lastTs = 0;
+  private beforeAppendHooks: BeforeAppendHook[] = [];
+  /** Varsayılan kanca kaç kez kapatıldı (>0: kapalı). */
+  private defaultGuardOff = 0;
+  /** Kancalar çalışırken true; kanca içinden yeniden yazım reddedilir. */
+  private admitting = false;
 
   constructor(path: string) {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
@@ -248,7 +338,70 @@ export class SessionStore {
     return res.changes > 0;
   }
 
+  /**
+   * Kayıt yazılmadan önce çalışacak kanca ekler; kaldıran işlevi döner.
+   * Kayıt sırasında ilk reddi veren (dize/Error) kazanan; sonraki kancalar çalışmaz.
+   * Onay akışından bağımsız bir katmandır: yalnız günlük yazımını denetler.
+   */
+  onBeforeAppend(hook: BeforeAppendHook): () => void {
+    this.beforeAppendHooks.push(hook);
+    return () => {
+      this.beforeAppendHooks = this.beforeAppendHooks.filter((h) => h !== hook);
+    };
+  }
+
+  /** Varsayılan kancayı (boş/bozuk kayıt reddi) kapatır; yeniden açan işlevi döner. */
+  disableDefaultAppendGuard(): () => void {
+    this.defaultGuardOff += 1;
+    let active = true;
+    return () => {
+      if (!active) return;
+      active = false;
+      this.defaultGuardOff -= 1;
+    };
+  }
+
+  /** Tüm adayları yazımdan önce kancalardan geçirir; biri reddederse hiçbiri yazılmaz. */
+  private admitAppends(sessionId: string, msgs: ChatMessage[]): void {
+    if (this.admitting) {
+      throw new AppendRejectedError(sessionId, "kanca içinden yeniden yazılamaz (yeniden giriş)");
+    }
+    this.admitting = true;
+    try {
+      const exists = this.getSession(sessionId) !== null;
+      const defaultGuardOn = this.defaultGuardOff === 0;
+      for (const msg of msgs) {
+        const candidate = Object.freeze({ ...msg });
+        if (defaultGuardOn) {
+          const rejection = defaultAppendGuard({ exists }, candidate);
+          if (rejection !== null) throw new AppendRejectedError(sessionId, rejection);
+        }
+        for (const hook of this.beforeAppendHooks) {
+          const rejection = hook(sessionId, candidate);
+          if (rejection === null || rejection === undefined) continue;
+          if (rejection instanceof Error) throw rejection;
+          throw new AppendRejectedError(sessionId, rejection);
+        }
+      }
+    } finally {
+      this.admitting = false;
+    }
+  }
+
   appendMessage(sessionId: string, msg: ChatMessage): StoredMessage {
+    return this.appendMessages(sessionId, [msg])[0];
+  }
+
+  /** Toplu yazım: önce tüm kayıtlar kancalardan geçer, sonra tek işlemde sırayla yazılır. */
+  appendMessages(sessionId: string, msgs: ChatMessage[]): StoredMessage[] {
+    this.admitAppends(sessionId, msgs);
+    const write = this.db.transaction((batch: ChatMessage[]) =>
+      batch.map((m) => this.insertMessage(sessionId, m)),
+    );
+    return write(msgs);
+  }
+
+  private insertMessage(sessionId: string, msg: ChatMessage): StoredMessage {
     const now = Date.now();
     const content =
       msg.content === undefined || msg.content === null

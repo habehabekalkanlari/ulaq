@@ -14,7 +14,7 @@ import {
   type ProviderFn,
   type ToolSpec,
 } from "./provider";
-import { contentToText, type SessionStore } from "./sessions";
+import { AppendRejectedError, contentToText, type SessionStore, type StoredMessage } from "./sessions";
 import { scanSkills, type SkillEntry } from "./skills";
 import { recordSkillLoaded } from "./skills/skillState";
 import { createDelegateTool } from "./subagent";
@@ -180,6 +180,20 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
   const runUserText = opts.userMessage ? contentToText(opts.userMessage.content).trim() : "";
   if (runUserText) transcriptParts.push(`User: ${runUserText}`);
 
+  /**
+   * Günlük yazımı before-append kancası tarafından reddedilirse (bozuk kayıt, oturum
+   * silinmiş) koşu bozulmaz: hata günlüğe düşer, kayıt yazılmaz. Diğer hatalar aynen fırlar.
+   */
+  const persist = (msg: ChatMessage): StoredMessage | null => {
+    try {
+      return store.appendMessage(sessionId, msg);
+    } catch (err) {
+      if (!(err instanceof AppendRejectedError)) throw err;
+      logError(config.home, "session", `kayıt yazılmadı: ${errorMessage(err)}`);
+      return null;
+    }
+  };
+
   if (opts.userMessage) {
     const text = typeof opts.userMessage.content === "string"
       ? opts.userMessage.content
@@ -190,7 +204,7 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
     if (text && session.title === "Yeni sohbet") {
       store.renameSession(sessionId, text.replace(/\s+/g, " ").slice(0, 64));
     }
-    store.appendMessage(sessionId, opts.userMessage);
+    persist(opts.userMessage);
   }
 
   yield { type: "session", sessionId, title: store.getSession(sessionId)?.title ?? session.title };
@@ -306,7 +320,7 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
   /** Abort edilen çağrılar için transcript'te eksik tool cevabı bırakmayan sentetik mesaj. */
   const cancelToolCall = (call: ToolCall, name: string): string => {
     const content = "Çağrı iptal edildi (kullanıcı durdurdu); tool çalıştırılmadı.";
-    const cancelStored = store.appendMessage(sessionId, {
+    const cancelStored = persist({
       role: "tool",
       tool_call_id: call.id,
       name,
@@ -314,7 +328,7 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
       bot_id: opts.botId ?? null,
     });
     const cancelMsg: ChatMessage = { role: "tool", tool_call_id: call.id, name, content };
-    messageIdOf.set(cancelMsg, cancelStored.id);
+    if (cancelStored) messageIdOf.set(cancelMsg, cancelStored.id);
     messages.push(cancelMsg);
     transcriptParts.push(`Tool ${name} [iptal]: ${content}`);
     return content;
@@ -468,14 +482,14 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
       tool_calls: toolCalls.length ? toolCalls : undefined,
     };
     // Geçmişe eklemeden önce reasoning'i sakla
-    const assistantStored = store.appendMessage(sessionId, {
+    const assistantStored = persist({
       role: "assistant",
       content: assistantMsg.content,
       reasoning: assistantMsg.reasoning,
       tool_calls: assistantMsg.tool_calls,
       bot_id: opts.botId ?? null,
     });
-    messageIdOf.set(assistantMsg, assistantStored.id);
+    if (assistantStored) messageIdOf.set(assistantMsg, assistantStored.id);
     messages.push(assistantMsg);
 
     yield { type: "turn_end", turn: turns, finishReason, usage: turnUsage };
@@ -767,8 +781,8 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
         content: output,
         bot_id: opts.botId ?? null,
       };
-      const toolStored = store.appendMessage(sessionId, toolMsg);
-      messageIdOf.set(toolMsg, toolStored.id);
+      const toolStored = persist(toolMsg);
+      if (toolStored) messageIdOf.set(toolMsg, toolStored.id);
       messages.push(toolMsg);
     }
 
