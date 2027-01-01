@@ -18,7 +18,7 @@ import { contentToText, type SessionStore } from "./sessions";
 import { scanSkills, type SkillEntry } from "./skills";
 import { recordSkillLoaded } from "./skills/skillState";
 import { createDelegateTool } from "./subagent";
-import { createToolRegistry, validateToolArgs } from "./tools";
+import { EXEC_CODE_TOOL, createToolRegistry, validateToolArgs } from "./tools";
 import type {
   ApprovalDecision,
   ApprovalRequest,
@@ -212,10 +212,16 @@ export async function* runAgent(opts: RunAgentOptions): AsyncGenerator<AgentEven
   const lessonsPrompt = lessonLines.length
     ? `Derslerin:\n${lessonLines.map((l) => `- ${l}`).join("\n")}`
     : "";
+  // Codemode açık profilde (tool listesinde exec_code varsa) yönlendirme satırı koddan gelir;
+  // böylece codemode'u açan her bot (chat, ses, alt agent) profiline dokunmadan otomatik alır.
+  const codemodePrompt = toolMap.has(EXEC_CODE_TOOL)
+    ? "Codemode açık: salt-okunur işleri exec_code ile toplu yap."
+    : "";
   const systemPrompt = [
     baseSystemPrompt,
     extraPrompt ? `## Bot profili\n${extraPrompt}` : "",
     lessonsPrompt,
+    codemodePrompt,
   ]
     .filter(Boolean)
     .join("\n\n");

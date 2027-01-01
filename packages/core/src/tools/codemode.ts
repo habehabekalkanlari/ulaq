@@ -248,7 +248,9 @@ export function buildCodemodeDescription(tools: ToolDef[]): string {
     "(yok)";
   const pathTools = tools.filter((t) => CODEMODE_PATH_TOOLS.has(t.name)).map((t) => t.name);
   return [
-    "Birden fazla tool'u tek çağrıda kullanmak için JavaScript kodu çalıştırır. Kod bir Worker'da izole çalışır;",
+    "Birden fazla salt-okunur çağrı gerekiyorsa (arama, dosya okuma, listeleme) bunları tek tek yapma; exec_code içinde Promise.all ile paralel çalıştır ve sadece gerekeni döndür. browser_open yalnızca tek bir URL'yi doğrulamak için.",
+    "",
+    "Tool'ları kod içinden çağırmak için JavaScript çalıştırır. Kod bir Worker'da izole çalışır;",
     "içinde yalnızca `tools` objesi, `console` ve standart JavaScript vardır; fs/process/Bun/require/import/fetch erişimi yoktur.",
     "Nihai sonucu `return` ile döndür: tool çıktıları ve ara sonuçlar context'e girmez, modele yalnızca dönen değer gelir.",
     "",

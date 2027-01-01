@@ -5,6 +5,7 @@ import { runAgent, type AgentEvent } from "../agent";
 import { botProfilePath, createBot, getBot, updateBot } from "../bots";
 import { MemoryStore } from "../memory";
 import { SessionStore } from "../sessions";
+import { profileToRole, runSubagent } from "../subagent";
 import { applyCodemode, createToolRegistry, filterToolsForProfile } from "../tools";
 import {
   CODEMODE_DEFAULT_TIMEOUT_MS,
@@ -661,6 +662,10 @@ describe("codemode yardımcıları", () => {
   test("buildCodemodeDescription kullanılabilir tools listesini ve imzaları otomatik yazar", () => {
     const echo = echoTool().tool;
     const desc = buildCodemodeDescription([webSearchTool, echo]);
+    // Yönlendirme kuralı açıklamanın başında, modelin ilk okuduğu şey
+    expect(desc.startsWith("Birden fazla salt-okunur çağrı gerekiyorsa")).toBe(true);
+    expect(desc).toContain("exec_code içinde Promise.all ile paralel çalıştır ve sadece gerekeni döndür.");
+    expect(desc).toContain("browser_open yalnızca tek bir URL'yi doğrulamak için.");
     expect(desc).toContain("## Kullanılabilir tools");
     expect(desc).toContain("web_search(query: string, limit?: integer)");
     expect(desc).toContain("echo(msg: string, delay_ms?: integer, upper?: boolean)");
@@ -804,6 +809,63 @@ describe("registry bağlantısı", () => {
     expect(tools[0].description).toContain("web_search(");
     expect(tools[0].description).toContain("read_file(");
     expect(tools[0].description).not.toContain("get_weather(");
+  });
+
+  test("codemode açıkken system prompt'a otomatik satır eklenir, kapalıyken eklenmez", async () => {
+    const LINE = "Codemode açık: salt-okunur işleri exec_code ile toplu yap.";
+    const config = testConfig(home, work);
+    const bot = updateBot(config, "arastirmaci", { codemode: true });
+    const registryTools = registry();
+    const systemPromptOf = async (codemode: boolean) => {
+      const scripted = scriptedProvider([{ text: "ok" }]);
+      const store = new SessionStore(":memory:");
+      try {
+        const session = store.createSession({ title: "prompt" });
+        for await (const _ev of runAgent({
+          config,
+          store,
+          sessionId: session.id,
+          userMessage: { role: "user", content: "x" },
+          provider: scripted.provider,
+          tools: applyCodemode(filterToolsForProfile(registryTools, bot.tools), codemode),
+          extraSystemPrompt: "PROFIL-PROMPT-XYZ",
+          noLearning: true,
+        })) {
+          /* olaylar tüketilir */
+        }
+        return String(scripted.requests[0].messages[0].content);
+      } finally {
+        store.close();
+      }
+    };
+    const on = await systemPromptOf(true);
+    // Satır ayrı bir paragraf olarak koddan gelir; profil prompt'una dokunulmaz
+    expect(on.split("\n\n")).toContain(LINE);
+    expect(on).toContain("## Bot profili\nPROFIL-PROMPT-XYZ");
+    const off = await systemPromptOf(false);
+    expect(off).not.toContain("Codemode açık");
+    expect(off).toContain("PROFIL-PROMPT-XYZ");
+  });
+
+  test("alt agent (delegate_task) yolunda da satır profilden otomatik gelir", async () => {
+    const LINE = "Codemode açık: salt-okunur işleri exec_code ile toplu yap.";
+    const config = testConfig(home, work);
+    const systemPromptOf = async (codemode: boolean) => {
+      const profile = updateBot(config, "arastirmaci", { codemode });
+      const scripted = scriptedProvider([{ text: "alt cevap" }]);
+      await runSubagent({
+        config,
+        cwd: work,
+        role: profileToRole(profile),
+        profile,
+        task: "görev",
+        provider: scripted.provider,
+        skills: [],
+      });
+      return String(scripted.requests[0].messages[0].content);
+    };
+    expect(await systemPromptOf(true)).toContain(LINE);
+    expect(await systemPromptOf(false)).not.toContain(LINE);
   });
 
   test("runAgent exec_code'u çalıştırır, ara sonuçlar context'e girmez", async () => {
